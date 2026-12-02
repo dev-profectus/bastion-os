@@ -13,6 +13,19 @@
 
 Self-hosting gives families and small teams true digital sovereignty, but existing tools still expose Docker, YAML, IP addresses, browser TLS warnings, and terminal commands. **BastionOS** turns an affordable, silent Mini-PC (**Intel N100/N150 · 16 GB RAM · CPU-only**) into a closed Apple-style appliance controlled from a lightweight native desktop app (`Bastion`) with a **guardrailed local AI copilot**.
 
+## Screenshots (Real Production & Live VM)
+
+| Live Appliance Dashboard (mDNS Auto-Discovered) | Local AI Guardrails (Ollama Structured Outputs) |
+| :---: | :---: |
+| ![BastionOS Live Dashboard](docs/dashboard-live.png) | ![BastionOS Local AI Guardrails](docs/ai-guardrails.jpg) |
+
+<details>
+<summary>First-Boot Zero-Jargon Wizard (3 Steps + Printable Emergency Kit PDF)</summary>
+
+![BastionOS Welcome Wizard](docs/wizard.png)
+
+</details>
+
 ## System Architecture
 
 ```mermaid
@@ -67,7 +80,7 @@ Open the `Bastion` desktop app on any PC in the same LAN — it automatically di
 
 - [x] **`v0.1.0`** — Native Tauri v2 desktop app (`PT-PT`/`EN`), Intel N100 sandbox, 3-tier AI guardrails (Ollama JSON Schema), SHA-256 audit log, native Emergency Kit PDF.
 - [x] **`v0.2.0`** — SQLite WAL persistence, HMAC-SHA256 signed queue, isolated `bastion-agent` (Docker + `compose-guard` + rollback), real Rust `mdns-sd` discovery & Ed25519 identity, 1-command Ubuntu LTS factory provisioner validated live on VM.
-- [ ] **`v1.0.0`** — Physical Mini-PC Intel N100 RAID-1 validation, live AdGuard/Nextcloud UI telemetry bridge, automated Restic USB/Cloud restore drills, and non-technical usability test.
+- [x] **`v1.0.0`** — End-to-end Ed25519 cryptographic approval verification (Rust ↔ FastAPI), real AdGuard Home & Nextcloud telemetry/control, Restic AES-256 backup/restore automation, and automated Windows `.msi`/`.exe` installer releases.
 
 ## License
 

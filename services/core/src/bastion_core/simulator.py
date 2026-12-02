@@ -11,6 +11,7 @@ from typing import Any
 
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
+from bastion_core.crypto import verify_ed25519_approval
 from bastion_core.models import (
     ActionProposal,
     ActionStatus,
@@ -322,6 +323,7 @@ class BastionSimulator:
             device_id=f"dev-{secrets.token_hex(4)}",
             device_name=req.device_name,
             public_key_fingerprint=pub_fp,
+            public_key=req.device_public_key,
             biometric_bound=True,
             paired_at=datetime.now(UTC),
         )
@@ -443,6 +445,8 @@ class BastionSimulator:
         *,
         biometric_verified: bool = False,
         double_confirmed: bool = False,
+        device_public_key: str | None = None,
+        signature: str | None = None,
     ) -> ActionProposal:
         self._proposals = self.store.load_proposals()
         proposal = self._proposals.get(proposal_id)
@@ -450,6 +454,31 @@ class BastionSimulator:
             raise KeyError(f"Proposal not found: {proposal_id}")
         if proposal.status != ActionStatus.PENDING:
             raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
+
+        ed25519_keys = {
+            d.public_key for d in self.paired_devices if d.public_key.startswith("ed25519:")
+        }
+        must_verify = signature is not None or (
+            self.mode == "live" and bool(ed25519_keys) and proposal.source != "wizard"
+        )
+        if must_verify:
+            valid_key = bool(device_public_key and device_public_key in ed25519_keys)
+            valid_sig = valid_key and verify_ed25519_approval(
+                public_key_str=device_public_key,
+                proposal_id=proposal_id,
+                signature_hex=signature,
+            )
+            if not valid_sig:
+                self.audit.record(
+                    actor="unauthenticated",
+                    action=proposal.action,
+                    tier=ActionTier.RED,
+                    status="blocked",
+                    summary_pt="Aprovacao bloqueada: assinatura Ed25519 invalida ou em falta.",
+                    summary_en="Approval blocked: invalid or missing Ed25519 device signature.",
+                    details={"proposal_id": proposal_id},
+                )
+                raise GuardrailError("Invalid or missing Ed25519 device signature")
 
         if proposal.tier == ActionTier.RED and not (biometric_verified and double_confirmed):
             raise GuardrailError(

@@ -1,6 +1,6 @@
 [package]
 name = "bastion-desktop"
-version = "0.2.0"
+version = "1.0.0"
 description = "BastionOS Native Desktop Client (Zero Browser, mDNS, Ed25519)"
 authors = ["dev-profectus"]
 license = "Apache-2.0"

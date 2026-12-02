@@ -136,12 +136,13 @@ class PairedDevice(BaseModel):
     device_id: str
     device_name: str
     public_key_fingerprint: str
+    public_key: str = ""
     biometric_bound: bool = True
     paired_at: datetime
 
 
 class ApplianceState(BaseModel):
-    version: str = "0.2.0"
+    version: str = "1.0.0"
     mode: str = "sandbox"
     box_name: str = "Bastion Casa"
     box_fingerprint: str
@@ -195,6 +196,8 @@ class ProposeActionRequest(BaseModel):
 class ApproveActionRequest(BaseModel):
     biometric_verified: bool = False
     double_confirmed: bool = False
+    device_public_key: str | None = None
+    signature: str | None = None
 
 
 class FaultInjectionRequest(BaseModel):

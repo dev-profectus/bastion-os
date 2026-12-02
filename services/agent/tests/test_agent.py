@@ -166,3 +166,81 @@ def test_atomic_snapshot_writer(tmp_path: Path) -> None:
     loaded = json.loads(snap_file.read_text(encoding="utf-8"))
     assert loaded["hardware"]["ram_total_mb"] == snap["hardware"]["ram_total_mb"]
     assert "nextcloud" in loaded["apps"]
+
+
+def test_agent_adguard_and_restic_actions(tmp_path: Path) -> None:
+    db_path = tmp_path / "core.db"
+    apps_root = tmp_path / "apps"
+    secret = "adguard-restic-secret"
+
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {
+                "id": "job-pause",
+                "action": "shield.pause",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"minutes": 15},
+            },
+            {
+                "id": "job-allow",
+                "action": "shield.allow_domain",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"domain": "banco.pt"},
+            },
+            {
+                "id": "job-bkp",
+                "action": "backup.run_now",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {},
+            },
+            {
+                "id": "job-rst",
+                "action": "backup.restore",
+                "tier": "red",
+                "status": "approved",
+                "params": {},
+            },
+        ],
+    )
+
+    ag_calls: list[tuple[str, str, dict[str, object] | None]] = []
+    cmds: list[list[str]] = []
+
+    def fake_ag(
+        method: str,
+        path: str,
+        body: dict[str, object] | None,
+    ) -> tuple[int, dict[str, object]]:
+        ag_calls.append((method, path, body))
+        if path == "/control/filtering/status":
+            return (200, {"user_rules": []})
+        return (200, {})
+
+    def fake_run(cmd: list[str], _cwd: Path | None) -> CommandResult:
+        cmds.append(cmd)
+        return CommandResult(returncode=0, stdout="ok")
+
+    agent = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+        runner=fake_run,
+        adguard_client=fake_ag,
+        health_checker=lambda _a: True,
+    )
+    results = dict((jid, st) for jid, st, _ in agent.process_pending_jobs())
+    assert results == {
+        "job-pause": "executed",
+        "job-allow": "executed",
+        "job-bkp": "executed",
+        "job-rst": "executed",
+    }
+    assert ("POST", "/control/protection", {"enabled": False, "duration": 900_000}) in ag_calls
+    assert ("POST", "/control/filtering/set_rules", {"rules": ["@@||banco.pt^"]}) in ag_calls
+    assert ["/usr/local/sbin/bastion-backup.sh"] in cmds
+    assert ["/usr/local/sbin/bastion-restore.sh"] in cmds

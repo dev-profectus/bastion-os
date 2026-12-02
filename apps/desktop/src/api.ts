@@ -90,11 +90,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ action, params, source: "desktop_app" }),
     }),
-  approveAction: (id: string, biometric_verified = false, double_confirmed = false) =>
-    req<ActionProposal>(`/api/actions/${id}/approve`, {
+  approveAction: async (id: string, biometric_verified = false, double_confirmed = false) => {
+    let authFields: { device_public_key?: string; signature?: string } = {};
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      authFields = await invoke<{ device_public_key: string; signature: string }>(
+        "sign_approval",
+        { proposalId: id }
+      );
+    }
+    return req<ActionProposal>(`/api/actions/${id}/approve`, {
       method: "POST",
-      body: JSON.stringify({ biometric_verified, double_confirmed }),
-    }),
+      body: JSON.stringify({ biometric_verified, double_confirmed, ...authFields }),
+    });
+  },
   rejectAction: (id: string) =>
     req<ActionProposal>(`/api/actions/${id}/reject`, { method: "POST" }),
   chatAi: (message: string, language: Language, prefer_ollama: boolean) =>

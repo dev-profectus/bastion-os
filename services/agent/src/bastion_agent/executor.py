@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import http.client
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -11,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
 
@@ -40,6 +44,7 @@ class CommandResult:
 
 
 CommandRunner = Callable[[list[str], Path | None], CommandResult]
+AdGuardClient = Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any]]]
 
 
 def default_runner(cmd: list[str], cwd: Path | None = None) -> CommandResult:
@@ -48,10 +53,38 @@ def default_runner(cmd: list[str], cwd: Path | None = None) -> CommandResult:
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=180,
         check=False,
     )
     return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+
+
+def default_adguard_client(
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    base = os.environ.get("BASTION_ADGUARD_URL", "http://127.0.0.1:8080")
+    parsed = urlparse(base)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 8080
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    auth = os.environ.get("BASTION_ADGUARD_AUTH", "").strip()
+    if auth:
+        encoded = base64.b64encode(auth.encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {encoded}"
+    payload = json.dumps(body).encode("utf-8") if body is not None else None
+    conn = http.client.HTTPConnection(host, port, timeout=5.0)
+    try:
+        conn.request(method, path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace").strip()
+        parsed_body: dict[str, Any] = {}
+        if raw.startswith("{"):
+            parsed_body = json.loads(raw)
+        return (resp.status, parsed_body)
+    finally:
+        conn.close()
 
 
 def canonical_json(data: Any) -> str:
@@ -68,6 +101,7 @@ class BastionAgentExecutor:
         apps_root: Path,
         agent_secret: str,
         runner: CommandRunner = default_runner,
+        adguard_client: AdGuardClient = default_adguard_client,
         health_checker: Callable[[str], bool] | None = None,
     ) -> None:
         self.db_path = db_path
@@ -75,6 +109,7 @@ class BastionAgentExecutor:
         self.apps_root.mkdir(parents=True, exist_ok=True)
         self._secret = agent_secret.encode("utf-8")
         self._runner = runner
+        self._adguard = adguard_client
         self._health_checker = health_checker or self._default_health_check
 
     def _sign(
@@ -145,7 +180,6 @@ class BastionAgentExecutor:
                 backup_path.unlink()
             return f"{app_id} deployed and healthy"
 
-        # Automatic rollback if deploy or post-deploy healthcheck failed
         if had_prev and backup_path.is_file():
             shutil.copy2(backup_path, compose_path)
             self._runner(["docker", "compose", "up", "-d"], app_dir)
@@ -171,8 +205,7 @@ class BastionAgentExecutor:
             app_id = str(params.get("app_id", ""))
             if app_id not in CERTIFIED_TEMPLATES:
                 raise RuntimeError(f"Unknown certified app: {app_id}")
-            app_dir = self.apps_root / app_id
-            res = self._runner(["docker", "compose", "down"], app_dir)
+            res = self._runner(["docker", "compose", "down"], self.apps_root / app_id)
             if res.returncode != 0:
                 raise RuntimeError(res.stderr or "docker compose down failed")
             return f"{app_id} stopped cleanly"
@@ -181,17 +214,55 @@ class BastionAgentExecutor:
             app_id = str(params.get("app_id", ""))
             if app_id not in CERTIFIED_TEMPLATES:
                 raise RuntimeError(f"Unknown certified app: {app_id}")
-            app_dir = self.apps_root / app_id
-            res = self._runner(["docker", "compose", "restart"], app_dir)
+            res = self._runner(["docker", "compose", "restart"], self.apps_root / app_id)
             if res.returncode != 0:
                 raise RuntimeError(res.stderr or "docker compose restart failed")
             return f"{app_id} restarted cleanly"
+
+        if action == "shield.pause":
+            minutes = max(1, min(int(params.get("minutes", 10)), 120))
+            code, _ = self._adguard(
+                "POST",
+                "/control/protection",
+                {"enabled": False, "duration": minutes * 60_000},
+            )
+            if code >= 300:
+                raise RuntimeError(f"AdGuard pause failed (HTTP {code})")
+            return f"Home Shield paused for {minutes} min via AdGuard API"
+
+        if action == "shield.resume":
+            code, _ = self._adguard("POST", "/control/protection", {"enabled": True})
+            if code >= 300:
+                raise RuntimeError(f"AdGuard resume failed (HTTP {code})")
+            return "Home Shield resumed via AdGuard API"
+
+        if action == "shield.allow_domain":
+            domain = str(params.get("domain", "")).strip().lower()
+            if not domain or "." not in domain or " " in domain:
+                raise RuntimeError("Invalid domain name")
+            code, data = self._adguard("GET", "/control/filtering/status", None)
+            if code >= 300:
+                raise RuntimeError(f"AdGuard filtering read failed (HTTP {code})")
+            rules = list(data.get("user_rules") or [])
+            rule_line = f"@@||{domain}^"
+            if rule_line not in rules:
+                rules.append(rule_line)
+            code2, _ = self._adguard("POST", "/control/filtering/set_rules", {"rules": rules})
+            if code2 >= 300:
+                raise RuntimeError(f"AdGuard set_rules failed (HTTP {code2})")
+            return f"Allowed {domain} in AdGuard Home"
 
         if action == "backup.run_now":
             res = self._runner(["/usr/local/sbin/bastion-backup.sh"], None)
             if res.returncode != 0:
                 raise RuntimeError(res.stderr or "Restic backup failed")
-            return "Encrypted Restic backup completed"
+            return "Encrypted Restic AES-256 backup completed"
+
+        if action == "backup.restore":
+            res = self._runner(["/usr/local/sbin/bastion-restore.sh"], None)
+            if res.returncode != 0:
+                raise RuntimeError(res.stderr or "Restic restore failed")
+            return "Encrypted Restic snapshot restored and verified"
 
         return f"Action {action} acknowledged by bastion-agent"
 
@@ -223,7 +294,6 @@ class BastionAgentExecutor:
         conn.commit()
 
     def process_pending_jobs(self) -> list[tuple[str, str, str]]:
-        """Poll SQLite WAL for approved jobs, verify HMAC, and execute safely."""
         if not self.db_path.is_file():
             return []
 

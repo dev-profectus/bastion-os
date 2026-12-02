@@ -5,7 +5,7 @@
   <service>
     <type>_bastion._tcp</type>
     <port>8420</port>
-    <txt-record>version=0.2.0</txt-record>
+    <txt-record>version=1.0.0</txt-record>
     <txt-record>mode=live</txt-record>
   </service>
 </service-group>

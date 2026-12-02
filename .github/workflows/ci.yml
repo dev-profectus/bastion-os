@@ -105,7 +105,7 @@ jobs:
           pip install bandit
           bandit -r services/core/src services/agent/src -ll
       - name: ShellCheck (factory provisioner)
-        run: shellcheck deploy/provision-appliance.sh
+        run: shellcheck deploy/provision-appliance.sh deploy/scripts/bastion-backup.sh deploy/scripts/bastion-restore.sh
       - name: Gitleaks Secret Scan
         uses: gitleaks/gitleaks-action@v2
         env:

@@ -1,4 +1,4 @@
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use rand::rngs::OsRng;
 use serde::Serialize;
@@ -21,6 +21,49 @@ struct DeviceIdentity {
     device_name: String,
     public_key: String,
     key_path: String,
+}
+
+#[derive(Serialize)]
+struct SignedApproval {
+    device_public_key: String,
+    signature: String,
+}
+
+fn load_or_create_signing_key() -> Result<(SigningKey, PathBuf), String> {
+    let base = std::env::var("LOCALAPPDATA")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let dir = base.join("Bastion");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let key_file = dir.join("device_ed25519.key");
+
+    let signing_key = if key_file.is_file() {
+        let raw_hex = fs::read_to_string(&key_file).map_err(|e| e.to_string())?;
+        let decoded = hex::decode(raw_hex.trim()).map_err(|e| e.to_string())?;
+        let arr: [u8; 32] = decoded
+            .try_into()
+            .map_err(|_| "Invalid Ed25519 key length".to_string())?;
+        SigningKey::from_bytes(&arr)
+    } else {
+        let mut csprng = OsRng;
+        let generated = SigningKey::generate(&mut csprng);
+        fs::write(&key_file, hex::encode(generated.to_bytes())).map_err(|e| e.to_string())?;
+        generated
+    };
+    Ok((signing_key, key_file))
+}
+
+#[tauri::command]
+fn sign_approval(proposal_id: String) -> Result<SignedApproval, String> {
+    let (signing_key, _) = load_or_create_signing_key()?;
+    let msg = format!("approve:{}", proposal_id);
+    let sig = signing_key.sign(msg.as_bytes());
+    let pub_hex = hex::encode(signing_key.verifying_key().to_bytes());
+    Ok(SignedApproval {
+        device_public_key: format!("ed25519:{}", pub_hex),
+        signature: hex::encode(sig.to_bytes()),
+    })
 }
 
 #[tauri::command]
@@ -171,6 +214,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             discover_appliances,
             get_or_create_device_identity,
+            sign_approval,
             open_explorer_folder,
             save_and_open_pdf
         ])

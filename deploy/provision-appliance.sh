@@ -33,6 +33,14 @@ if [[ ! -f "$ETC_DIR/agent.key" ]]; then
 fi
 AGENT_SECRET="$(cat "$ETC_DIR/agent.key")"
 
+if [[ ! -f "$ETC_DIR/restic.key" ]]; then
+  python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$ETC_DIR/restic.key"
+  chown root:root "$ETC_DIR/restic.key"
+  chmod 0600 "$ETC_DIR/restic.key"
+fi
+install -m 0750 "$REPO_DIR/deploy/scripts/bastion-backup.sh" /usr/local/sbin/bastion-backup.sh
+install -m 0750 "$REPO_DIR/deploy/scripts/bastion-restore.sh" /usr/local/sbin/bastion-restore.sh
+
 if [[ ! -f "$ETC_DIR/core.env" ]]; then
   PAIR_CODE="$(python3 -c 'import secrets; a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; print("BSTN-"+"".join(secrets.choice(a) for _ in range(4))+"-"+"".join(secrets.choice(a) for _ in range(4)))')"
   cat > "$ETC_DIR/core.env" <<EOF

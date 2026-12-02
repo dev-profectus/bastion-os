@@ -128,6 +128,8 @@ def create_app(
                 proposal_id,
                 biometric_verified=req.biometric_verified,
                 double_confirmed=req.double_confirmed,
+                device_public_key=req.device_public_key,
+                signature=req.signature,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

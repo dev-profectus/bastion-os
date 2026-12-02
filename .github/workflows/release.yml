@@ -1,0 +1,38 @@
+name: BastionOS Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    name: Build Windows Desktop Installer (.msi / .exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Build & publish Bastion Desktop installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "BastionOS ${{ github.ref_name }}"
+          releaseBody: |
+            ## BastionOS ${{ github.ref_name }}
+            Sovereign Personal Cloud Appliance managed by Local AI — native Windows installer (`.msi` / `.exe`), unprivileged FastAPI core, HMAC + Ed25519 security model, isolated host agent, and 1-command Ubuntu LTS factory provisioning.
+          releaseDraft: false
+          prerelease: false

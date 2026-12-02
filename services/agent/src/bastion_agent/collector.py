@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import http.client
 import json
 import os
 import platform
@@ -8,6 +10,9 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+
+MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
 
 def _read_linux_ram_mb() -> tuple[int, int]:
@@ -54,28 +59,98 @@ def _collect_docker_states() -> dict[str, str]:
     return out
 
 
-def collect_host_snapshot(data_root: Path = Path("/")) -> dict[str, Any]:
+def _adguard_get_json(path: str) -> dict[str, Any] | None:
+    base = os.environ.get("BASTION_ADGUARD_URL", "http://127.0.0.1:8080")
+    parsed = urlparse(base)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 8080
+    headers: dict[str, str] = {}
+    auth = os.environ.get("BASTION_ADGUARD_AUTH", "").strip()
+    if auth:
+        encoded = base64.b64encode(auth.encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {encoded}"
+    conn = http.client.HTTPConnection(host, port, timeout=1.5)
+    try:
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def collect_nextcloud_metrics(apps_root: Path) -> dict[str, Any]:
+    data_dir = apps_root / "nextcloud" / "data"
+    total_bytes = 0
+    photos = 0
+    if data_dir.is_dir():
+        for root_dir, _dirs, files in os.walk(data_dir):
+            for fname in files:
+                fpath = Path(root_dir) / fname
+                try:
+                    total_bytes += fpath.stat().st_size
+                    if fpath.suffix.lower() in MEDIA_EXTS:
+                        photos += 1
+                except OSError:
+                    continue
+    return {
+        "files_gb": round(total_bytes / (1024**3), 2),
+        "photos_synced": photos,
+        "explorer_path": r"\\bastion.local\Ficheiros",
+    }
+
+
+def collect_adguard_metrics() -> dict[str, Any]:
+    stats = _adguard_get_json("/control/stats") or {}
+    status = _adguard_get_json("/control/status") or {}
+    filtering = _adguard_get_json("/control/filtering/status") or {}
+    allowed: list[str] = []
+    for rule in filtering.get("user_rules") or []:
+        r = str(rule).strip()
+        if r.startswith("@@||") and r.endswith("^"):
+            allowed.append(r[4:-1])
+    paused = status.get("protection_enabled") is False
+    return {
+        "queries_today": int(stats.get("num_dns_queries", 0)),
+        "blocked_today": int(stats.get("num_blocked_filtering", 0)),
+        "paused_until": "paused" if paused else None,
+        "allowed_domains": allowed,
+    }
+
+
+def collect_backup_status(state_dir: Path) -> dict[str, Any] | None:
+    status_file = state_dir / "backup-status.json"
+    if not status_file.is_file():
+        return None
+    try:
+        data = json.loads(status_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def collect_host_snapshot(
+    data_root: Path = Path("/"),
+    *,
+    apps_root: Path | None = None,
+    state_dir: Path | None = None,
+) -> dict[str, Any]:
     ram_total, ram_used = _read_linux_ram_mb()
     disk = shutil.disk_usage(str(data_root))
     docker_map = _collect_docker_states()
+    resolved_apps = apps_root or Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
+    resolved_state = state_dir or Path("/var/lib/bastion")
     usb_dir = Path("/media/bastion-usb")
     usb_connected = usb_dir.is_dir() and any(usb_dir.iterdir())
 
-    def _app_entry(app_id: str, cname: str, version: str) -> dict[str, Any]:
-        st = docker_map.get(cname, "stopped")
-        running = st == "running"
-        return {
-            "id": app_id,
-            "enabled": running,
-            "status": "running" if running else "stopped",
-            "version": version,
-            "ram_mb": 0,
-            "auto_heal_attempts": 0,
-            "needs_attention": False,
-            "extra": {},
-        }
+    nc_running = docker_map.get("bastion-nextcloud", "stopped") == "running"
+    ag_running = docker_map.get("bastion-adguard", "stopped") == "running"
 
-    return {
+    snap: dict[str, Any] = {
         "collected_at": datetime.now(UTC).isoformat(),
         "hardware": {
             "profile": f"BastionOS Live ({platform.machine()} · Linux)",
@@ -100,15 +175,46 @@ def collect_host_snapshot(data_root: Path = Path("/")) -> dict[str, Any]:
             "usb_backup_label": "bastion-usb" if usb_connected else None,
         },
         "apps": {
-            "nextcloud": _app_entry("nextcloud", "bastion-nextcloud", "30.0.4"),
-            "adguard": _app_entry("adguard", "bastion-adguard", "0.107.55"),
+            "nextcloud": {
+                "id": "nextcloud",
+                "enabled": nc_running,
+                "status": "running" if nc_running else "stopped",
+                "version": "30.0.4",
+                "ram_mb": 0,
+                "auto_heal_attempts": 0,
+                "needs_attention": False,
+                "extra": collect_nextcloud_metrics(resolved_apps),
+            },
+            "adguard": {
+                "id": "adguard",
+                "enabled": ag_running,
+                "status": "running" if ag_running else "stopped",
+                "version": "0.107.55",
+                "ram_mb": 0,
+                "auto_heal_attempts": 0,
+                "needs_attention": False,
+                "extra": collect_adguard_metrics() if ag_running else {},
+            },
         },
     }
+    backup_info = collect_backup_status(resolved_state)
+    if backup_info:
+        snap["backup"] = backup_info
+    return snap
 
 
-def write_snapshot_atomic(snapshot_path: Path, data_root: Path = Path("/")) -> dict[str, Any]:
+def write_snapshot_atomic(
+    snapshot_path: Path,
+    data_root: Path = Path("/"),
+    *,
+    apps_root: Path | None = None,
+) -> dict[str, Any]:
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    snap = collect_host_snapshot(data_root=data_root)
+    snap = collect_host_snapshot(
+        data_root=data_root,
+        apps_root=apps_root,
+        state_dir=snapshot_path.parent,
+    )
     tmp_path = snapshot_path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(snap, indent=2), encoding="utf-8")
     os.replace(tmp_path, snapshot_path)

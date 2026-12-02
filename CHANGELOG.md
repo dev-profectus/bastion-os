@@ -2,6 +2,20 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [1.0.0] - 2026-12-02
+
+### Added
+- **End-to-End Ed25519 Approval Signatures:**
+  - Native Rust `sign_approval` command signs every approval with the paired device's Ed25519 private key.
+  - `bastion-core` verifies Ed25519 cryptographic signatures (`cryptography`) in live mode, blocking unsigned or unauthorized LAN requests with `403 Forbidden` and SHA-256 audit logging.
+- **Live AdGuard Home & Nextcloud Telemetry/Control (`bastion-agent`):**
+  - Real AdGuard Home API integration for stats, pause/resume, and custom allowlist rules (`shield.pause`, `shield.resume`, `shield.allow_domain`).
+  - Real Nextcloud disk/media usage metrics in `snapshot.json`.
+- **Automated Restic AES-256 Backup & Restore Scripts:**
+  - `deploy/scripts/bastion-backup.sh` (auto-detects USB repo, atomic MariaDB dump, `7d/4w` retention, atomic `backup-status.json`).
+  - `deploy/scripts/bastion-restore.sh` (integrity verification + snapshot restore).
+- **Automated Windows Installer Releases:**
+  - `.github/workflows/release.yml` compiles and publishes native Windows `.msi` and `.exe` installers on every `v*` tag.
 ## [0.2.0] - 2026-12-02
 
 ### Added
