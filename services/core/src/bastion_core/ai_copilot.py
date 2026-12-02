@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
 
 import httpx
@@ -70,11 +71,15 @@ class LocalAICopilot:
         self.keep_alive = os.environ.get("BASTION_OLLAMA_KEEP_ALIVE", DEFAULT_KEEP_ALIVE)
         self.timeout_seconds = timeout_seconds
         self.engine.hardware.ollama_model = self.model
+        self._status_cache: tuple[float, OllamaStatus] | None = None
 
-    def status(self) -> OllamaStatus:
+    def status(self, *, force: bool = False) -> OllamaStatus:
+        now = time.monotonic()
+        if not force and self._status_cache and now - self._status_cache[0] < 30.0:
+            return self._status_cache[1]
         reachable = False
         try:
-            with httpx.Client(timeout=2.0) as client:
+            with httpx.Client(timeout=0.5) as client:
                 resp = client.get(f"{self.ollama_url}/api/tags")
                 if resp.status_code == 200:
                     reachable = True
@@ -86,12 +91,14 @@ class LocalAICopilot:
                         self.engine.hardware.ollama_model = chosen
         except (httpx.HTTPError, ValueError):
             reachable = False
-        return OllamaStatus(
+        result = OllamaStatus(
             reachable=reachable,
             url=self.ollama_url,
             model=self.model,
             keep_alive=self.keep_alive,
         )
+        self._status_cache = (now, result)
+        return result
 
     def _build_system_prompt(self) -> str:
         state = self.engine.get_state()

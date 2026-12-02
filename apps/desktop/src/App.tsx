@@ -73,19 +73,28 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, a, o] = await Promise.all([api.getState(), api.getAudit(), api.getAiStatus()]);
+      const [s, a] = await Promise.all([api.getState(), api.getAudit()]);
       setState(s);
       setAudit(a);
-      setAiStatus(o);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reach bastion-core");
     }
   }, []);
 
+  const refreshAiStatus = useCallback(async () => {
+    try {
+      const o = await api.getAiStatus();
+      setAiStatus(o);
+    } catch {
+      // Non-blocking background check
+    }
+  }, []);
+
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    void refreshAiStatus();
+  }, [refresh, refreshAiStatus]);
 
   const handlePair = async () => {
     try {
@@ -415,7 +424,7 @@ export default function App() {
             ).map(([key, label, Icon]) => (
               <button
                 key={key}
-                onClick={() => setTab(key)}
+                onClick={() => { setTab(key); if (key === "ai") void refreshAiStatus(); }}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
                   tab === key
                     ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
