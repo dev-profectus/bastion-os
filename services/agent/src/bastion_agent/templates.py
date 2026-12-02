@@ -70,7 +70,7 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       - ./work:/opt/adguardhome/work
       - ./conf:/opt/adguardhome/conf
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ || wget -qO- http://127.0.0.1:80/ || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || wget -qO- http://localhost:80/"]
       interval: 30s
       timeout: 5s
       retries: 3
