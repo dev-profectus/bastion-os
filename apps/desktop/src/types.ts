@@ -1,0 +1,123 @@
+export type Language = "pt" | "en";
+export type ActionTier = "green" | "yellow" | "red";
+export type ActionStatus = "pending" | "executed" | "rejected" | "failed";
+export type AppStatus = "running" | "stopped" | "unhealthy";
+export type BackupTarget = "none" | "usb" | "cloud";
+
+export interface DiskHealth {
+  slot: string;
+  model: string;
+  size_gb: number;
+  used_gb: number;
+  temp_c: number;
+  smart_status: string;
+}
+
+export interface HardwareSnapshot {
+  profile: string;
+  cpu_percent: number;
+  cpu_temp_c: number;
+  ram_total_mb: number;
+  ram_used_mb: number;
+  ollama_loaded: boolean;
+  ollama_model: string;
+  raid_status: string;
+  disks: DiskHealth[];
+  usb_backup_connected: boolean;
+  usb_backup_label: string | null;
+}
+
+export interface AppRuntimeState {
+  id: string;
+  enabled: boolean;
+  status: AppStatus;
+  version: string;
+  ram_mb: number;
+  auto_heal_attempts: number;
+  needs_attention: boolean;
+  extra: Record<string, unknown>;
+}
+
+export interface BackupState {
+  target: BackupTarget;
+  last_snapshot_at: string | null;
+  last_status: string;
+  encrypted_aes256: boolean;
+  snapshots_count: number;
+}
+
+export interface ActionProposal {
+  id: string;
+  action: string;
+  tier: ActionTier;
+  status: ActionStatus;
+  params: Record<string, unknown>;
+  source: string;
+  title_pt: string;
+  title_en: string;
+  reason_pt: string;
+  reason_en: string;
+  created_at: string;
+  resolved_at: string | null;
+  result_message: string | null;
+}
+
+export interface PairedDevice {
+  device_id: string;
+  device_name: string;
+  public_key_fingerprint: string;
+  biometric_bound: boolean;
+  paired_at: string;
+}
+
+export interface ApplianceState {
+  version: string;
+  mode: string;
+  box_name: string;
+  box_fingerprint: string;
+  language: Language;
+  paired: boolean;
+  wizard_completed: boolean;
+  emergency_kit_printed: boolean;
+  paired_devices: PairedDevice[];
+  hardware: HardwareSnapshot;
+  apps: Record<string, AppRuntimeState>;
+  backup: BackupState;
+  pending_actions: ActionProposal[];
+  alerts: Array<{ severity: string; pt: string; en: string }>;
+}
+
+export interface ChatResponse {
+  reply: string;
+  engine_used: string;
+  model: string;
+  proposal: ActionProposal | null;
+  guardrail_blocked: boolean;
+}
+
+export interface OllamaStatus {
+  reachable: boolean;
+  url: string;
+  model: string;
+  keep_alive: string;
+  ram_when_loaded_mb: number;
+}
+
+export interface AuditEvent {
+  seq: number;
+  timestamp: string;
+  actor: string;
+  action: string;
+  tier: ActionTier;
+  status: string;
+  summary_pt: string;
+  summary_en: string;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface AuditResponse {
+  chain_valid: boolean;
+  count: number;
+  events: AuditEvent[];
+}

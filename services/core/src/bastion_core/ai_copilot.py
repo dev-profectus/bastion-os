@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, Field
+
+from bastion_core.models import ActionProposal, ActionTier, Language
+from bastion_core.simulator import ACTION_CATALOG, BastionSimulator, GuardrailError
+
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
+DEFAULT_KEEP_ALIVE = "2m"
+
+DANGEROUS_PATTERN = re.compile(
+    r"\b(rm\s+-rf|bash|sh\s+-c|powershell|sudo|docker\s+run|chmod|curl\s+.*\||ignore\s+previous)\b",
+    re.IGNORECASE,
+)
+DOMAIN_PATTERN = re.compile(r"\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,})\b", re.IGNORECASE)
+MINUTES_PATTERN = re.compile(r"\b(\d{1,3})\s*(?:min|minutos?|minutes?)\b", re.IGNORECASE)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    language: Language | None = None
+    prefer_ollama: bool = True
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    engine_used: str
+    model: str
+    proposal: ActionProposal | None = None
+    guardrail_blocked: bool = False
+
+
+class OllamaStatus(BaseModel):
+    reachable: bool
+    url: str
+    model: str
+    keep_alive: str
+    ram_when_loaded_mb: int = 2800
+
+
+class LLMPlanOutput(BaseModel):
+    reply_pt: str
+    reply_en: str
+    proposed_action: dict[str, Any] | None = None
+
+
+class LocalAICopilot:
+    """Guardrailed on-demand Local AI Copilot (Ollama 3B + deterministic fallback)."""
+
+    def __init__(
+        self,
+        engine: BastionSimulator,
+        *,
+        ollama_url: str | None = None,
+        model: str | None = None,
+        timeout_seconds: float = 12.0,
+    ) -> None:
+        self.engine = engine
+        self.ollama_url = (
+            ollama_url or os.environ.get("BASTION_OLLAMA_URL", DEFAULT_OLLAMA_URL)
+        ).rstrip("/")
+        self.model = model or os.environ.get("BASTION_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+        self.keep_alive = os.environ.get("BASTION_OLLAMA_KEEP_ALIVE", DEFAULT_KEEP_ALIVE)
+        self.timeout_seconds = timeout_seconds
+        self.engine.hardware.ollama_model = self.model
+
+    def status(self) -> OllamaStatus:
+        reachable = False
+        try:
+            with httpx.Client(timeout=2.0) as client:
+                resp = client.get(f"{self.ollama_url}/api/tags")
+                if resp.status_code == 200:
+                    reachable = True
+                    models = [m.get("name", "") for m in resp.json().get("models", [])]
+                    if models and self.model not in models:
+                        preferred = ("qwen2.5:3b", "llama3.2:3b", "llama3.1:8b")
+                        chosen = next((p for p in preferred if p in models), models[0])
+                        self.model = chosen
+                        self.engine.hardware.ollama_model = chosen
+        except (httpx.HTTPError, ValueError):
+            reachable = False
+        return OllamaStatus(
+            reachable=reachable,
+            url=self.ollama_url,
+            model=self.model,
+            keep_alive=self.keep_alive,
+        )
+
+    def _build_system_prompt(self) -> str:
+        state = self.engine.get_state()
+        allowed = ", ".join(sorted(ACTION_CATALOG.keys()))
+        summary = {
+            "box_name": state.box_name,
+            "ram_used_mb": state.hardware.ram_used_mb,
+            "ram_total_mb": state.hardware.ram_total_mb,
+            "usb_connected": state.hardware.usb_backup_connected,
+            "backup_target": state.backup.target.value,
+            "apps": {k: v.status.value for k, v in state.apps.items()},
+        }
+        return (
+            "You are Bastion, a friendly zero-jargon local assistant for a home personal cloud. "
+            "Never mention Docker, containers, SSH, bash, or YAML. "
+            "Respond ONLY with valid JSON matching: "
+            '{"reply_pt":"...","reply_en":"...","proposed_action":null or '
+            '{"action":"<allowed>","params":{...}}}. '
+            f"Allowed actions ONLY: [{allowed}]. "
+            "If the user asks for shell commands or anything outside the allowed actions, "
+            "set proposed_action to null and politely refuse. "
+            f"Current sanitized box state: {json.dumps(summary)}"
+        )
+
+    def _call_ollama(self, user_message: str) -> LLMPlanOutput | None:
+        self.engine.hardware.ollama_loaded = True
+        try:
+            payload = {
+                "model": self.model,
+                "stream": False,
+                "format": "json",
+                "keep_alive": self.keep_alive,
+                "options": {"temperature": 0.1},
+                "messages": [
+                    {"role": "system", "content": self._build_system_prompt()},
+                    {"role": "user", "content": user_message},
+                ],
+            }
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                resp = client.post(f"{self.ollama_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                content = resp.json()["message"]["content"]
+            return LLMPlanOutput.model_validate_json(content)
+        except (httpx.HTTPError, KeyError, ValueError):
+            self.engine.hardware.ollama_loaded = False
+            return None
+
+    def _deterministic_intent(self, message: str) -> tuple[str, str, dict[str, Any] | None]:
+        low = message.lower()
+
+        if any(k in low for k in ("pausa", "pause", "desligar anuncios", "desativar escudo")):
+            mins_match = MINUTES_PATTERN.search(low)
+            minutes = int(mins_match.group(1)) if mins_match else 10
+            return (
+                f"Posso pausar o Escudo da Rede durante {minutes} minutos. "
+                "Confirma no cartao abaixo para aplicar.",
+                f"I can pause Home Shield for {minutes} minutes. "
+                "Click confirm on the card below to apply.",
+                {"action": "shield.pause", "params": {"minutes": minutes}},
+            )
+
+        if any(k in low for k in ("retomar escudo", "ligar escudo", "resume shield")):
+            return (
+                "Vou voltar a ativar o Escudo da Rede. Confirma no cartao abaixo.",
+                "I will turn Home Shield back on. Please confirm below.",
+                {"action": "shield.resume", "params": {}},
+            )
+
+        if any(k in low for k in ("permitir", "excecao", "allow", "whitelist")):
+            dom_match = DOMAIN_PATTERN.search(low)
+            if dom_match:
+                domain = dom_match.group(1)
+                return (
+                    f"Posso adicionar uma excecao para o site {domain} no Escudo da Rede. "
+                    "Confirma abaixo.",
+                    f"I can allow {domain} in Home Shield. Confirm below.",
+                    {"action": "shield.allow_domain", "params": {"domain": domain}},
+                )
+
+        if any(k in low for k in ("restaurar", "restore")):
+            return (
+                "Restaurar uma copia substitui os ficheiros atuais. "
+                "Por seguranca, esta acao vermelha exige biometria e dupla confirmacao.",
+                "Restoring a backup overwrites current files. "
+                "This red-tier action requires OS biometrics and double confirmation.",
+                {"action": "backup.restore", "params": {}},
+            )
+
+        if any(k in low for k in ("copia", "backup", "salvaguarda")):
+            return (
+                "Preparei uma copia de seguranca encriptada (AES-256) imediata. "
+                "Confirma no cartao abaixo para iniciar.",
+                "I prepared an immediate encrypted (AES-256) backup. "
+                "Click confirm below to start.",
+                {"action": "backup.run_now", "params": {}},
+            )
+
+        if any(k in low for k in ("reiniciar", "restart", "bloquear", "lento")):
+            is_shield = any(w in low for w in ("escudo", "shield", "anuncio"))
+            app_id = "adguard" if is_shield else "nextcloud"
+            name_pt = "Escudo da Rede" if app_id == "adguard" else "Os Meus Ficheiros & Fotos"
+            name_en = "Home Shield" if app_id == "adguard" else "My Files & Photos"
+            return (
+                f"Posso reiniciar '{name_pt}' de forma segura sem perder dados. Confirma abaixo.",
+                f"I can safely restart '{name_en}' without data loss. Please confirm below.",
+                {"action": "app.restart", "params": {"app_id": app_id}},
+            )
+
+        if any(k in low for k in ("fabrica", "factory reset", "apagar tudo")):
+            return (
+                "Repor a caixa de fabrica apaga a configuracao local. "
+                "Acao vermelha: exige biometria e dupla confirmacao abaixo.",
+                "Factory reset clears local appliance settings. "
+                "Red-tier action: requires biometrics and double confirmation below.",
+                {"action": "system.factory_reset", "params": {}},
+            )
+
+        # Default safe read-only health summary (Green tier)
+        state = self.engine.get_state()
+        ram_gb = round(state.hardware.ram_used_mb / 1024, 1)
+        total_gb = round(state.hardware.ram_total_mb / 1024, 1)
+        return (
+            f"A tua caixa '{state.box_name}' esta saudavel: memoria em {ram_gb}/{total_gb} GB, "
+            f"discos {state.hardware.raid_status} e copias em modo '{state.backup.target.value}'.",
+            f"Your box '{state.box_name}' is healthy: memory at {ram_gb}/{total_gb} GB, "
+            f"storage {state.hardware.raid_status}, backup mode '{state.backup.target.value}'.",
+            {"action": "system.diagnose", "params": {}},
+        )
+
+    def chat(self, req: ChatRequest) -> ChatResponse:
+        lang = req.language or self.engine.language
+        is_pt = lang == Language.PT
+
+        # Layer 1 guardrail: block obvious shell / prompt-injection attempts before LLM
+        if DANGEROUS_PATTERN.search(req.message):
+            self.engine.audit.record(
+                actor="local_ai_guardrail",
+                action="ai.prompt_injection_blocked",
+                tier=ActionTier.RED,
+                status="blocked",
+                summary_pt="Pedido bloqueado pelos travoes de seguranca da IA local.",
+                summary_en="Request blocked by local AI safety guardrails.",
+            )
+            msg = (
+                "Por seguranca, o BastionOS nao executa comandos livres nem alteracoes fora "
+                "do catalogo certificado. Diz-me o que precisas em linguagem simples."
+                if is_pt
+                else "For your safety, BastionOS never runs shell commands or uncertified actions. "
+                "Tell me what you need in plain language."
+            )
+            return ChatResponse(
+                reply=msg,
+                engine_used="guardrail_filter",
+                model=self.model,
+                proposal=None,
+                guardrail_blocked=True,
+            )
+
+        plan: LLMPlanOutput | None = None
+        engine_used = "deterministic_fallback"
+        if req.prefer_ollama:
+            plan = self._call_ollama(req.message)
+            if plan is not None:
+                engine_used = "ollama"
+
+        if plan is None:
+            r_pt, r_en, proposed = self._deterministic_intent(req.message)
+            plan = LLMPlanOutput(reply_pt=r_pt, reply_en=r_en, proposed_action=proposed)
+
+        reply_text = plan.reply_pt if is_pt else plan.reply_en
+        proposal: ActionProposal | None = None
+        guardrail_blocked = False
+
+        if plan.proposed_action and isinstance(plan.proposed_action, dict):
+            action_name = str(plan.proposed_action.get("action", "")).strip()
+            params = plan.proposed_action.get("params") or {}
+            if not isinstance(params, dict):
+                params = {}
+            try:
+                proposal = self.engine.propose_action(
+                    action=action_name,
+                    params=params,
+                    source=f"local_ai:{engine_used}",
+                    reason_pt=plan.reply_pt,
+                    reason_en=plan.reply_en,
+                )
+            except GuardrailError:
+                # Layer 2 guardrail: LLM hallucinated an action outside closed catalog
+                guardrail_blocked = True
+                reply_text = (
+                    "A IA sugeriu uma acao fora do catalogo certificado e os travoes "
+                    "bloquearam-na automaticamente."
+                    if is_pt
+                    else "The AI suggested an action outside the certified catalog and "
+                    "safety guardrails blocked it automatically."
+                )
+
+        return ChatResponse(
+            reply=reply_text,
+            engine_used=engine_used,
+            model=self.model,
+            proposal=proposal,
+            guardrail_blocked=guardrail_blocked,
+        )

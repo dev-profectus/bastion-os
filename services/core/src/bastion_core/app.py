@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from bastion_core import __version__
+from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
+from bastion_core.emergency_kit import generate_emergency_kit_pdf
+from bastion_core.models import (
+    ActionProposal,
+    ApplianceState,
+    AppManifest,
+    ApproveActionRequest,
+    AuditEvent,
+    EmergencyKitRequest,
+    FaultInjectionRequest,
+    ProposeActionRequest,
+    WizardCompleteRequest,
+    WizardPairRequest,
+    WizardPairResponse,
+)
+from bastion_core.simulator import BastionSimulator, GuardrailError
+
+
+def create_app(
+    catalog_dir: Path | None = None,
+    *,
+    ollama_url: str | None = None,
+    ollama_model: str | None = None,
+) -> FastAPI:
+    api = FastAPI(
+        title="BastionOS Core API",
+        version=__version__,
+        description="Unprivileged appliance control plane with 3-tier guardrails and local AI.",
+    )
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:1420",
+            "http://127.0.0.1:1420",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    engine = BastionSimulator(catalog_dir=catalog_dir)
+    copilot = LocalAICopilot(engine, ollama_url=ollama_url, model=ollama_model)
+    api.state.engine = engine
+    api.state.copilot = copilot
+
+    @api.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__, "mode": "sandbox"}
+
+    @api.get("/api/state", response_model=ApplianceState)
+    def get_state() -> ApplianceState:
+        return engine.get_state()
+
+    @api.get("/api/catalog", response_model=list[AppManifest])
+    def get_catalog() -> list[AppManifest]:
+        return list(engine.manifests.values())
+
+    @api.post("/api/wizard/pair", response_model=WizardPairResponse)
+    def wizard_pair(req: WizardPairRequest) -> WizardPairResponse:
+        try:
+            return engine.pair_device(req)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.post("/api/wizard/complete", response_model=ApplianceState)
+    def wizard_complete(req: WizardCompleteRequest) -> ApplianceState:
+        try:
+            return engine.complete_wizard(req)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/emergency-kit/pdf")
+    def emergency_kit_pdf(req: EmergencyKitRequest) -> Response:
+        state = engine.get_state()
+        pdf_bytes = generate_emergency_kit_pdf(
+            box_name=state.box_name,
+            box_fingerprint=state.box_fingerprint,
+            recovery_key=req.recovery_key,
+            language=req.language or state.language,
+            backup_target=req.backup_target or state.backup.target,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="BastionOS-Emergency-Kit.pdf"'},
+        )
+
+    @api.post("/api/actions/propose", response_model=ActionProposal)
+    def propose_action(req: ProposeActionRequest) -> ActionProposal:
+        try:
+            return engine.propose_action(
+                action=req.action,
+                params=req.params,
+                source=req.source,
+                reason_pt=req.reason_pt,
+                reason_en=req.reason_en,
+            )
+        except GuardrailError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/actions/{proposal_id}/approve", response_model=ActionProposal)
+    def approve_action(proposal_id: str, req: ApproveActionRequest) -> ActionProposal:
+        try:
+            return engine.approve_action(
+                proposal_id,
+                biometric_verified=req.biometric_verified,
+                double_confirmed=req.double_confirmed,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.post("/api/actions/{proposal_id}/reject", response_model=ActionProposal)
+    def reject_action(proposal_id: str) -> ActionProposal:
+        try:
+            return engine.reject_action(proposal_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except GuardrailError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.get("/api/audit")
+    def get_audit(limit: int = 100) -> dict[str, object]:
+        events: list[AuditEvent] = engine.audit.list_events(limit=limit)
+        return {
+            "chain_valid": engine.audit.verify_chain(),
+            "count": len(events),
+            "events": [e.model_dump(mode="json") for e in events],
+        }
+
+    @api.post("/api/sandbox/fault", response_model=ApplianceState)
+    def inject_fault(req: FaultInjectionRequest) -> ApplianceState:
+        try:
+            return engine.inject_fault(req.fault, req.target_app)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/sandbox/tick", response_model=list[ActionProposal])
+    def maintenance_tick() -> list[ActionProposal]:
+        return engine.run_maintenance_tick()
+
+    @api.get("/api/ai/status", response_model=OllamaStatus)
+    def ai_status() -> OllamaStatus:
+        return copilot.status()
+
+    @api.post("/api/ai/chat", response_model=ChatResponse)
+    def ai_chat(req: ChatRequest) -> ChatResponse:
+        return copilot.chat(req)
+
+    return api
+
+
+app = create_app()

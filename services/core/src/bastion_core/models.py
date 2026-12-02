@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class Language(StrEnum):
+    PT = "pt"
+    EN = "en"
+
+
+class ActionTier(StrEnum):
+    GREEN = "green"
+    YELLOW = "yellow"
+    RED = "red"
+
+
+class ActionStatus(StrEnum):
+    PENDING = "pending"
+    EXECUTED = "executed"
+    REJECTED = "rejected"
+    FAILED = "failed"
+
+
+class AppStatus(StrEnum):
+    RUNNING = "running"
+    STOPPED = "stopped"
+    UNHEALTHY = "unhealthy"
+
+
+class BackupTarget(StrEnum):
+    NONE = "none"
+    USB = "usb"
+    CLOUD = "cloud"
+
+
+class AppUIText(BaseModel):
+    name: str
+    short_description: str
+    primary_action: str
+    secondary_action: str
+
+
+class AppManifest(BaseModel):
+    id: str
+    category: str
+    certified: bool
+    compose_guard_score: int
+    version: str
+    ram_idle_mb: int
+    ram_peak_mb: int
+    ports_internal: list[int]
+    ui: dict[Language, AppUIText]
+    health_endpoint: str
+    backup_paths: list[str]
+    allowed_actions: list[str]
+
+
+class AppRuntimeState(BaseModel):
+    id: str
+    enabled: bool = False
+    status: AppStatus = AppStatus.STOPPED
+    version: str
+    ram_mb: int = 0
+    auto_heal_attempts: int = 0
+    needs_attention: bool = False
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class DiskHealth(BaseModel):
+    slot: str
+    model: str
+    size_gb: int
+    used_gb: float
+    temp_c: int
+    smart_status: str = "PASSED"
+
+
+class HardwareSnapshot(BaseModel):
+    profile: str = "Intel N100 (4 cores · CPU-only · Sandbox)"
+    cpu_percent: float = 4.2
+    cpu_temp_c: int = 41
+    ram_total_mb: int = 16384
+    ram_used_mb: int = 620
+    ollama_loaded: bool = False
+    ollama_model: str = "qwen2.5:3b"
+    raid_status: str = "HEALTHY (RAID-1)"
+    disks: list[DiskHealth]
+    usb_backup_connected: bool = False
+    usb_backup_label: str | None = None
+
+
+class BackupState(BaseModel):
+    target: BackupTarget = BackupTarget.NONE
+    last_snapshot_at: datetime | None = None
+    last_status: str = "never"
+    encrypted_aes256: bool = True
+    snapshots_count: int = 0
+
+
+class ActionProposal(BaseModel):
+    id: str
+    action: str
+    tier: ActionTier
+    status: ActionStatus = ActionStatus.PENDING
+    params: dict[str, Any] = Field(default_factory=dict)
+    source: str = "user"
+    title_pt: str
+    title_en: str
+    reason_pt: str
+    reason_en: str
+    created_at: datetime
+    resolved_at: datetime | None = None
+    result_message: str | None = None
+
+
+class AuditEvent(BaseModel):
+    seq: int
+    timestamp: datetime
+    actor: str
+    action: str
+    tier: ActionTier
+    status: str
+    summary_pt: str
+    summary_en: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    prev_hash: str
+    entry_hash: str
+
+
+class PairedDevice(BaseModel):
+    device_id: str
+    device_name: str
+    public_key_fingerprint: str
+    biometric_bound: bool = True
+    paired_at: datetime
+
+
+class ApplianceState(BaseModel):
+    version: str = "0.1.0"
+    mode: str = "sandbox"
+    box_name: str = "Bastion Casa"
+    box_fingerprint: str
+    language: Language = Language.PT
+    paired: bool = False
+    wizard_completed: bool = False
+    emergency_kit_printed: bool = False
+    paired_devices: list[PairedDevice] = Field(default_factory=list)
+    hardware: HardwareSnapshot
+    apps: dict[str, AppRuntimeState]
+    backup: BackupState
+    pending_actions: list[ActionProposal] = Field(default_factory=list)
+    alerts: list[dict[str, str]] = Field(default_factory=list)
+
+
+class WizardPairRequest(BaseModel):
+    pairing_code: str = Field(min_length=4, max_length=64)
+    device_name: str = Field(min_length=1, max_length=64)
+    device_public_key: str = Field(min_length=16, max_length=256)
+    box_name: str = Field(default="Bastion Casa", min_length=1, max_length=64)
+    language: Language = Language.PT
+
+
+class WizardPairResponse(BaseModel):
+    paired: bool
+    device: PairedDevice
+    box_fingerprint: str
+    recovery_key: str
+
+
+class WizardCompleteRequest(BaseModel):
+    enable_apps: list[str] = Field(default_factory=lambda: ["nextcloud", "adguard"])
+    backup_target: BackupTarget = BackupTarget.USB
+    emergency_kit_printed: bool = True
+
+
+class EmergencyKitRequest(BaseModel):
+    recovery_key: str = Field(min_length=12, max_length=64)
+    language: Language | None = None
+    backup_target: BackupTarget | None = None
+
+
+class ProposeActionRequest(BaseModel):
+    action: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    source: str = "user"
+    reason_pt: str | None = None
+    reason_en: str | None = None
+
+
+class ApproveActionRequest(BaseModel):
+    biometric_verified: bool = False
+    double_confirmed: bool = False
+
+
+class FaultInjectionRequest(BaseModel):
+    fault: str
+    target_app: str | None = None

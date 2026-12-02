@@ -1,0 +1,566 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from bastion_core.audit import AuditLog
+from bastion_core.catalog import load_catalog
+from bastion_core.models import (
+    ActionProposal,
+    ActionStatus,
+    ActionTier,
+    ApplianceState,
+    AppManifest,
+    AppRuntimeState,
+    AppStatus,
+    BackupState,
+    BackupTarget,
+    DiskHealth,
+    HardwareSnapshot,
+    Language,
+    PairedDevice,
+    WizardCompleteRequest,
+    WizardPairRequest,
+    WizardPairResponse,
+)
+
+# Closed allowlist of actions and their mandatory guardrail tiers.
+ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
+    "system.diagnose": (
+        ActionTier.GREEN,
+        "Verificar saude da caixa",
+        "Run appliance health diagnostic",
+    ),
+    "app.auto_heal": (
+        ActionTier.GREEN,
+        "Recuperacao automatica de servico",
+        "Automatic service self-healing",
+    ),
+    "app.enable": (
+        ActionTier.YELLOW,
+        "Ativar aplicacao certificada",
+        "Enable certified application",
+    ),
+    "app.disable": (
+        ActionTier.YELLOW,
+        "Desativar aplicacao certificada",
+        "Disable certified application",
+    ),
+    "app.restart": (
+        ActionTier.YELLOW,
+        "Reiniciar aplicacao",
+        "Restart application",
+    ),
+    "app.update": (
+        ActionTier.YELLOW,
+        "Atualizar aplicacao (com rollback automatico)",
+        "Update application (with automatic rollback)",
+    ),
+    "shield.pause": (
+        ActionTier.YELLOW,
+        "Pausar Escudo da Rede temporariamente",
+        "Temporarily pause Home Shield",
+    ),
+    "shield.resume": (
+        ActionTier.YELLOW,
+        "Retomar Escudo da Rede",
+        "Resume Home Shield",
+    ),
+    "shield.allow_domain": (
+        ActionTier.YELLOW,
+        "Permitir site no Escudo da Rede",
+        "Allow website in Home Shield",
+    ),
+    "backup.run_now": (
+        ActionTier.YELLOW,
+        "Executar copia de seguranca encriptada agora",
+        "Run encrypted backup now",
+    ),
+    "backup.change_target": (
+        ActionTier.RED,
+        "Alterar destino das copias de seguranca",
+        "Change backup destination",
+    ),
+    "backup.restore": (
+        ActionTier.RED,
+        "Restaurar copia de seguranca (sobrescreve dados)",
+        "Restore backup snapshot (overwrites data)",
+    ),
+    "device.revoke": (
+        ActionTier.RED,
+        "Revogar acesso de computador emparelhado",
+        "Revoke paired computer access",
+    ),
+    "system.factory_reset": (
+        ActionTier.RED,
+        "Repor caixa de fabrica",
+        "Factory reset appliance",
+    ),
+}
+
+BASE_OS_RAM_MB = 620
+OLLAMA_ACTIVE_RAM_MB = 2800
+MAX_AUTO_HEAL_PER_WINDOW = 3
+AUTO_HEAL_WINDOW = timedelta(minutes=15)
+
+
+class GuardrailError(ValueError):
+    """Raised when an action violates closed-catalog or approval guardrails."""
+
+
+class BastionSimulator:
+    """Deterministic Intel N100 (16 GB RAM CPU-only) sandbox engine."""
+
+    def __init__(self, catalog_dir: Path | None = None) -> None:
+        self.manifests: dict[str, AppManifest] = load_catalog(catalog_dir)
+        self.audit = AuditLog()
+        self._pairing_code = os.environ.get("BASTION_PAIRING_CODE", "BSTN-4829-K7Q2")
+        self._recovery_key_hash: str | None = None
+        self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
+        self._proposals: dict[str, ActionProposal] = {}
+        self._box_fingerprint = f"SHA256:{secrets.token_hex(12).upper()}"
+
+        self.box_name = "Bastion Casa"
+        self.language = Language.PT
+        self.paired = False
+        self.wizard_completed = False
+        self.emergency_kit_printed = False
+        self.paired_devices: list[PairedDevice] = []
+        self.alerts: list[dict[str, str]] = []
+
+        self.hardware = HardwareSnapshot(
+            disks=[
+                DiskHealth(
+                    slot="NVMe-1 (RAID-1)",
+                    model="Kingston NV3 500GB",
+                    size_gb=500,
+                    used_gb=42.5,
+                    temp_c=33,
+                ),
+                DiskHealth(
+                    slot="NVMe-2 (RAID-1)",
+                    model="Kingston NV3 500GB",
+                    size_gb=500,
+                    used_gb=42.5,
+                    temp_c=34,
+                ),
+            ]
+        )
+
+        self.apps: dict[str, AppRuntimeState] = {
+            "nextcloud": AppRuntimeState(
+                id="nextcloud",
+                enabled=False,
+                status=AppStatus.STOPPED,
+                version=self.manifests["nextcloud"].version,
+                extra={
+                    "files_gb": 18.4,
+                    "photos_synced": 1420,
+                    "explorer_path": r"\\bastion.local\Ficheiros",
+                },
+            ),
+            "adguard": AppRuntimeState(
+                id="adguard",
+                enabled=False,
+                status=AppStatus.STOPPED,
+                version=self.manifests["adguard"].version,
+                extra={
+                    "queries_today": 14820,
+                    "blocked_today": 2914,
+                    "paused_until": None,
+                    "allowed_domains": [],
+                },
+            ),
+        }
+        self.backup = BackupState()
+        self._recalculate_resources()
+
+    def _recalculate_resources(self) -> None:
+        ram = BASE_OS_RAM_MB
+        cpu = 3.2
+        for app_id, runtime in self.apps.items():
+            manifest = self.manifests[app_id]
+            if runtime.enabled and runtime.status == AppStatus.RUNNING:
+                runtime.ram_mb = manifest.ram_idle_mb
+                ram += manifest.ram_idle_mb
+                cpu += 2.5 if app_id == "nextcloud" else 0.8
+            else:
+                runtime.ram_mb = 0
+        if self.hardware.ollama_loaded:
+            ram += OLLAMA_ACTIVE_RAM_MB
+            cpu += 42.0
+        self.hardware.ram_used_mb = min(ram, self.hardware.ram_total_mb)
+        self.hardware.cpu_percent = round(min(cpu, 99.0), 1)
+
+    @staticmethod
+    def _generate_recovery_key() -> str:
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        groups = ["".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(5)]
+        return "BSTN-" + "-".join(groups)
+
+    def get_state(self) -> ApplianceState:
+        self._recalculate_resources()
+        pending = [p for p in self._proposals.values() if p.status == ActionStatus.PENDING]
+        return ApplianceState(
+            box_name=self.box_name,
+            box_fingerprint=self._box_fingerprint,
+            language=self.language,
+            paired=self.paired,
+            wizard_completed=self.wizard_completed,
+            emergency_kit_printed=self.emergency_kit_printed,
+            paired_devices=list(self.paired_devices),
+            hardware=self.hardware,
+            apps=self.apps,
+            backup=self.backup,
+            pending_actions=pending,
+            alerts=list(self.alerts),
+        )
+
+    def pair_device(self, req: WizardPairRequest) -> WizardPairResponse:
+        if not hmac.compare_digest(req.pairing_code.strip().upper(), self._pairing_code.upper()):
+            self.audit.record(
+                actor="unauthenticated",
+                action="wizard.pair",
+                tier=ActionTier.RED,
+                status="rejected",
+                summary_pt="Tentativa de emparelhamento com codigo incorreto bloqueada.",
+                summary_en="Pairing attempt with invalid factory code blocked.",
+            )
+            raise GuardrailError("Invalid factory pairing code")
+
+        pub_fp = hashlib.sha256(req.device_public_key.encode("utf-8")).hexdigest()[:16].upper()
+        device = PairedDevice(
+            device_id=f"dev-{secrets.token_hex(4)}",
+            device_name=req.device_name,
+            public_key_fingerprint=pub_fp,
+            biometric_bound=True,
+            paired_at=datetime.now(UTC),
+        )
+        self.paired_devices.append(device)
+        self.box_name = req.box_name
+        self.language = req.language
+        self.paired = True
+
+        recovery_key = self._generate_recovery_key()
+        self._recovery_key_hash = hashlib.sha256(recovery_key.encode("utf-8")).hexdigest()
+
+        self.audit.record(
+            actor=device.device_name,
+            action="wizard.pair",
+            tier=ActionTier.RED,
+            status="executed",
+            summary_pt=f"Computador '{device.device_name}' emparelhado com biometria.",
+            summary_en=f"Computer '{device.device_name}' paired with OS biometrics.",
+            details={"device_id": device.device_id, "key_fp": pub_fp},
+        )
+        return WizardPairResponse(
+            paired=True,
+            device=device,
+            box_fingerprint=self._box_fingerprint,
+            recovery_key=recovery_key,
+        )
+
+    def complete_wizard(self, req: WizardCompleteRequest) -> ApplianceState:
+        if not self.paired:
+            raise GuardrailError("Appliance must be paired before completing wizard")
+
+        for app_id in self.manifests:
+            enable = app_id in req.enable_apps
+            self.apps[app_id].enabled = enable
+            self.apps[app_id].status = AppStatus.RUNNING if enable else AppStatus.STOPPED
+
+        self.backup.target = req.backup_target
+        if req.backup_target == BackupTarget.USB:
+            self.hardware.usb_backup_connected = True
+            self.hardware.usb_backup_label = "Bastion_Backup_USB (1 TB)"
+        self.emergency_kit_printed = req.emergency_kit_printed
+        self.wizard_completed = True
+        self._recalculate_resources()
+
+        self.audit.record(
+            actor="wizard",
+            action="wizard.complete",
+            tier=ActionTier.YELLOW,
+            status="executed",
+            summary_pt="Configuracao inicial concluida com sucesso.",
+            summary_en="Initial appliance setup completed successfully.",
+            details={"apps": req.enable_apps, "backup_target": req.backup_target.value},
+        )
+        return self.get_state()
+
+    def propose_action(
+        self,
+        *,
+        action: str,
+        params: dict[str, Any] | None = None,
+        source: str = "user",
+        reason_pt: str | None = None,
+        reason_en: str | None = None,
+    ) -> ActionProposal:
+        if action not in ACTION_CATALOG:
+            self.audit.record(
+                actor=source,
+                action=action,
+                tier=ActionTier.RED,
+                status="blocked",
+                summary_pt=f"Acao fora do catalogo fechado bloqueada: {action}",
+                summary_en=f"Blocked action outside closed catalog: {action}",
+            )
+            raise GuardrailError(f"Action '{action}' is not in the closed certified catalog")
+
+        tier, title_pt, title_en = ACTION_CATALOG[action]
+        proposal = ActionProposal(
+            id=f"act-{secrets.token_hex(5)}",
+            action=action,
+            tier=tier,
+            params=params or {},
+            source=source,
+            title_pt=title_pt,
+            title_en=title_en,
+            reason_pt=reason_pt or title_pt,
+            reason_en=reason_en or title_en,
+            created_at=datetime.now(UTC),
+        )
+        self._proposals[proposal.id] = proposal
+
+        if tier == ActionTier.GREEN:
+            self._execute_proposal(proposal, actor=source)
+        else:
+            self.audit.record(
+                actor=source,
+                action=action,
+                tier=tier,
+                status="pending_approval",
+                summary_pt=f"Proposta criada a aguardar confirmacao humana: {title_pt}",
+                summary_en=f"Proposal created awaiting human confirmation: {title_en}",
+                details={"proposal_id": proposal.id, "params": proposal.params},
+            )
+        return proposal
+
+    def approve_action(
+        self,
+        proposal_id: str,
+        *,
+        biometric_verified: bool = False,
+        double_confirmed: bool = False,
+    ) -> ActionProposal:
+        proposal = self._proposals.get(proposal_id)
+        if not proposal:
+            raise KeyError(f"Proposal not found: {proposal_id}")
+        if proposal.status != ActionStatus.PENDING:
+            raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
+
+        if proposal.tier == ActionTier.RED and not (biometric_verified and double_confirmed):
+            raise GuardrailError(
+                "RED-tier actions require both OS biometric verification and double confirmation"
+            )
+
+        self._execute_proposal(proposal, actor="human_approved")
+        return proposal
+
+    def reject_action(self, proposal_id: str) -> ActionProposal:
+        proposal = self._proposals.get(proposal_id)
+        if not proposal:
+            raise KeyError(f"Proposal not found: {proposal_id}")
+        if proposal.status != ActionStatus.PENDING:
+            raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
+
+        proposal.status = ActionStatus.REJECTED
+        proposal.resolved_at = datetime.now(UTC)
+        proposal.result_message = "Rejected by user"
+        self.audit.record(
+            actor="human",
+            action=proposal.action,
+            tier=proposal.tier,
+            status="rejected",
+            summary_pt=f"Acao cancelada pelo utilizador: {proposal.title_pt}",
+            summary_en=f"Action cancelled by user: {proposal.title_en}",
+            details={"proposal_id": proposal.id},
+        )
+        return proposal
+
+    def _require_app(self, params: dict[str, Any]) -> AppRuntimeState:
+        app_id = str(params.get("app_id", ""))
+        if app_id not in self.apps:
+            raise GuardrailError(f"Unknown certified app_id: '{app_id}'")
+        return self.apps[app_id]
+
+    def _execute_proposal(self, proposal: ActionProposal, *, actor: str) -> None:
+        action = proposal.action
+        params = proposal.params
+        msg = "OK"
+
+        if action == "system.diagnose":
+            healthy_apps = sum(1 for a in self.apps.values() if a.status == AppStatus.RUNNING)
+            used, total = self.hardware.ram_used_mb, self.hardware.ram_total_mb
+            msg = f"RAM {used}/{total}MB, apps={healthy_apps}"
+        elif action == "app.enable":
+            app = self._require_app(params)
+            app.enabled = True
+            app.status = AppStatus.RUNNING
+            app.needs_attention = False
+            msg = f"{app.id} enabled"
+        elif action == "app.disable":
+            app = self._require_app(params)
+            app.enabled = False
+            app.status = AppStatus.STOPPED
+            app.needs_attention = False
+            msg = f"{app.id} disabled"
+        elif action in {"app.restart", "app.auto_heal"}:
+            app = self._require_app(params)
+            app.enabled = True
+            app.status = AppStatus.RUNNING
+            app.needs_attention = False
+            msg = f"{app.id} restarted cleanly"
+        elif action == "app.update":
+            app = self._require_app(params)
+            app.status = AppStatus.RUNNING
+            msg = f"{app.id} verified on latest certified version {app.version} (healthcheck OK)"
+        elif action == "shield.pause":
+            minutes = max(1, min(int(params.get("minutes", 10)), 120))
+            until = (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat()
+            self.apps["adguard"].extra["paused_until"] = until
+            msg = f"Home Shield paused for {minutes} min"
+        elif action == "shield.resume":
+            self.apps["adguard"].extra["paused_until"] = None
+            msg = "Home Shield active"
+        elif action == "shield.allow_domain":
+            domain = str(params.get("domain", "")).strip().lower()
+            if not domain or "." not in domain or " " in domain:
+                raise GuardrailError("Invalid domain name")
+            allowed: list[str] = self.apps["adguard"].extra.setdefault("allowed_domains", [])
+            if domain not in allowed:
+                allowed.append(domain)
+            msg = f"Allowed domain {domain}"
+        elif action == "backup.run_now":
+            if self.backup.target == BackupTarget.NONE:
+                raise GuardrailError("No backup destination configured yet")
+            if self.backup.target == BackupTarget.USB and not self.hardware.usb_backup_connected:
+                raise GuardrailError("External USB backup drive is not plugged in")
+            self.backup.last_snapshot_at = datetime.now(UTC)
+            self.backup.last_status = "healthy"
+            self.backup.snapshots_count += 1
+            msg = f"Encrypted AES-256 snapshot #{self.backup.snapshots_count} completed"
+        elif action == "backup.change_target":
+            target = BackupTarget(str(params.get("target", "usb")))
+            self.backup.target = target
+            msg = f"Backup target changed to {target.value}"
+        elif action == "backup.restore":
+            if self.backup.snapshots_count == 0:
+                raise GuardrailError("No backup snapshot available to restore")
+            msg = f"Restored encrypted snapshot #{self.backup.snapshots_count}"
+        elif action == "device.revoke":
+            dev_id = str(params.get("device_id", ""))
+            before = len(self.paired_devices)
+            self.paired_devices = [d for d in self.paired_devices if d.device_id != dev_id]
+            if len(self.paired_devices) == before:
+                raise GuardrailError(f"Paired device not found: {dev_id}")
+            msg = f"Revoked device {dev_id}"
+        elif action == "system.factory_reset":
+            self.paired = False
+            self.wizard_completed = False
+            self.paired_devices.clear()
+            self.backup = BackupState()
+            for app in self.apps.values():
+                app.enabled = False
+                app.status = AppStatus.STOPPED
+            msg = "Factory reset completed"
+
+        proposal.status = ActionStatus.EXECUTED
+        proposal.resolved_at = datetime.now(UTC)
+        proposal.result_message = msg
+        self._recalculate_resources()
+
+        self.audit.record(
+            actor=actor,
+            action=action,
+            tier=proposal.tier,
+            status="executed",
+            summary_pt=f"{proposal.title_pt} — concluido ({msg})",
+            summary_en=f"{proposal.title_en} — completed ({msg})",
+            details={"proposal_id": proposal.id, "params": params},
+        )
+
+    def inject_fault(self, fault: str, target_app: str | None = None) -> ApplianceState:
+        if fault == "crash_app":
+            app_id = target_app or "nextcloud"
+            if app_id not in self.apps:
+                raise GuardrailError(f"Unknown app: {app_id}")
+            self.apps[app_id].enabled = True
+            self.apps[app_id].status = AppStatus.UNHEALTHY
+            self.alerts.append(
+                {
+                    "severity": "warning",
+                    "pt": f"O servico {app_id} deixou de responder.",
+                    "en": f"Service {app_id} stopped responding.",
+                }
+            )
+        elif fault == "toggle_usb":
+            self.hardware.usb_backup_connected = not self.hardware.usb_backup_connected
+            self.hardware.usb_backup_label = (
+                "Bastion_Backup_USB (1 TB)" if self.hardware.usb_backup_connected else None
+            )
+        elif fault == "fill_disk":
+            for disk in self.hardware.disks:
+                disk.used_gb = 448.0
+            self.alerts.append(
+                {
+                    "severity": "warning",
+                    "pt": "O disco interno atingiu 90% da capacidade.",
+                    "en": "Internal storage reached 90% capacity.",
+                }
+            )
+        elif fault == "clear_alerts":
+            self.alerts.clear()
+            for disk in self.hardware.disks:
+                disk.used_gb = 42.5
+        else:
+            raise GuardrailError(f"Unknown sandbox fault: {fault}")
+
+        self.audit.record(
+            actor="sandbox",
+            action=f"sandbox.{fault}",
+            tier=ActionTier.GREEN,
+            status="executed",
+            summary_pt=f"Cenario de teste simulado: {fault}",
+            summary_en=f"Simulated sandbox scenario: {fault}",
+            details={"target_app": target_app},
+        )
+        return self.get_state()
+
+    def run_maintenance_tick(self) -> list[ActionProposal]:
+        """Deterministic Green-tier auto-heal loop (0 LLM tokens, bounded retries)."""
+        now = datetime.now(UTC)
+        executed: list[ActionProposal] = []
+        for app_id, runtime in self.apps.items():
+            if not runtime.enabled or runtime.status != AppStatus.UNHEALTHY:
+                continue
+            recent = [t for t in self._heal_history[app_id] if now - t <= AUTO_HEAL_WINDOW]
+            self._heal_history[app_id] = recent
+            if len(recent) >= MAX_AUTO_HEAL_PER_WINDOW:
+                runtime.needs_attention = True
+                self.alerts.append(
+                    {
+                        "severity": "high",
+                        "pt": f"Limite de auto-recuperacao em {app_id}. Requer atencao humana.",
+                        "en": f"Auto-heal limit reached for {app_id}. Human attention required.",
+                    }
+                )
+                continue
+
+            self._heal_history[app_id].append(now)
+            runtime.auto_heal_attempts = len(self._heal_history[app_id])
+            proposal = self.propose_action(
+                action="app.auto_heal",
+                params={"app_id": app_id},
+                source="deterministic_watchdog",
+                reason_pt=f"Servico {app_id} recuperado automaticamente.",
+                reason_en=f"Service {app_id} automatically recovered.",
+            )
+            executed.append(proposal)
+        return executed

@@ -1,0 +1,27 @@
+{
+  "id": "nextcloud",
+  "category": "files",
+  "certified": true,
+  "compose_guard_score": 100,
+  "version": "30.0.4",
+  "ram_idle_mb": 1200,
+  "ram_peak_mb": 2500,
+  "ports_internal": [8082],
+  "ui": {
+    "pt": {
+      "name": "Os Meus Ficheiros & Fotos",
+      "short_description": "A tua nuvem privada para guardar documentos e sincronizar fotos do telemovel em casa.",
+      "primary_action": "Abrir Ficheiros",
+      "secondary_action": "Abrir Pasta no Explorador"
+    },
+    "en": {
+      "name": "My Files & Photos",
+      "short_description": "Your private cloud for documents and automatic home photo backups.",
+      "primary_action": "Open Files",
+      "secondary_action": "Open Folder in Explorer"
+    }
+  },
+  "health_endpoint": "/status.php",
+  "backup_paths": ["/data/nextcloud/data", "/data/nextcloud/db-dump.sql.gz"],
+  "allowed_actions": ["app.enable", "app.disable", "app.restart", "app.update"]
+}

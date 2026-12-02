@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Tauri
+node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+
+# Local runtime state & secrets
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+*.env
+.env.*
+*.pem
+*.key
+*.pdf

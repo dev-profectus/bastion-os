@@ -1,0 +1,27 @@
+{
+  "id": "adguard",
+  "category": "shield",
+  "certified": true,
+  "compose_guard_score": 100,
+  "version": "0.107.55",
+  "ram_idle_mb": 150,
+  "ram_peak_mb": 350,
+  "ports_internal": [53, 8080],
+  "ui": {
+    "pt": {
+      "name": "Escudo da Rede",
+      "short_description": "Bloqueia anuncios intrusivos, rastreadores e sites de phishing em todos os dispositivos de casa.",
+      "primary_action": "Ver Protecao",
+      "secondary_action": "Pausar 10 Minutos"
+    },
+    "en": {
+      "name": "Home Shield",
+      "short_description": "Blocks intrusive ads, trackers, and phishing websites across your entire home network.",
+      "primary_action": "View Protection",
+      "secondary_action": "Pause for 10 Minutes"
+    }
+  },
+  "health_endpoint": "/control/status",
+  "backup_paths": ["/data/adguard/conf"],
+  "allowed_actions": ["app.enable", "app.disable", "app.restart", "shield.pause", "shield.resume", "shield.allow_domain"]
+}
