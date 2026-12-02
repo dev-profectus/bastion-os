@@ -798,7 +798,7 @@ export default function App() {
             </div>
 
             {/* Sandbox Lab Controls */}
-            <div className="p-4 rounded-2xl bg-slate-900/40 border border-dashed border-slate-800 space-y-2.5">
+            {state.mode === "sandbox" && (<div className="p-4 rounded-2xl bg-slate-900/40 border border-dashed border-slate-800 space-y-2.5">
               <div className="text-xs font-semibold text-slate-400">{t.sandboxLab}</div>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -839,7 +839,7 @@ export default function App() {
                   {t.simDisk}
                 </button>
               </div>
-            </div>
+            </div>)}
           </>
         )}
 

@@ -64,6 +64,11 @@ cp "$REPO_DIR/deploy/avahi/bastion.service" /etc/avahi/services/bastion.service
 cp "$REPO_DIR/deploy/systemd/bastion-core.service" /etc/systemd/system/bastion-core.service
 cp "$REPO_DIR/deploy/systemd/bastion-agent.service" /etc/systemd/system/bastion-agent.service
 
+mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/99-bastion.conf
+systemctl restart systemd-resolved || true
+ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+
 systemctl daemon-reload
 systemctl enable --now avahi-daemon docker bastion-agent bastion-core
 

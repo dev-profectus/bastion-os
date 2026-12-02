@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 CERTIFIED_TEMPLATES: dict[str, str] = {
@@ -23,7 +24,8 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 30s
       timeout: 5s
-      retries: 3
+      retries: 5
+      start_period: 40s
 
   nextcloud:
     image: nextcloud:30.0.4-apache
@@ -81,6 +83,14 @@ def render_certified_compose(app_id: str, apps_root: Path) -> Path:
         raise ValueError(f"App '{app_id}' is not in the closed certified catalog")
     app_dir = apps_root / app_id
     app_dir.mkdir(parents=True, exist_ok=True)
+    if app_id == "nextcloud":
+        sec_dir = app_dir / "secrets"
+        sec_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("nc_db_pass", "nc_root_pass"):
+            sec_file = sec_dir / name
+            if not sec_file.is_file():
+                sec_file.write_text(secrets.token_urlsafe(24) + "\n", encoding="utf-8")
+                sec_file.chmod(0o644)
     compose_path = app_dir / "docker-compose.yml"
     compose_path.write_text(CERTIFIED_TEMPLATES[app_id], encoding="utf-8")
     return compose_path
