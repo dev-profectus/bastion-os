@@ -17,12 +17,12 @@ Self-hosting gives families and small teams true digital sovereignty, but existi
 
 | Live Appliance Dashboard (mDNS Auto-Discovered) | Local AI Guardrails (Ollama Structured Outputs) |
 | :---: | :---: |
-| ![BastionOS Live Dashboard](docs/dashboard-live.png) | ![BastionOS Local AI Guardrails](docs/ai-guardrails.jpg) |
+| ![BastionOS Live Dashboard](docs/dashboard-live-v1.png) | ![BastionOS Local AI Guardrails](docs/ai-guardrails.jpg) |
 
 <details>
 <summary>First-Boot Zero-Jargon Wizard (3 Steps + Printable Emergency Kit PDF)</summary>
 
-![BastionOS Welcome Wizard](docs/wizard.png)
+![BastionOS Welcome Wizard](docs/wizard-v1.png)
 
 </details>
 
