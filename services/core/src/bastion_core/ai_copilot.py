@@ -48,7 +48,7 @@ class OllamaStatus(BaseModel):
 
 class LLMPlanOutput(BaseModel):
     reply_pt: str
-    reply_en: str
+    reply_en: str = ""
     proposed_action: dict[str, Any] | None = None
 
 
@@ -61,7 +61,7 @@ class LocalAICopilot:
         *,
         ollama_url: str | None = None,
         model: str | None = None,
-        timeout_seconds: float = 12.0,
+        timeout_seconds: float = 30.0,
     ) -> None:
         self.engine = engine
         self.ollama_url = (
@@ -124,12 +124,14 @@ class LocalAICopilot:
         )
 
     def _call_ollama(self, user_message: str) -> LLMPlanOutput | None:
+        if self._status_cache is None:
+            self.status()
         self.engine.hardware.ollama_loaded = True
         try:
             payload = {
                 "model": self.model,
                 "stream": False,
-                "format": "json",
+                "format": LLMPlanOutput.model_json_schema(),
                 "keep_alive": self.keep_alive,
                 "options": {"temperature": 0.1},
                 "messages": [
@@ -268,7 +270,7 @@ class LocalAICopilot:
             r_pt, r_en, proposed = self._deterministic_intent(req.message)
             plan = LLMPlanOutput(reply_pt=r_pt, reply_en=r_en, proposed_action=proposed)
 
-        reply_text = plan.reply_pt if is_pt else plan.reply_en
+        reply_text = plan.reply_pt if is_pt else (plan.reply_en or plan.reply_pt)
         proposal: ActionProposal | None = None
         guardrail_blocked = False
 
