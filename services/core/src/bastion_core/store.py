@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from bastion_core.models import ActionProposal, ActionStatus, ActionTier, AuditEvent
+
+
+def canonical_json(data: Any) -> str:
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+class BastionStore:
+    """SQLite WAL persistence for appliance config, hash-chained audit, and signed action queue."""
+
+    def __init__(
+        self,
+        db_path: str | Path = ":memory:",
+        *,
+        agent_secret: str | None = None,
+    ) -> None:
+        self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._agent_secret = (
+            agent_secret
+            or os.environ.get("BASTION_AGENT_SECRET")
+            or secrets.token_hex(32)
+        ).encode("utf-8")
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        cur = self._conn.cursor()
+        if self.db_path != ":memory:":
+            cur.execute("PRAGMA journal_mode=WAL;")
+            cur.execute("PRAGMA synchronous=NORMAL;")
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS kv_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                action TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                status TEXT NOT NULL,
+                summary_pt TEXT NOT NULL,
+                summary_en TEXT NOT NULL,
+                details_json TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS action_queue (
+                id TEXT PRIMARY KEY,
+                action TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                status TEXT NOT NULL,
+                params_json TEXT NOT NULL,
+                source TEXT NOT NULL,
+                title_pt TEXT NOT NULL,
+                title_en TEXT NOT NULL,
+                reason_pt TEXT NOT NULL,
+                reason_en TEXT NOT NULL,
+                signature TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT,
+                result_message TEXT
+            )
+            """
+        )
+        self._conn.commit()
+
+    def sign_action(
+        self,
+        *,
+        proposal_id: str,
+        action: str,
+        tier: str,
+        params: dict[str, Any],
+        status: str,
+    ) -> str:
+        payload = canonical_json(
+            {
+                "id": proposal_id,
+                "action": action,
+                "tier": tier,
+                "params": params,
+                "status": status,
+            }
+        ).encode("utf-8")
+        return hmac.new(self._agent_secret, payload, hashlib.sha256).hexdigest()
+
+    def verify_action_signature(self, row: dict[str, Any]) -> bool:
+        params = json.loads(str(row.get("params_json", "{}")))
+        expected = self.sign_action(
+            proposal_id=str(row["id"]),
+            action=str(row["action"]),
+            tier=str(row["tier"]),
+            params=params,
+            status=str(row["status"]),
+        )
+        return hmac.compare_digest(expected, str(row.get("signature", "")))
+
+    def save_kv(self, key: str, value: dict[str, Any]) -> None:
+        now = datetime.now(UTC).isoformat()
+        self._conn.execute(
+            """
+            INSERT INTO kv_state (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+            """,
+            (key, canonical_json(value), now),
+        )
+        self._conn.commit()
+
+    def load_kv(self, key: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT value FROM kv_state WHERE key = ?", (key,)).fetchone()
+        if not row:
+            return None
+        return json.loads(str(row["value"]))
+
+    def save_audit_event(self, event: AuditEvent) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO audit_log (
+                seq, timestamp, actor, action, tier, status,
+                summary_pt, summary_en, details_json, prev_hash, entry_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event.seq,
+                event.timestamp.isoformat(),
+                event.actor,
+                event.action,
+                event.tier.value,
+                event.status,
+                event.summary_pt,
+                event.summary_en,
+                canonical_json(event.details),
+                event.prev_hash,
+                event.entry_hash,
+            ),
+        )
+        self._conn.commit()
+
+    def load_audit_events(self) -> list[AuditEvent]:
+        rows = self._conn.execute("SELECT * FROM audit_log ORDER BY seq ASC").fetchall()
+        events: list[AuditEvent] = []
+        for r in rows:
+            events.append(
+                AuditEvent(
+                    seq=int(r["seq"]),
+                    timestamp=datetime.fromisoformat(str(r["timestamp"])),
+                    actor=str(r["actor"]),
+                    action=str(r["action"]),
+                    tier=ActionTier(str(r["tier"])),
+                    status=str(r["status"]),
+                    summary_pt=str(r["summary_pt"]),
+                    summary_en=str(r["summary_en"]),
+                    details=json.loads(str(r["details_json"])),
+                    prev_hash=str(r["prev_hash"]),
+                    entry_hash=str(r["entry_hash"]),
+                )
+            )
+        return events
+
+    def upsert_action(self, proposal: ActionProposal) -> str:
+        sig = self.sign_action(
+            proposal_id=proposal.id,
+            action=proposal.action,
+            tier=proposal.tier.value,
+            params=proposal.params,
+            status=proposal.status.value,
+        )
+        self._conn.execute(
+            """
+            INSERT INTO action_queue (
+                id, action, tier, status, params_json, source,
+                title_pt, title_en, reason_pt, reason_en, signature,
+                created_at, resolved_at, result_message
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                status=excluded.status,
+                signature=excluded.signature,
+                resolved_at=excluded.resolved_at,
+                result_message=excluded.result_message
+            """,
+            (
+                proposal.id,
+                proposal.action,
+                proposal.tier.value,
+                proposal.status.value,
+                canonical_json(proposal.params),
+                proposal.source,
+                proposal.title_pt,
+                proposal.title_en,
+                proposal.reason_pt,
+                proposal.reason_en,
+                sig,
+                proposal.created_at.isoformat(),
+                proposal.resolved_at.isoformat() if proposal.resolved_at else None,
+                proposal.result_message,
+            ),
+        )
+        self._conn.commit()
+        return sig
+
+    def list_queue(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        if status:
+            rows = self._conn.execute(
+                "SELECT * FROM action_queue WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                (status, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM action_queue ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["signature_valid"] = self.verify_action_signature(item)
+            out.append(item)
+        return out
+
+    def load_proposals(self) -> dict[str, ActionProposal]:
+        rows = self._conn.execute("SELECT * FROM action_queue ORDER BY created_at ASC").fetchall()
+        out: dict[str, ActionProposal] = {}
+        for r in rows:
+            out[str(r["id"])] = ActionProposal(
+                id=str(r["id"]),
+                action=str(r["action"]),
+                tier=ActionTier(str(r["tier"])),
+                status=ActionStatus(str(r["status"])),
+                params=json.loads(str(r["params_json"])),
+                source=str(r["source"]),
+                title_pt=str(r["title_pt"]),
+                title_en=str(r["title_en"]),
+                reason_pt=str(r["reason_pt"]),
+                reason_en=str(r["reason_en"]),
+                created_at=datetime.fromisoformat(str(r["created_at"])),
+                resolved_at=(
+                    datetime.fromisoformat(str(r["resolved_at"])) if r["resolved_at"] else None
+                ),
+                result_message=r["result_message"],
+            )
+        return out
+
+    def clear_all(self) -> None:
+        self._conn.execute("DELETE FROM kv_state")
+        self._conn.execute("DELETE FROM audit_log")
+        self._conn.execute("DELETE FROM action_queue")
+        self._conn.commit()

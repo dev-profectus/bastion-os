@@ -3,18 +3,22 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bastion_core.models import ActionTier, AuditEvent
+
+if TYPE_CHECKING:
+    from bastion_core.store import BastionStore
 
 GENESIS_HASH = "0" * 64
 
 
 class AuditLog:
-    """Append-only SHA-256 hash-chained audit trail."""
+    """Append-only SHA-256 hash-chained audit trail with optional SQLite persistence."""
 
-    def __init__(self) -> None:
-        self._events: list[AuditEvent] = []
+    def __init__(self, store: BastionStore | None = None) -> None:
+        self._store = store
+        self._events: list[AuditEvent] = store.load_audit_events() if store else []
 
     @staticmethod
     def _compute_hash(payload: dict[str, Any]) -> str:
@@ -63,6 +67,8 @@ class AuditLog:
             entry_hash=entry_hash,
         )
         self._events.append(event)
+        if self._store is not None:
+            self._store.save_audit_event(event)
         return event
 
     def list_events(self, limit: int = 100) -> list[AuditEvent]:

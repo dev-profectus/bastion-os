@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+from bastion_agent.collector import write_snapshot_atomic
+from bastion_agent.executor import BastionAgentExecutor
+
+
+def main() -> int:
+    db_path = Path(os.environ.get("BASTION_DB_PATH", "/var/lib/bastion/core.db"))
+    snapshot_path = Path(os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json"))
+    apps_root = Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
+    secret = os.environ.get("BASTION_AGENT_SECRET", "").strip()
+    if not secret:
+        key_file = Path(os.environ.get("BASTION_AGENT_KEY_FILE", "/etc/bastion/agent.key"))
+        if key_file.is_file():
+            secret = key_file.read_text(encoding="utf-8").strip()
+    if not secret:
+        raise SystemExit("FATAL: BASTION_AGENT_SECRET or /etc/bastion/agent.key is required")
+
+    executor = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+    )
+    last_snap = 0.0
+    while True:
+        executor.process_pending_jobs()
+        now = time.monotonic()
+        if now - last_snap >= 15.0:
+            write_snapshot_atomic(snapshot_path)
+            last_snap = now
+        time.sleep(2.0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

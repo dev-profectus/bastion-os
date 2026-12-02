@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from bastion_core.app import create_app
+
+
+def test_sqlite_wal_persists_wizard_and_audit_across_restarts(tmp_path: Path) -> None:
+    db_file = tmp_path / "bastion-core.db"
+
+    app1 = create_app(db_path=db_file, agent_secret="test-secret-key")
+    c1 = TestClient(app1)
+    pair = c1.post(
+        "/api/wizard/pair",
+        json={
+            "pairing_code": "BSTN-4829-K7Q2",
+            "device_name": "PC-Casa",
+            "device_public_key": "ed25519-pub-persist-12345678",
+            "box_name": "Bastion Persistente",
+        },
+    )
+    assert pair.status_code == 200
+    c1.post(
+        "/api/wizard/complete",
+        json={"enable_apps": ["nextcloud", "adguard"], "backup_target": "usb"},
+    )
+
+    # Simulate service restart against the exact same SQLite DB
+    app2 = create_app(db_path=db_file, agent_secret="test-secret-key")
+    c2 = TestClient(app2)
+    state = c2.get("/api/state").json()
+    assert state["paired"] is True
+    assert state["wizard_completed"] is True
+    assert state["box_name"] == "Bastion Persistente"
+    audit = c2.get("/api/audit").json()
+    assert audit["chain_valid"] is True
+    assert audit["count"] >= 2
+
+
+def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path) -> None:
+    db_file = tmp_path / "live.db"
+    snap_file = tmp_path / "snapshot.json"
+    snap_file.write_text(
+        json.dumps(
+            {
+                "hardware": {
+                    "profile": "Intel N100 Real VM (4 vCPU)",
+                    "cpu_percent": 11.4,
+                    "cpu_temp_c": 44,
+                    "ram_total_mb": 16384,
+                    "ram_used_mb": 2150,
+                    "ollama_loaded": False,
+                    "ollama_model": "llama3.2:3b",
+                    "raid_status": "HEALTHY (ext4 VM)",
+                    "disks": [],
+                    "usb_backup_connected": True,
+                    "usb_backup_label": "USB_BACKUP",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = create_app(
+        db_path=db_file,
+        mode="live",
+        snapshot_path=snap_file,
+        agent_secret="super-secret-agent-key",
+    )
+    client = TestClient(app)
+    assert client.get("/api/health").json()["mode"] == "live"
+    assert client.get("/api/state").json()["hardware"]["profile"] == "Intel N100 Real VM (4 vCPU)"
+
+    # Propose & approve a YELLOW action -> must be queued as APPROVED with valid HMAC
+    prop = client.post("/api/actions/propose", json={"action": "backup.run_now"}).json()
+    approved = client.post(f"/api/actions/{prop['id']}/approve", json={}).json()
+    assert approved["status"] == "approved"
+
+    q = client.get("/api/queue?status=approved").json()
+    assert q["count"] == 1
+    assert q["items"][0]["signature_valid"] is True
+
+    # Tamper directly with SQLite params -> HMAC verification MUST catch it!
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "UPDATE action_queue SET action = 'system.factory_reset' WHERE id = ?",
+        (prop["id"],),
+    )
+    conn.commit()
+    conn.close()
+
+    q_tampered = client.get("/api/queue?status=approved").json()
+    assert q_tampered["items"][0]["signature_valid"] is False

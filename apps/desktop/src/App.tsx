@@ -17,7 +17,7 @@ import {
   Usb,
   XCircle,
 } from "lucide-react";
-import { api, openNativeExplorerFolder, saveAndOpenEmergencyKitPdf } from "./api";
+import { api, discoverAppliances, getApiBase, getDeviceIdentity, openNativeExplorerFolder, saveAndOpenEmergencyKitPdf, setApiBase, type DiscoveredBox } from "./api";
 import { copy } from "./i18n";
 import type {
   ActionProposal,
@@ -45,6 +45,8 @@ export default function App() {
   const [lang, setLang] = useState<Language>("pt");
   const [tab, setTab] = useState<Tab>("home");
   const [error, setError] = useState<string | null>(null);
+  const [boxes, setBoxes] = useState<DiscoveredBox[]>([]);
+  const [activeApi, setActiveApi] = useState<string>(getApiBase());
   const [toast, setToast] = useState<string | null>(null);
 
   // Wizard state
@@ -91,18 +93,31 @@ export default function App() {
     }
   }, []);
 
+  const scanLan = useCallback(async () => {
+    const found = await discoverAppliances();
+    setBoxes(found);
+    const liveBox = found.find((b) => b.mode === "live");
+    if (liveBox && activeApi === "http://127.0.0.1:8420") {
+      setApiBase(liveBox.api_url);
+      setActiveApi(liveBox.api_url);
+    }
+  }, [activeApi]);
+
   useEffect(() => {
-    void refresh();
-    void refreshAiStatus();
-  }, [refresh, refreshAiStatus]);
+    void scanLan().then(() => {
+      void refresh();
+      void refreshAiStatus();
+    });
+  }, [scanLan, refresh, refreshAiStatus]);
 
   const handlePair = async () => {
     try {
       setError(null);
+      const identity = await getDeviceIdentity();
       const res = await api.pairBox({
         pairing_code: pairingCode,
-        device_name: "PC-Pessoal",
-        device_public_key: `ed25519-tpm-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        device_name: identity.device_name,
+        device_public_key: identity.public_key,
         box_name: boxName,
         language: lang,
       });
@@ -444,7 +459,8 @@ export default function App() {
         </div>
 
         <div className="space-y-2 pt-4 border-t border-slate-800">
-          <div className="text-[11px] text-slate-400">{t.sandboxBadge}</div>
+          <div className="text-[11px] text-slate-400">{state.mode === "live" ? `Live · ${activeApi}` : t.sandboxBadge}</div>
+          {boxes.length > 1 && (<select value={activeApi} onChange={(e) => { setApiBase(e.target.value); setActiveApi(e.target.value); void refresh(); void refreshAiStatus(); }} className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200">{boxes.map((b) => (<option key={b.api_url} value={b.api_url}>{b.name} ({b.mode})</option>))}</select>)}
           <div className="flex items-center justify-between">
             <button
               onClick={() => setLang(lang === "pt" ? "en" : "pt")}

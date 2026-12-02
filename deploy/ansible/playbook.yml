@@ -1,0 +1,52 @@
+---
+- name: Provision BastionOS Sovereign Appliance (Intel N100 / Ubuntu LTS)
+  hosts: bastion_boxes
+  become: true
+  vars:
+    bastion_repo_dir: /opt/bastion-os
+  tasks:
+    - name: Ensure base packages are installed
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-venv
+          - avahi-daemon
+          - docker.io
+          - restic
+          - ufw
+        state: present
+        update_cache: true
+
+    - name: Create unprivileged bastion system user (no docker group)
+      ansible.builtin.user:
+        name: bastion
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Deploy Avahi mDNS service manifest
+      ansible.builtin.copy:
+        src: ../avahi/bastion.service
+        dest: /etc/avahi/services/bastion.service
+        mode: "0644"
+
+    - name: Deploy hardened systemd units
+      ansible.builtin.copy:
+        src: "../systemd/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: "0644"
+      loop:
+        - bastion-core.service
+        - bastion-agent.service
+
+    - name: Enable core appliance services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - avahi-daemon
+        - docker
+        - bastion-agent
+        - bastion-core

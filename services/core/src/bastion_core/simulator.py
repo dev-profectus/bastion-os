@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -28,8 +29,8 @@ from bastion_core.models import (
     WizardPairRequest,
     WizardPairResponse,
 )
+from bastion_core.store import BastionStore
 
-# Closed allowlist of actions and their mandatory guardrail tiers.
 ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     "system.diagnose": (
         ActionTier.GREEN,
@@ -114,17 +115,34 @@ class GuardrailError(ValueError):
 
 
 class BastionSimulator:
-    """Deterministic Intel N100 (16 GB RAM CPU-only) sandbox engine."""
+    """Core appliance engine supporting persistent SQLite WAL in sandbox and live modes."""
 
-    def __init__(self, catalog_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        catalog_dir: Path | None = None,
+        *,
+        db_path: str | Path = ":memory:",
+        mode: str | None = None,
+        snapshot_path: str | Path | None = None,
+        agent_secret: str | None = None,
+    ) -> None:
         self.manifests: dict[str, AppManifest] = load_catalog(catalog_dir)
-        self.audit = AuditLog()
+        self.mode = (mode or os.environ.get("BASTION_MODE", "sandbox")).strip().lower()
+        self.snapshot_path = Path(
+            snapshot_path
+            or os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json")
+        )
+        self.store = BastionStore(db_path=db_path, agent_secret=agent_secret)
+        self.audit = AuditLog(store=self.store)
         self._pairing_code = os.environ.get("BASTION_PAIRING_CODE", "BSTN-4829-K7Q2")
-        self._recovery_key_hash: str | None = None
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
-        self._proposals: dict[str, ActionProposal] = {}
-        self._box_fingerprint = f"SHA256:{secrets.token_hex(12).upper()}"
+        self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
+        self._init_defaults()
+        self._load_persisted_state()
 
+    def _init_defaults(self) -> None:
+        self._recovery_key_hash: str | None = None
+        self._box_fingerprint = f"SHA256:{secrets.token_hex(12).upper()}"
         self.box_name = "Bastion Casa"
         self.language = Language.PT
         self.paired = False
@@ -132,7 +150,6 @@ class BastionSimulator:
         self.emergency_kit_printed = False
         self.paired_devices: list[PairedDevice] = []
         self.alerts: list[dict[str, str]] = []
-
         self.hardware = HardwareSnapshot(
             disks=[
                 DiskHealth(
@@ -151,7 +168,6 @@ class BastionSimulator:
                 ),
             ]
         )
-
         self.apps: dict[str, AppRuntimeState] = {
             "nextcloud": AppRuntimeState(
                 id="nextcloud",
@@ -180,7 +196,71 @@ class BastionSimulator:
         self.backup = BackupState()
         self._recalculate_resources()
 
+    def _persist_state(self) -> None:
+        payload = {
+            "box_fingerprint": self._box_fingerprint,
+            "recovery_key_hash": self._recovery_key_hash,
+            "box_name": self.box_name,
+            "language": self.language.value,
+            "paired": self.paired,
+            "wizard_completed": self.wizard_completed,
+            "emergency_kit_printed": self.emergency_kit_printed,
+            "paired_devices": [d.model_dump(mode="json") for d in self.paired_devices],
+            "apps": {k: v.model_dump(mode="json") for k, v in self.apps.items()},
+            "backup": self.backup.model_dump(mode="json"),
+        }
+        self.store.save_kv("appliance_state", payload)
+
+    def _load_persisted_state(self) -> None:
+        saved = self.store.load_kv("appliance_state")
+        if not saved:
+            return
+        self._box_fingerprint = str(saved.get("box_fingerprint", self._box_fingerprint))
+        self._recovery_key_hash = saved.get("recovery_key_hash")
+        self.box_name = str(saved.get("box_name", self.box_name))
+        self.language = Language(str(saved.get("language", self.language.value)))
+        self.paired = bool(saved.get("paired", False))
+        self.wizard_completed = bool(saved.get("wizard_completed", False))
+        self.emergency_kit_printed = bool(saved.get("emergency_kit_printed", False))
+        self.paired_devices = [
+            PairedDevice.model_validate(d) for d in saved.get("paired_devices", [])
+        ]
+        for app_id, raw_app in saved.get("apps", {}).items():
+            if app_id in self.apps:
+                self.apps[app_id] = AppRuntimeState.model_validate(raw_app)
+        if "backup" in saved:
+            self.backup = BackupState.model_validate(saved["backup"])
+        self._recalculate_resources()
+
+    def reset_sandbox(self) -> ApplianceState:
+        if self.mode != "sandbox":
+            raise GuardrailError("Sandbox reset is disabled in live mode")
+        self.store.clear_all()
+        self.audit = AuditLog(store=self.store)
+        self._proposals = {}
+        self._heal_history = {app_id: [] for app_id in self.manifests}
+        self._init_defaults()
+        return self.get_state()
+
+    def _overlay_live_snapshot(self) -> None:
+        if self.mode != "live" or not self.snapshot_path.is_file():
+            return
+        try:
+            snap = json.loads(self.snapshot_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(snap.get("hardware"), dict):
+            self.hardware = HardwareSnapshot.model_validate(snap["hardware"])
+        if isinstance(snap.get("apps"), dict):
+            for app_id, raw_app in snap["apps"].items():
+                if app_id in self.apps:
+                    self.apps[app_id] = AppRuntimeState.model_validate(raw_app)
+        if isinstance(snap.get("backup"), dict):
+            self.backup = BackupState.model_validate(snap["backup"])
+
     def _recalculate_resources(self) -> None:
+        if self.mode == "live":
+            return
         ram = BASE_OS_RAM_MB
         cpu = 3.2
         for app_id, runtime in self.apps.items():
@@ -204,9 +284,13 @@ class BastionSimulator:
         return "BSTN-" + "-".join(groups)
 
     def get_state(self) -> ApplianceState:
+        self._overlay_live_snapshot()
         self._recalculate_resources()
+        # Reload latest proposal statuses in case bastion-agent resolved live jobs
+        self._proposals = self.store.load_proposals()
         pending = [p for p in self._proposals.values() if p.status == ActionStatus.PENDING]
         return ApplianceState(
+            mode=self.mode,
             box_name=self.box_name,
             box_fingerprint=self._box_fingerprint,
             language=self.language,
@@ -248,6 +332,7 @@ class BastionSimulator:
 
         recovery_key = self._generate_recovery_key()
         self._recovery_key_hash = hashlib.sha256(recovery_key.encode("utf-8")).hexdigest()
+        self._persist_state()
 
         self.audit.record(
             actor=device.device_name,
@@ -271,16 +356,25 @@ class BastionSimulator:
 
         for app_id in self.manifests:
             enable = app_id in req.enable_apps
-            self.apps[app_id].enabled = enable
-            self.apps[app_id].status = AppStatus.RUNNING if enable else AppStatus.STOPPED
+            if self.mode == "live" and enable:
+                prop = self.propose_action(
+                    action="app.enable",
+                    params={"app_id": app_id},
+                    source="wizard",
+                )
+                self.approve_action(prop.id)
+            else:
+                self.apps[app_id].enabled = enable
+                self.apps[app_id].status = AppStatus.RUNNING if enable else AppStatus.STOPPED
 
         self.backup.target = req.backup_target
-        if req.backup_target == BackupTarget.USB:
+        if self.mode == "sandbox" and req.backup_target == BackupTarget.USB:
             self.hardware.usb_backup_connected = True
             self.hardware.usb_backup_label = "Bastion_Backup_USB (1 TB)"
         self.emergency_kit_printed = req.emergency_kit_printed
         self.wizard_completed = True
         self._recalculate_resources()
+        self._persist_state()
 
         self.audit.record(
             actor="wizard",
@@ -327,9 +421,10 @@ class BastionSimulator:
             created_at=datetime.now(UTC),
         )
         self._proposals[proposal.id] = proposal
+        self.store.upsert_action(proposal)
 
         if tier == ActionTier.GREEN:
-            self._execute_proposal(proposal, actor=source)
+            self._dispatch_or_execute(proposal, actor=source)
         else:
             self.audit.record(
                 actor=source,
@@ -349,6 +444,7 @@ class BastionSimulator:
         biometric_verified: bool = False,
         double_confirmed: bool = False,
     ) -> ActionProposal:
+        self._proposals = self.store.load_proposals()
         proposal = self._proposals.get(proposal_id)
         if not proposal:
             raise KeyError(f"Proposal not found: {proposal_id}")
@@ -360,10 +456,11 @@ class BastionSimulator:
                 "RED-tier actions require both OS biometric verification and double confirmation"
             )
 
-        self._execute_proposal(proposal, actor="human_approved")
+        self._dispatch_or_execute(proposal, actor="human_approved")
         return proposal
 
     def reject_action(self, proposal_id: str) -> ActionProposal:
+        self._proposals = self.store.load_proposals()
         proposal = self._proposals.get(proposal_id)
         if not proposal:
             raise KeyError(f"Proposal not found: {proposal_id}")
@@ -373,6 +470,7 @@ class BastionSimulator:
         proposal.status = ActionStatus.REJECTED
         proposal.resolved_at = datetime.now(UTC)
         proposal.result_message = "Rejected by user"
+        self.store.upsert_action(proposal)
         self.audit.record(
             actor="human",
             action=proposal.action,
@@ -383,6 +481,23 @@ class BastionSimulator:
             details={"proposal_id": proposal.id},
         )
         return proposal
+
+    def _dispatch_or_execute(self, proposal: ActionProposal, *, actor: str) -> None:
+        if self.mode == "live":
+            proposal.status = ActionStatus.APPROVED
+            proposal.result_message = "Signed and queued for bastion-agent"
+            self.store.upsert_action(proposal)
+            self.audit.record(
+                actor=actor,
+                action=proposal.action,
+                tier=proposal.tier,
+                status="queued_signed",
+                summary_pt=f"Acao assinada e enviada para bastion-agent: {proposal.title_pt}",
+                summary_en=f"Action signed and queued for bastion-agent: {proposal.title_en}",
+                details={"proposal_id": proposal.id, "params": proposal.params},
+            )
+            return
+        self._execute_proposal(proposal, actor=actor)
 
     def _require_app(self, params: dict[str, Any]) -> AppRuntimeState:
         app_id = str(params.get("app_id", ""))
@@ -474,7 +589,9 @@ class BastionSimulator:
         proposal.status = ActionStatus.EXECUTED
         proposal.resolved_at = datetime.now(UTC)
         proposal.result_message = msg
+        self.store.upsert_action(proposal)
         self._recalculate_resources()
+        self._persist_state()
 
         self.audit.record(
             actor=actor,
@@ -522,6 +639,7 @@ class BastionSimulator:
         else:
             raise GuardrailError(f"Unknown sandbox fault: {fault}")
 
+        self._persist_state()
         self.audit.record(
             actor="sandbox",
             action=f"sandbox.{fault}",

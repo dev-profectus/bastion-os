@@ -1,0 +1,18 @@
+[Unit]
+Description=BastionOS Host Agent (HMAC Queue Executor & Telemetry Collector)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=root
+Group=bastion
+WorkingDirectory=/opt/bastion-os/services/agent
+EnvironmentFile=/etc/bastion/core.env
+ExecStart=/opt/bastion-os/services/agent/.venv/bin/bastion-agent
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

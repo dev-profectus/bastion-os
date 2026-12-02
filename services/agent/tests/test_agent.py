@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+from bastion_agent.collector import write_snapshot_atomic
+from bastion_agent.executor import BastionAgentExecutor, CommandResult, canonical_json
+
+
+def _seed_queue_db(db_path: Path, secret: str, jobs: list[dict[str, object]]) -> None:
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """
+        CREATE TABLE action_queue (
+            id TEXT PRIMARY KEY,
+            action TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            status TEXT NOT NULL,
+            params_json TEXT NOT NULL,
+            source TEXT NOT NULL,
+            title_pt TEXT NOT NULL,
+            title_en TEXT NOT NULL,
+            reason_pt TEXT NOT NULL,
+            reason_en TEXT NOT NULL,
+            signature TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            result_message TEXT
+        )
+        """
+    )
+    now = datetime.now(UTC).isoformat()
+    for job in jobs:
+        params = job.get("params", {})
+        payload = canonical_json(
+            {
+                "id": job["id"],
+                "action": job["action"],
+                "tier": job["tier"],
+                "params": params,
+                "status": job["status"],
+            }
+        ).encode("utf-8")
+        sig = str(
+            job.get("override_sig")
+            or hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        )
+        conn.execute(
+            """
+            INSERT INTO action_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+            """,
+            (
+                job["id"],
+                job["action"],
+                job["tier"],
+                job["status"],
+                canonical_json(params),
+                "test",
+                "t",
+                "t",
+                "r",
+                "r",
+                sig,
+                now,
+            ),
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_agent_executes_valid_hmac_and_blocks_tampered_job(tmp_path: Path) -> None:
+    db_path = tmp_path / "core.db"
+    apps_root = tmp_path / "apps"
+    secret = "agent-hmac-test-secret"
+
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {
+                "id": "job-ok",
+                "action": "app.enable",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"app_id": "adguard"},
+            },
+            {
+                "id": "job-evil",
+                "action": "system.factory_reset",
+                "tier": "red",
+                "status": "approved",
+                "params": {},
+                "override_sig": "deadbeef" * 8,
+            },
+        ],
+    )
+
+    executed_cmds: list[list[str]] = []
+
+    def fake_runner(cmd: list[str], _cwd: Path | None) -> CommandResult:
+        executed_cmds.append(cmd)
+        return CommandResult(returncode=0, stdout="ok")
+
+    agent = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+        runner=fake_runner,
+        health_checker=lambda _app: True,
+    )
+    results = agent.process_pending_jobs()
+    by_id = {jid: (st, msg) for jid, st, msg in results}
+
+    assert by_id["job-ok"][0] == "executed"
+    assert (apps_root / "adguard" / "docker-compose.yml").is_file()
+    assert by_id["job-evil"][0] == "failed"
+    assert "SECURITY BLOCK" in by_id["job-evil"][1]
+
+
+def test_agent_performs_automatic_rollback_on_unhealthy_update(tmp_path: Path) -> None:
+    db_path = tmp_path / "core.db"
+    apps_root = tmp_path / "apps"
+    secret = "rollback-secret"
+
+    # Pre-existing known-good compose manifest
+    prev_dir = apps_root / "adguard"
+    prev_dir.mkdir(parents=True)
+    prev_compose = prev_dir / "docker-compose.yml"
+    prev_compose.write_text("# KNOWN_GOOD_PREVIOUS_VERSION\n", encoding="utf-8")
+
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {
+                "id": "job-upd",
+                "action": "app.update",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"app_id": "adguard"},
+            }
+        ],
+    )
+
+    agent = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+        runner=lambda _cmd, _cwd: CommandResult(returncode=0),
+        health_checker=lambda _app: False,
+    )
+    results = agent.process_pending_jobs()
+    assert results[0][1] == "failed"
+    assert "automatic rollback applied" in results[0][2]
+    assert prev_compose.read_text(encoding="utf-8") == "# KNOWN_GOOD_PREVIOUS_VERSION\n"
+
+
+def test_atomic_snapshot_writer(tmp_path: Path) -> None:
+    snap_file = tmp_path / "snapshot.json"
+    snap = write_snapshot_atomic(snap_file, data_root=tmp_path)
+    assert snap_file.is_file()
+    loaded = json.loads(snap_file.read_text(encoding="utf-8"))
+    assert loaded["hardware"]["ram_total_mb"] == snap["hardware"]["ram_total_mb"]
+    assert "nextcloud" in loaded["apps"]

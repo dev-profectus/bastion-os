@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response
@@ -27,6 +28,10 @@ from bastion_core.simulator import BastionSimulator, GuardrailError
 def create_app(
     catalog_dir: Path | None = None,
     *,
+    db_path: str | Path = ":memory:",
+    mode: str | None = None,
+    snapshot_path: str | Path | None = None,
+    agent_secret: str | None = None,
     ollama_url: str | None = None,
     ollama_model: str | None = None,
 ) -> FastAPI:
@@ -50,14 +55,20 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    engine = BastionSimulator(catalog_dir=catalog_dir)
+    engine = BastionSimulator(
+        catalog_dir=catalog_dir,
+        db_path=db_path,
+        mode=mode,
+        snapshot_path=snapshot_path,
+        agent_secret=agent_secret,
+    )
     copilot = LocalAICopilot(engine, ollama_url=ollama_url, model=ollama_model)
     api.state.engine = engine
     api.state.copilot = copilot
 
     @api.get("/api/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__, "mode": "sandbox"}
+        return {"status": "ok", "version": __version__, "mode": engine.mode}
 
     @api.get("/api/state", response_model=ApplianceState)
     def get_state() -> ApplianceState:
@@ -132,6 +143,11 @@ def create_app(
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @api.get("/api/queue")
+    def get_queue(status: str | None = None, limit: int = 50) -> dict[str, object]:
+        items = engine.store.list_queue(status=status, limit=limit)
+        return {"mode": engine.mode, "count": len(items), "items": items}
+
     @api.get("/api/audit")
     def get_audit(limit: int = 100) -> dict[str, object]:
         events: list[AuditEvent] = engine.audit.list_events(limit=limit)
@@ -152,6 +168,13 @@ def create_app(
     def maintenance_tick() -> list[ActionProposal]:
         return engine.run_maintenance_tick()
 
+    @api.post("/api/sandbox/reset", response_model=ApplianceState)
+    def reset_sandbox() -> ApplianceState:
+        try:
+            return engine.reset_sandbox()
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
     @api.get("/api/ai/status", response_model=OllamaStatus)
     def ai_status() -> OllamaStatus:
         return copilot.status()
@@ -163,4 +186,4 @@ def create_app(
     return api
 
 
-app = create_app()
+app = create_app(db_path=os.environ.get("BASTION_DB_PATH", "bastion-core.db"))

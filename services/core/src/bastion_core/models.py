@@ -20,6 +20,7 @@ class ActionTier(StrEnum):
 
 class ActionStatus(StrEnum):
     PENDING = "pending"
+    APPROVED = "approved"
     EXECUTED = "executed"
     REJECTED = "rejected"
     FAILED = "failed"

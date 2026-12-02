@@ -8,11 +8,32 @@ import type {
   OllamaStatus,
 } from "./types";
 
-const API_BASE =
+export interface DiscoveredBox {
+  name: string;
+  host: string;
+  api_url: string;
+  mode: string;
+}
+
+export interface DeviceIdentity {
+  device_name: string;
+  public_key: string;
+  key_path: string;
+}
+
+let currentApiBase =
   (import.meta.env.VITE_BASTION_API as string | undefined) || "http://127.0.0.1:8420";
 
+export function getApiBase(): string {
+  return currentApiBase;
+}
+
+export function setApiBase(url: string): void {
+  currentApiBase = url.replace(/\/+$/, "");
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${currentApiBase}${path}`, {
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
   });
@@ -47,11 +68,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  downloadEmergencyKitPdf: async (recoveryKey: string, language: Language, backupTarget?: BackupTarget): Promise<Blob> => {
-    const res = await fetch(`${API_BASE}/api/emergency-kit/pdf`, {
+  downloadEmergencyKitPdf: async (
+    recoveryKey: string,
+    language: Language,
+    backupTarget?: BackupTarget
+  ): Promise<Blob> => {
+    const res = await fetch(`${currentApiBase}/api/emergency-kit/pdf`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recovery_key: recoveryKey, language, backup_target: backupTarget }),
+      body: JSON.stringify({
+        recovery_key: recoveryKey,
+        language,
+        backup_target: backupTarget,
+      }),
     });
     if (!res.ok) throw new Error("Failed to generate Emergency Kit PDF");
     return await res.blob();
@@ -79,7 +108,35 @@ export const api = {
       body: JSON.stringify({ fault, target_app }),
     }),
   runTick: () => req<ActionProposal[]>("/api/sandbox/tick", { method: "POST" }),
+  resetSandbox: () => req<ApplianceState>("/api/sandbox/reset", { method: "POST" }),
 };
+
+export async function discoverAppliances(): Promise<DiscoveredBox[]> {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<DiscoveredBox[]>("discover_appliances");
+  }
+  return [
+    {
+      name: "Bastion Sandbox Local",
+      host: "127.0.0.1",
+      api_url: currentApiBase,
+      mode: "sandbox",
+    },
+  ];
+}
+
+export async function getDeviceIdentity(): Promise<DeviceIdentity> {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<DeviceIdentity>("get_or_create_device_identity");
+  }
+  return {
+    device_name: "PC-Pessoal",
+    public_key: `ed25519-web-demo-${Date.now()}`,
+    key_path: "memory",
+  };
+}
 
 export async function openNativeExplorerFolder(pathHint: string): Promise<boolean> {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
