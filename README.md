@@ -1,17 +1,73 @@
 # BastionOS
 
-> **Sovereign Personal Cloud Appliance managed by Local AI — Zero Jargon, Zero Browser, Zero Cloud Lock-In.**  
+[![BastionOS CI](https://github.com/dev-profectus/bastion-os/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-profectus/bastion-os/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-emerald.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/dev-profectus/bastion-os)](https://github.com/dev-profectus/bastion-os/releases)
+
+> **Sovereign Personal Cloud Appliance managed by Local AI — Zero Jargon, Zero Browser, Zero `docker.sock` in API.**  
 > *Cloud Pessoal Soberana gerida por IA Local — Zero Jargão, Zero Browser, Soberania Total.*
 
-## Architecture Overview (v0.1 Sandbox -> v1.0 Appliance)
+---
 
-- **Target Hardware:** Silent, low-power Mini-PC (Intel N100/N150, 16 GB RAM, 100% CPU-only).
-- **Desktop Client (`apps/desktop`):** Native **Tauri v2 + React** app (`Bastion`) with LAN mDNS auto-discovery, OS biometric auth (Windows Hello / Touch ID + Ed25519), zero browser warnings, bilingual `PT-PT` / `EN`.
-- **Core API & Local AI (`services/core`):** Unprivileged FastAPI service with deterministic N100 simulator (v0.1), on-demand local Ollama 3B copilot with strict JSON-schema action guardrails, and immutable audit log.
-- **Closed Certified Catalog (`catalog/`):**
-  1. **My Files & Photos** (`Nextcloud` — integrated view + 1-click Explorer folder)
-  2. **Home Shield** (`AdGuard Home` — simplified ad/phishing protection UI)
-- **Backups & Recovery:** Automated AES-256 Restic backups (External USB auto-detect or Zero-Knowledge Cloud) + printable **Emergency Kit PDF**.
+## Why BastionOS?
+
+Self-hosting gives families and small teams true digital sovereignty, but existing tools still expose Docker, YAML, IP addresses, browser TLS warnings, and terminal commands. **BastionOS** turns an affordable, silent Mini-PC (**Intel N100/N150 · 16 GB RAM · CPU-only**) into a closed Apple-style appliance controlled from a lightweight native desktop app (`Bastion`) with a **guardrailed local AI copilot**.
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    APP["Bastion Desktop App\n(Tauri v2 + React 19 · Rust)\nmDNS Auto-Discovery · Ed25519"]
+    CORE["bastion-core (FastAPI)\nUnprivileged · Zero docker.sock\nOllama Local Structured AI"]
+    DB[("SQLite WAL\nHMAC-SHA256 Signed Queue\nSHA-256 Audit Chain")]
+    AGENT["bastion-agent (systemd)\nVerifies HMAC · compose-guard\nAuto-Rollback · Restic · Telemetry"]
+    APPS["Certified Closed Catalog\nNextcloud + AdGuard Home"]
+
+    APP <-->|"LAN mDNS (_bastion._tcp)"| CORE
+    CORE <--> DB
+    AGENT <--> DB
+    AGENT --> APPS
+    AGENT -.->|"snapshot.json (:ro)"| CORE
+```
+
+## Security & AI Guardrails
+
+- **Zero `docker.sock` in Web/AI Layer:** `bastion-core` runs as an unprivileged user (`ProtectSystem=strict`, `NoNewPrivileges=true`) and can only read `:ro` telemetry snapshots and enqueue HMAC-signed jobs.
+- **3-Tier Human-in-the-Loop AI:**
+  - **Green (Deterministic):** Diagnostics & bounded auto-heal (max 3 retries / 15 min, zero LLM tokens).
+  - **Yellow (1-Click Human Approval):** Service toggles, Home Shield pause/allowlist, encrypted backups, updates with automatic rollback.
+  - **Red (Biometrics + Double Confirmation):** Backup restore, device revocation, backup target change, factory reset.
+- **Tamper-Evident Audit Log:** Every action, rejection, and blocked prompt-injection attempt is recorded in a SHA-256 hash-chained audit trail (`GET /api/audit`).
+- **Printable Emergency Kit PDF:** Generated strictly in memory during the 3-step Wizard and opened natively on desktop.
+
+## Quickstart
+
+### 1. Run Locally in Sandbox Mode (No Linux VM Required)
+```powershell
+# Terminal 1 — Core API + Intel N100 Simulator
+cd services/core
+python -m venv .venv
+.\.venv\Scripts\pip install -e ".[dev]"
+.\.venv\Scripts\uvicorn bastion_core.app:app --host 127.0.0.1 --port 8420
+
+# Terminal 2 — Native Desktop App (Tauri v2 + React)
+cd apps/desktop
+npm install
+npm run tauri dev
+```
+
+### 2. Provision a Real Ubuntu Server Appliance / VM (2 Commands)
+```bash
+sudo git clone https://github.com/dev-profectus/bastion-os.git /opt/bastion-os
+sudo bash /opt/bastion-os/deploy/provision-appliance.sh
+```
+Open the `Bastion` desktop app on any PC in the same LAN — it automatically discovers `_bastion._tcp.local.` via mDNS and prompts for the printed factory pairing code.
+
+## Roadmap
+
+- [x] **`v0.1.0`** — Native Tauri v2 desktop app (`PT-PT`/`EN`), Intel N100 sandbox, 3-tier AI guardrails (Ollama JSON Schema), SHA-256 audit log, native Emergency Kit PDF.
+- [x] **`v0.2.0`** — SQLite WAL persistence, HMAC-SHA256 signed queue, isolated `bastion-agent` (Docker + `compose-guard` + rollback), real Rust `mdns-sd` discovery & Ed25519 identity, 1-command Ubuntu LTS factory provisioner validated live on VM.
+- [ ] **`v1.0.0`** — Physical Mini-PC Intel N100 RAID-1 validation, live AdGuard/Nextcloud UI telemetry bridge, automated Restic USB/Cloud restore drills, and non-technical usability test.
 
 ## License
 

@@ -2,6 +2,22 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- **SQLite WAL Persistence & HMAC-SHA256 Signed Action Queue (`bastion-core`):**
+  - Persistent appliance state, paired devices, and tamper-evident SHA-256 audit log across restarts.
+  - Dual `sandbox` / `live` mode reading read-only `/var/lib/bastion/snapshot.json` with zero `docker.sock` exposure.
+- **Isolated Host Agent (`services/agent` — `bastion-agent`):**
+  - Verifies HMAC-SHA256 signatures on approved queue jobs before execution and blocks tampered rows.
+  - Deterministic certified Compose templates (`nextcloud` + `mariadb`, `adguard`) with auto-generated secrets, `compose-guard` precheck, and automatic rollback on failed healthchecks.
+  - Atomic host telemetry collector (`snapshot.json`).
+- **Real mDNS Auto-Discovery & Ed25519 Identity (`apps/desktop` — Tauri v2):**
+  - Native Rust `mdns-sd` discovery of `_bastion._tcp.local.` appliances on the LAN with zero IP entry.
+  - Persistent local Ed25519 keypair (`ed25519-dalek`) and real device hostname pairing.
+  - Native Ollama JSON Schema structured outputs + non-blocking 30s TTL status cache.
+- **Factory Appliance Provisioning (`deploy/`):**
+  - 1-command Ubuntu LTS provisioner (`provision-appliance.sh`), Avahi mDNS manifest, hardened `systemd` units, and declarative Ansible playbook — validated end-to-end on Ubuntu 26.04.1 LTS VM.
 ## [0.1.0] - 2026-12-02
 
 ### Added
