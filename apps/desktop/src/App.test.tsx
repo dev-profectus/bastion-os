@@ -66,7 +66,7 @@ test("renders 3-step zero-jargon welcome wizard on first boot", async () => {
 
   render(<App />);
   await waitFor(() => {
-    expect(screen.getByText("Bem-vindo ao Bastion")).toBeInTheDocument();
+    expect(screen.getByText("Bem-vindo ao Bastion")).toBeTruthy();
   });
-  expect(screen.getByText("1. Reconhecer a Tua Caixa")).toBeInTheDocument();
+  expect(screen.getByText("1. Reconhecer a Tua Caixa")).toBeTruthy();
 });
