@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ class BastionStore:
             or os.environ.get("BASTION_AGENT_SECRET")
             or secrets.token_hex(32)
         ).encode("utf-8")
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
@@ -123,6 +125,10 @@ class BastionStore:
         return hmac.compare_digest(expected, str(row.get("signature", "")))
 
     def save_kv(self, key: str, value: dict[str, Any]) -> None:
+        with self._lock:
+            self._save_kv_unlocked(key, value)
+
+    def _save_kv_unlocked(self, key: str, value: dict[str, Any]) -> None:
         now = datetime.now(UTC).isoformat()
         self._conn.execute(
             """
@@ -135,12 +141,20 @@ class BastionStore:
         self._conn.commit()
 
     def load_kv(self, key: str) -> dict[str, Any] | None:
+        with self._lock:
+            return self._load_kv_unlocked(key)
+
+    def _load_kv_unlocked(self, key: str) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT value FROM kv_state WHERE key = ?", (key,)).fetchone()
         if not row:
             return None
         return json.loads(str(row["value"]))
 
     def save_audit_event(self, event: AuditEvent) -> None:
+        with self._lock:
+            self._save_audit_unlocked(event)
+
+    def _save_audit_unlocked(self, event: AuditEvent) -> None:
         self._conn.execute(
             """
             INSERT INTO audit_log (
@@ -165,6 +179,10 @@ class BastionStore:
         self._conn.commit()
 
     def load_audit_events(self) -> list[AuditEvent]:
+        with self._lock:
+            return self._load_audit_unlocked()
+
+    def _load_audit_unlocked(self) -> list[AuditEvent]:
         rows = self._conn.execute("SELECT * FROM audit_log ORDER BY seq ASC").fetchall()
         events: list[AuditEvent] = []
         for r in rows:
@@ -186,6 +204,10 @@ class BastionStore:
         return events
 
     def upsert_action(self, proposal: ActionProposal) -> str:
+        with self._lock:
+            return self._upsert_action_unlocked(proposal)
+
+    def _upsert_action_unlocked(self, proposal: ActionProposal) -> str:
         sig = self.sign_action(
             proposal_id=proposal.id,
             action=proposal.action,
@@ -227,6 +249,12 @@ class BastionStore:
         return sig
 
     def list_queue(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._list_queue_unlocked(status=status, limit=limit)
+
+    def _list_queue_unlocked(
+        self, *, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
         if status:
             rows = self._conn.execute(
                 "SELECT * FROM action_queue WHERE status = ? ORDER BY created_at DESC LIMIT ?",
@@ -245,6 +273,10 @@ class BastionStore:
         return out
 
     def load_proposals(self) -> dict[str, ActionProposal]:
+        with self._lock:
+            return self._load_proposals_unlocked()
+
+    def _load_proposals_unlocked(self) -> dict[str, ActionProposal]:
         rows = self._conn.execute("SELECT * FROM action_queue ORDER BY created_at ASC").fetchall()
         out: dict[str, ActionProposal] = {}
         for r in rows:
@@ -268,6 +300,10 @@ class BastionStore:
         return out
 
     def clear_all(self) -> None:
+        with self._lock:
+            self._clear_all_unlocked()
+
+    def _clear_all_unlocked(self) -> None:
         self._conn.execute("DELETE FROM kv_state")
         self._conn.execute("DELETE FROM audit_log")
         self._conn.execute("DELETE FROM action_queue")
