@@ -69,7 +69,11 @@ def test_spoofed_wizard_source_cannot_bypass_ed25519(tmp_path: Path) -> None:
 
     assert client.post(
         "/api/wizard/pair",
-        json={"pairing_code": "BSTN-4829-K7Q2", "device_name": "PC", "device_public_key": owner_pub},
+        json={
+            "pairing_code": "BSTN-4829-K7Q2",
+            "device_name": "PC",
+            "device_public_key": owner_pub,
+        },
     ).status_code == 200
 
     prop = client.post(
