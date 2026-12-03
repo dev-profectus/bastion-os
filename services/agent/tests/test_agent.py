@@ -244,3 +244,38 @@ def test_agent_adguard_and_restic_actions(tmp_path: Path) -> None:
     assert ("POST", "/control/filtering/set_rules", {"rules": ["@@||banco.pt^"]}) in ag_calls
     assert ["/usr/local/sbin/bastion-backup.sh"] in cmds
     assert ["/usr/local/sbin/bastion-restore.sh"] in cmds
+
+def test_agent_blocks_adguard_rule_injection_payloads(tmp_path: Path) -> None:
+    db_path = tmp_path / "inj.db"
+    apps_root = tmp_path / "apps"
+    secret = "inj-secret"
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {
+                "id": "job-nl",
+                "action": "shield.allow_domain",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"domain": "ok.pt\n@@||evil.example^"},
+            },
+            {
+                "id": "job-opt",
+                "action": "shield.allow_domain",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"domain": "ok.pt$important"},
+            },
+        ],
+    )
+    agent = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+        runner=lambda _c, _d: CommandResult(returncode=0),
+        adguard_client=lambda _m, _p, _b: (200, {"user_rules": []}),
+        health_checker=lambda _a: True,
+    )
+    results = dict((jid, st) for jid, st, _ in agent.process_pending_jobs())
+    assert results == {"job-nl": "failed", "job-opt": "failed"}
