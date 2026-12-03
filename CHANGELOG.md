@@ -2,6 +2,21 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Blocked HTTP `source="wizard"` spoofing so live-mode approvals cannot bypass Ed25519 signature verification.
+- Locked `/api/wizard/pair` after initial setup completes and added 5-attempt / 5-minute brute-force throttling.
+- Enforced strict RFC hostname validation on `shield.allow_domain` to prevent AdGuard Home filter rule injection.
+- Passed MariaDB credentials via `MYSQL_PWD` in `bastion-backup.sh` instead of CLI arguments (`ps aux` exposure).
+- Restricted UFW port `8420/tcp` in `provision-appliance.sh` to RFC1918 private LAN and Tailscale CIDRs.
+- Enabled strict Tauri WebView Content Security Policy (`tauri.conf.json`) and `0600` Unix permissions on the local Ed25519 key.
+- Serialized SQLite WAL access in `BastionStore` with `threading.RLock`.
+- Added SHA-256 checksum verification for Gitleaks in CI.
+
+### Fixed
+- Fixed `bastion-backup.sh` reporting `"target": "local"` when backing up without an external USB drive.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added
