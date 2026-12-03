@@ -6,6 +6,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -17,6 +18,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
+
+DOMAIN_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 
 ALLOWED_ACTIONS = {
     "system.diagnose",
@@ -238,7 +243,7 @@ class BastionAgentExecutor:
 
         if action == "shield.allow_domain":
             domain = str(params.get("domain", "")).strip().lower()
-            if not domain or "." not in domain or " " in domain:
+            if not DOMAIN_RE.match(domain):
                 raise RuntimeError("Invalid domain name")
             code, data = self._adguard("GET", "/control/filtering/status", None)
             if code >= 300:

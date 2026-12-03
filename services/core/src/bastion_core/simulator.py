@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -105,6 +106,9 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     ),
 }
 
+DOMAIN_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 BASE_OS_RAM_MB = 620
 OLLAMA_ACTIVE_RAM_MB = 2800
 MAX_AUTO_HEAL_PER_WINDOW = 3
@@ -585,7 +589,7 @@ class BastionSimulator:
             msg = "Home Shield active"
         elif action == "shield.allow_domain":
             domain = str(params.get("domain", "")).strip().lower()
-            if not domain or "." not in domain or " " in domain:
+            if not DOMAIN_RE.match(domain):
                 raise GuardrailError("Invalid domain name")
             allowed: list[str] = self.apps["adguard"].extra.setdefault("allowed_domains", [])
             if domain not in allowed:
