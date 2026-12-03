@@ -110,11 +110,12 @@ def create_app(
 
     @api.post("/api/actions/propose", response_model=ActionProposal)
     def propose_action(req: ProposeActionRequest) -> ActionProposal:
+        safe_source = req.source if req.source in {"user", "ui"} else "user"
         try:
             return engine.propose_action(
                 action=req.action,
                 params=req.params,
-                source=req.source,
+                source=safe_source,
                 reason_pt=req.reason_pt,
                 reason_en=req.reason_en,
             )

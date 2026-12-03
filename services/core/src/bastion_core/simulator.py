@@ -362,7 +362,7 @@ class BastionSimulator:
                 prop = self.propose_action(
                     action="app.enable",
                     params={"app_id": app_id},
-                    source="wizard",
+                    source="internal:wizard",
                 )
                 self.approve_action(prop.id)
             else:
@@ -459,7 +459,7 @@ class BastionSimulator:
             d.public_key for d in self.paired_devices if d.public_key.startswith("ed25519:")
         }
         must_verify = signature is not None or (
-            self.mode == "live" and bool(ed25519_keys) and proposal.source != "wizard"
+            self.mode == "live" and bool(ed25519_keys) and proposal.source != "internal:wizard"
         )
         if must_verify:
             valid_key = bool(device_public_key and device_public_key in ed25519_keys)
