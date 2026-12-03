@@ -137,6 +137,7 @@ class BastionSimulator:
         self.audit = AuditLog(store=self.store)
         self._pairing_code = os.environ.get("BASTION_PAIRING_CODE", "BSTN-4829-K7Q2")
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
+        self._pair_failures: list[datetime] = []
         self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
         self._init_defaults()
         self._load_persisted_state()
@@ -240,6 +241,7 @@ class BastionSimulator:
         self.audit = AuditLog(store=self.store)
         self._proposals = {}
         self._heal_history = {app_id: [] for app_id in self.manifests}
+        self._pair_failures = []
         self._init_defaults()
         return self.get_state()
 
@@ -307,7 +309,15 @@ class BastionSimulator:
         )
 
     def pair_device(self, req: WizardPairRequest) -> WizardPairResponse:
+        if self.wizard_completed:
+            raise GuardrailError("Appliance pairing is locked after initial setup")
+        now = datetime.now(UTC)
+        cutoff = now - timedelta(minutes=5)
+        self._pair_failures = [t for t in self._pair_failures if t >= cutoff]
+        if len(self._pair_failures) >= 5:
+            raise GuardrailError("Too many failed pairing attempts; wait 5 minutes")
         if not hmac.compare_digest(req.pairing_code.strip().upper(), self._pairing_code.upper()):
+            self._pair_failures.append(now)
             self.audit.record(
                 actor="unauthenticated",
                 action="wizard.pair",
