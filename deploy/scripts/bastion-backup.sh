@@ -13,7 +13,7 @@ if [[ -d "/media/bastion-usb" ]] && [[ -n "$(ls -A /media/bastion-usb 2>/dev/nul
 else
   mkdir -p "$LOCAL_REPO"
   export RESTIC_REPOSITORY="$LOCAL_REPO"
-  TARGET="usb"
+  TARGET="local"
 fi
 
 if ! restic snapshots >/dev/null 2>&1; then
@@ -26,7 +26,7 @@ mkdir -p "$DUMP_DIR"
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "bastion-nextcloud-db"; then
   DB_PASS="$(cat "$APPS_DIR/nextcloud/secrets/nc_db_pass" 2>/dev/null || true)"
   if [[ -n "$DB_PASS" ]]; then
-    docker exec bastion-nextcloud-db mariadb-dump -unextcloud -p"$DB_PASS" nextcloud \
+    docker exec -e MYSQL_PWD="$DB_PASS" bastion-nextcloud-db mariadb-dump -unextcloud nextcloud \
       | gzip -c > "$DUMP_DIR/nextcloud-db.sql.gz"
   fi
 fi
