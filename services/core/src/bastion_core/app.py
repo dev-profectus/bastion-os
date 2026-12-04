@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from bastion_core import __version__
@@ -116,8 +116,8 @@ def create_app(
                 action=req.action,
                 params=req.params,
                 source=safe_source,
-                reason_pt=req.reason_pt,
-                reason_en=req.reason_en,
+                reason_pt=None,
+                reason_en=None,
             )
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -147,12 +147,15 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.get("/api/queue")
-    def get_queue(status: str | None = None, limit: int = 50) -> dict[str, object]:
+    def get_queue(
+        status: str | None = None,
+        limit: int = Query(default=50, ge=1, le=500),
+    ) -> dict[str, object]:
         items = engine.store.list_queue(status=status, limit=limit)
         return {"mode": engine.mode, "count": len(items), "items": items}
 
     @api.get("/api/audit")
-    def get_audit(limit: int = 100) -> dict[str, object]:
+    def get_audit(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, object]:
         events: list[AuditEvent] = engine.audit.list_events(limit=limit)
         return {
             "chain_valid": engine.audit.verify_chain(),
@@ -162,6 +165,11 @@ def create_app(
 
     @api.post("/api/sandbox/fault", response_model=ApplianceState)
     def inject_fault(req: FaultInjectionRequest) -> ApplianceState:
+        if engine.mode != "sandbox":
+            raise HTTPException(
+                status_code=403,
+                detail="Sandbox fault injection is disabled in live mode",
+            )
         try:
             return engine.inject_fault(req.fault, req.target_app)
         except GuardrailError as exc:
@@ -169,6 +177,11 @@ def create_app(
 
     @api.post("/api/sandbox/tick", response_model=list[ActionProposal])
     def maintenance_tick() -> list[ActionProposal]:
+        if engine.mode != "sandbox":
+            raise HTTPException(
+                status_code=403,
+                detail="Sandbox tick is disabled in live mode",
+            )
         return engine.run_maintenance_tick()
 
     @api.post("/api/sandbox/reset", response_model=ApplianceState)

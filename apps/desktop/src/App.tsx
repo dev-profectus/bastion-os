@@ -161,6 +161,8 @@ export default function App() {
       const flags = redConfirm[p.id] || { bio: false, dbl: false };
       await api.approveAction(
         p.id,
+        p.action,
+        p.params,
         p.tier === "red" ? flags.bio : false,
         p.tier === "red" ? flags.dbl : false
       );
@@ -285,13 +287,15 @@ export default function App() {
                   placeholder="BSTN-XXXX-XXXX"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
                 />
-                <button
-                  type="button"
-                  onClick={() => setPairingCode("BSTN-4829-K7Q2")}
-                  className="mt-1.5 text-xs text-sky-400 hover:underline"
-                >
-                  {t.fillDemoCode}
-                </button>
+                {state.mode === "sandbox" && (
+                  <button
+                    type="button"
+                    onClick={() => setPairingCode("BSTN-4829-K7Q2")}
+                    className="mt-1.5 text-xs text-sky-400 hover:underline"
+                  >
+                    {t.fillDemoCode}
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => void handlePair()}
@@ -527,6 +531,11 @@ export default function App() {
                       <p className="text-xs text-slate-300 mt-0.5">
                         {lang === "pt" ? p.reason_pt : p.reason_en}
                       </p>
+                      {Object.keys(p.params).length > 0 && (
+                        <code className="mt-1.5 inline-block rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                          {p.action} · {JSON.stringify(p.params)}
+                        </code>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -989,12 +998,30 @@ export default function App() {
 
         {tab === "audit" && audit && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
-              <div className="flex items-center gap-2.5 text-sm font-semibold text-emerald-300">
-                <ShieldCheck className="w-5 h-5" />
-                <span>{t.auditValid}</span>
+            <div
+              className={`p-4 rounded-2xl border flex items-center justify-between ${
+                audit.chain_valid
+                  ? "bg-emerald-500/10 border-emerald-500/30"
+                  : "bg-rose-500/15 border-rose-500/40"
+              }`}
+            >
+              <div
+                className={`flex items-center gap-2.5 text-sm font-semibold ${
+                  audit.chain_valid ? "text-emerald-300" : "text-rose-300"
+                }`}
+              >
+                {audit.chain_valid ? (
+                  <ShieldCheck className="w-5 h-5" />
+                ) : (
+                  <ShieldAlert className="w-5 h-5" />
+                )}
+                <span>{audit.chain_valid ? t.auditValid : "Audit chain integrity failed!"}</span>
               </div>
-              <span className="text-xs font-mono text-emerald-200">
+              <span
+                className={`text-xs font-mono ${
+                  audit.chain_valid ? "text-emerald-200" : "text-rose-200"
+                }`}
+              >
                 {audit.chain_valid ? "CHAIN_OK" : "TAMPERED"} · {audit.count}
               </span>
             </div>

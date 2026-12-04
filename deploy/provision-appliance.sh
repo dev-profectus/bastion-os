@@ -80,11 +80,14 @@ ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
 systemctl daemon-reload
 systemctl enable --now avahi-daemon docker bastion-agent bastion-core
 
-ufw allow 22/tcp comment "SSH LAN" >/dev/null || true
+ufw default deny incoming >/dev/null || true
+ufw default allow outgoing >/dev/null || true
 ufw allow 5353/udp comment "mDNS LAN" >/dev/null || true
 for subnet in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12 100.64.0.0/10; do
+  ufw allow from "$subnet" to any port 22 proto tcp comment "SSH LAN/Tailscale" >/dev/null || true
   ufw allow from "$subnet" to any port 8420 proto tcp comment "BastionOS Core API LAN" >/dev/null || true
 done
+ufw --force enable >/dev/null || true
 
 echo "[6/6] Optional local Ollama check..."
 if [[ "${SKIP_OLLAMA:-0}" != "1" ]] && ! command -v ollama >/dev/null 2>&1; then

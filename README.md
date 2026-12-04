@@ -49,7 +49,7 @@ flowchart LR
 - **3-Tier Human-in-the-Loop AI:**
   - **Green (Deterministic):** Diagnostics & bounded auto-heal (max 3 retries / 15 min, zero LLM tokens).
   - **Yellow (1-Click Human Approval):** Service toggles, Home Shield pause/allowlist, encrypted backups, updates with automatic rollback.
-  - **Red (Biometrics + Double Confirmation):** Backup restore, device revocation, backup target change, factory reset.
+  - **Red (Ed25519 Signed + Double Confirmation):** Staged backup restore (`/srv/bastion/restores/latest`), device revocation, backup target change, factory reset *(native OS Windows Hello / Touch ID prompt planned)*.
 - **Tamper-Evident Audit Log:** Every action, rejection, and blocked prompt-injection attempt is recorded in a SHA-256 hash-chained audit trail (`GET /api/audit`).
 - **Printable Emergency Kit PDF:** Generated strictly in memory during the 3-step Wizard and opened natively on desktop.
 

@@ -35,6 +35,7 @@ class AppStatus(StrEnum):
 class BackupTarget(StrEnum):
     NONE = "none"
     USB = "usb"
+    LOCAL = "local"
     CLOUD = "cloud"
 
 
@@ -142,7 +143,7 @@ class PairedDevice(BaseModel):
 
 
 class ApplianceState(BaseModel):
-    version: str = "1.0.0"
+    version: str = "1.1.0"
     mode: str = "sandbox"
     box_name: str = "Bastion Casa"
     box_fingerprint: str

@@ -90,13 +90,36 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ action, params, source: "desktop_app" }),
     }),
-  approveAction: async (id: string, biometric_verified = false, double_confirmed = false) => {
+  approveAction: async (
+    id: string,
+    action: string,
+    params: Record<string, unknown>,
+    biometric_verified = false,
+    double_confirmed = false
+  ) => {
     let authFields: { device_public_key?: string; signature?: string } = {};
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       const { invoke } = await import("@tauri-apps/api/core");
+      const sortObj = (v: unknown): unknown => {
+        if (Array.isArray(v)) return v.map(sortObj);
+        if (v && typeof v === "object") {
+          return Object.keys(v as Record<string, unknown>)
+            .sort()
+            .reduce<Record<string, unknown>>((acc, k) => {
+              acc[k] = sortObj((v as Record<string, unknown>)[k]);
+              return acc;
+            }, {});
+        }
+        return v;
+      };
+      const canonical = JSON.stringify(sortObj(params || {}));
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+      const paramsSha256 = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
       authFields = await invoke<{ device_public_key: string; signature: string }>(
         "sign_approval",
-        { proposalId: id }
+        { proposalId: id, action, paramsSha256 }
       );
     }
     return req<ActionProposal>(`/api/actions/${id}/approve`, {

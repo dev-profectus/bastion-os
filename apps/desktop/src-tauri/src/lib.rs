@@ -60,9 +60,13 @@ fn load_or_create_signing_key() -> Result<(SigningKey, PathBuf), String> {
 }
 
 #[tauri::command]
-fn sign_approval(proposal_id: String) -> Result<SignedApproval, String> {
+fn sign_approval(
+    proposal_id: String,
+    action: String,
+    params_sha256: String,
+) -> Result<SignedApproval, String> {
     let (signing_key, _) = load_or_create_signing_key()?;
-    let msg = format!("approve:{}", proposal_id);
+    let msg = format!("approve:{}:{}:{}", proposal_id, action, params_sha256);
     let sig = signing_key.sign(msg.as_bytes());
     let pub_hex = hex::encode(signing_key.verifying_key().to_bytes());
     Ok(SignedApproval {
@@ -103,7 +107,11 @@ fn discover_appliances() -> Vec<DiscoveredBox> {
                         }
                     }
                     Ok(_) => {}
-                    Err(_) => break,
+                    Err(_) => {
+                        if Instant::now() >= deadline {
+                            break;
+                        }
+                    }
                 }
             }
         }

@@ -16,6 +16,9 @@ def generate_emergency_kit_pdf(
     backup_target: BackupTarget,
 ) -> bytes:
     """Render a clean bilingual printable Emergency Kit PDF strictly in memory."""
+    def _safe(txt: str) -> str:
+        return txt.encode("latin-1", "replace").decode("latin-1")
+
     is_pt = language == Language.PT
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=18)
@@ -48,11 +51,14 @@ def generate_emergency_kit_pdf(
     created = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     target_label = {
         BackupTarget.USB: "Disco USB (AES-256)" if is_pt else "External USB (AES-256)",
+        BackupTarget.LOCAL: (
+            "Repositorio Local (AES-256)" if is_pt else "Local Repository (AES-256)"
+        ),
         BackupTarget.CLOUD: "Cloud Encriptada Zero-Knowledge" if is_pt else "Zero-Knowledge Cloud",
         BackupTarget.NONE: "Ainda nao configurado" if is_pt else "Not configured yet",
     }[backup_target]
     rows = [
-        ("Nome da Caixa:" if is_pt else "Box Name:", box_name),
+        ("Nome da Caixa:" if is_pt else "Box Name:", _safe(box_name)),
         ("Impressao Digital:" if is_pt else "Box Fingerprint:", box_fingerprint),
         ("Destino das Copias:" if is_pt else "Backup Target:", target_label),
         ("Emitido em:" if is_pt else "Generated at:", created),
@@ -75,15 +81,15 @@ def generate_emergency_kit_pdf(
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(14, 116, 144)
     key_lbl = (
-        "CHAVE DE RECUPERACAO (ACESSO A CAIXA E COPIAS ENCRIPTADAS)"
+        "CHAVE DE REFERENCIA DE RECUPERACAO DA CAIXA"
         if is_pt
-        else "RECOVERY KEY (APPLIANCE ACCESS & ENCRYPTED BACKUPS)"
+        else "APPLIANCE RECOVERY REFERENCE KEY"
     )
     pdf.cell(0, 7, key_lbl, new_x="LMARGIN", new_y="NEXT")
     pdf.set_x(20)
     pdf.set_font("Courier", "B", 16)
     pdf.set_text_color(15, 23, 42)
-    pdf.cell(0, 12, recovery_key)
+    pdf.cell(0, 12, _safe(recovery_key))
 
     # Human recovery steps
     pdf.set_xy(15, y_box + 40)
@@ -101,14 +107,14 @@ def generate_emergency_kit_pdf(
             "1. Instala a app Bastion num computador novo ligado ao Wi-Fi ou cabo da tua casa.",
             "2. Quando a app encontrar a tua caixa, escolhe 'Recuperar com Kit de Emergencia'.",
             "3. Introduz a Chave de Recuperacao acima para emparelhar o novo PC com biometria.",
-            "4. Se a caixa avariar, as copias encriptadas (USB/Cloud) restauram com esta chave.",
+            "4. Guarda offline uma copia de /etc/bastion/restic.key para desencriptar Restic.",
         ]
         if is_pt
         else [
             "1. Install the Bastion app on a new computer connected to your home network.",
             "2. When the app finds your box, choose 'Recover with Emergency Kit'.",
             "3. Enter the Recovery Key above to pair your new PC with Windows Hello / Touch ID.",
-            "4. If the box fails, your AES-256 backups on USB/Cloud restore using this exact key.",
+            "4. Store an offline copy of /etc/bastion/restic.key to decrypt Restic snapshots.",
         ]
     )
     for step in steps:

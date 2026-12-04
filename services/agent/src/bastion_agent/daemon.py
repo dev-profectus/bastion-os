@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -27,11 +28,14 @@ def main() -> int:
     )
     last_snap = 0.0
     while True:
-        executor.process_pending_jobs()
-        now = time.monotonic()
-        if now - last_snap >= 15.0:
-            write_snapshot_atomic(snapshot_path)
-            last_snap = now
+        try:
+            executor.process_pending_jobs()
+            now = time.monotonic()
+            if now - last_snap >= 15.0:
+                write_snapshot_atomic(snapshot_path)
+                last_snap = now
+        except Exception as exc:
+            print(f"bastion-agent loop error: {exc}", file=sys.stderr, flush=True)
         time.sleep(2.0)
 
 

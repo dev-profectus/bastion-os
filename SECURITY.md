@@ -7,7 +7,7 @@
 3. **3-Tier Local AI Guardrails:**
    - **Green (Deterministic):** Read-only diagnostics and bounded auto-heal.
    - **Yellow (1-Click Human Approval):** Service toggles, backups, safe updates with automatic rollback.
-   - **Red (Biometrics + Double Confirmation):** Restore, device revocation, recovery key rotation, factory reset.
+   - **Red (Ed25519 Device Signature + Double Confirmation):** Staged restore, device revocation, backup target change, factory reset *(native OS biometric prompt planned; Restic repository key lives in `/etc/bastion/restic.key`)*.
 4. **Zero-Knowledge Design:** Encryption keys and device credentials are generated locally on the appliance and never leave the user's home network.
 
 ## Reporting a Vulnerability

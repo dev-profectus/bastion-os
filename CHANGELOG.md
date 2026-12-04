@@ -2,7 +2,19 @@
 
 All notable changes to BastionOS will be documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-04
+
+### Security
+- **Fail-Closed Ed25519 in Live Mode (P0):** Live mode now requires valid `ed25519:<64-hex>` keys on pairing and cryptographically verified signatures bound to `approve:<id>:<action>:<sha256(params)>` on all non-wizard approvals.
+- **Core RED Actions & Locking (P0/P1):** `device.revoke`, `backup.change_target`, and `system.factory_reset` now mutate core state in `live` mode; locked `/api/wizard/pair` after first device and `/api/wizard/complete` after setup; ignored client-supplied `reason_*` text and displayed raw action `params` (WYSIWYS) on approval cards; blocked `/api/sandbox/*` endpoints in `live` mode and validated `BASTION_MODE` fail-closed.
+- **Agent & Firewall (P1):** Added atomic `running` job claiming in `bastion-agent`, exception-safe rollback across compose-guard/pull/up, daemon loop isolation, and enabled `ufw default deny incoming` + LAN/Tailscale-only SSH in `provision-appliance.sh`.
+- **Desktop CSP & Honesty (P0/P1):** Fixed invalid wildcard IP syntax in `tauri.conf.json` `connect-src`, fixed `mdns-sd` early loop exit, sanitized Emergency Kit PDF text for latin-1, and aligned Emergency Kit / README / SECURITY docs with actual Restic & confirmation behavior.
+
+### Fixed
+- Added `BackupTarget.LOCAL` and caught `ValidationError` in live snapshot overlay so `/api/state` never returns HTTP 500 after a local Restic backup without USB.
+- Added `threading.RLock` around `AuditLog` and fixed Audit UI banner color when `chain_valid` is `false`.
+
+## [1.0.1-unreleased-prev]
 
 ### Security
 - Blocked HTTP `source="wizard"` spoofing so live-mode approvals cannot bypass Ed25519 signature verification.

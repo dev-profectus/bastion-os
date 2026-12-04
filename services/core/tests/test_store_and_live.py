@@ -4,9 +4,12 @@ import json
 import sqlite3
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
 
 from bastion_core.app import create_app
+from bastion_core.crypto import approval_signing_message
 
 
 def test_sqlite_wal_persists_wizard_and_audit_across_restarts(tmp_path: Path) -> None:
@@ -59,6 +62,8 @@ def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path)
                     "disks": [],
                     "usb_backup_connected": True,
                     "usb_backup_label": "USB_BACKUP",
+                },
+                "backup": {"target": "local", "last_status": "healthy", "snapshots_count": 1
                 }
             }
         ),
@@ -75,9 +80,23 @@ def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path)
     assert client.get("/api/health").json()["mode"] == "live"
     assert client.get("/api/state").json()["hardware"]["profile"] == "Intel N100 Real VM (4 vCPU)"
 
-    # Propose & approve a YELLOW action -> must be queued as APPROVED with valid HMAC
+    priv = Ed25519PrivateKey.generate()
+    pub = f"ed25519:{priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()}"
+    assert (
+        client.post(
+            "/api/wizard/pair",
+            json={"pairing_code": "BSTN-4829-K7Q2", "device_name": "PC", "device_public_key": pub},
+        ).status_code
+        == 200
+    )
+
+    # Propose & approve a YELLOW action with real Ed25519 signature -> queued with valid HMAC
     prop = client.post("/api/actions/propose", json={"action": "backup.run_now"}).json()
-    approved = client.post(f"/api/actions/{prop['id']}/approve", json={}).json()
+    sig = priv.sign(approval_signing_message(prop["id"], "backup.run_now", {})).hex()
+    approved = client.post(
+        f"/api/actions/{prop['id']}/approve",
+        json={"device_public_key": pub, "signature": sig},
+    ).json()
     assert approved["status"] == "approved"
 
     q = client.get("/api/queue?status=approved").json()

@@ -171,27 +171,29 @@ class BastionAgentExecutor:
         if had_prev:
             shutil.copy2(compose_path, backup_path)
 
-        compose_path = render_certified_compose(app_id, self.apps_root)
-        self._run_compose_guard(compose_path)
+        try:
+            compose_path = render_certified_compose(app_id, self.apps_root)
+            self._run_compose_guard(compose_path)
 
-        if pull:
-            pull_res = self._runner(["docker", "compose", "pull"], app_dir)
-            if pull_res.returncode != 0:
-                raise RuntimeError(f"docker compose pull failed: {pull_res.stderr}")
+            if pull:
+                pull_res = self._runner(["docker", "compose", "pull"], app_dir)
+                if pull_res.returncode != 0:
+                    raise RuntimeError(f"docker compose pull failed: {pull_res.stderr}")
 
-        up_res = self._runner(["docker", "compose", "up", "-d"], app_dir)
-        if up_res.returncode == 0 and self._health_checker(app_id):
-            if backup_path.is_file():
-                backup_path.unlink()
-            return f"{app_id} deployed and healthy"
-
-        if had_prev and backup_path.is_file():
-            shutil.copy2(backup_path, compose_path)
-            self._runner(["docker", "compose", "up", "-d"], app_dir)
+            up_res = self._runner(["docker", "compose", "up", "-d"], app_dir)
+            if up_res.returncode == 0 and self._health_checker(app_id):
+                if backup_path.is_file():
+                    backup_path.unlink()
+                return f"{app_id} deployed and healthy"
             raise RuntimeError(
-                f"{app_id} failed post-deploy healthcheck; automatic rollback applied"
+                f"{app_id} failed post-deploy healthcheck (rc={up_res.returncode})"
             )
-        raise RuntimeError(f"{app_id} deploy failed (rc={up_res.returncode}): {up_res.stderr}")
+        except Exception as exc:
+            if had_prev and backup_path.is_file():
+                shutil.copy2(backup_path, compose_path)
+                self._runner(["docker", "compose", "up", "-d"], app_dir)
+                raise RuntimeError(f"{exc}; automatic rollback applied") from exc
+            raise
 
     def _execute_verified_action(self, action: str, params: dict[str, Any]) -> str:
         if action not in ALLOWED_ACTIONS:
@@ -318,7 +320,23 @@ class BastionAgentExecutor:
                     results.append((job_id, "failed", msg))
                     continue
 
-                params = json.loads(str(row.get("params_json", "{}")))
+                # Atomic claim prevents duplicate execution if daemon restarts mid-job
+                claim = conn.execute(
+                    "UPDATE action_queue SET status = 'running' "
+                    "WHERE id = ? AND status = 'approved'",
+                    (job_id,),
+                )
+                conn.commit()
+                if claim.rowcount != 1:
+                    continue
+
+                try:
+                    params = json.loads(str(row.get("params_json", "{}")))
+                except json.JSONDecodeError as exc:
+                    msg = f"Invalid job params_json: {exc}"
+                    self._update_row(conn, row, new_status="failed", message=msg)
+                    results.append((job_id, "failed", msg))
+                    continue
                 try:
                     msg = self._execute_verified_action(str(row["action"]), params)
                     self._update_row(conn, row, new_status="executed", message=msg)

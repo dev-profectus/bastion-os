@@ -6,9 +6,12 @@ import json
 import os
 import re
 import secrets
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from pydantic import ValidationError
 
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
@@ -106,6 +109,8 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     ),
 }
 
+ED25519_PUB_RE = re.compile(r"^ed25519:[0-9a-fA-F]{64}$")
+CORE_STATE_ACTIONS = {"device.revoke", "backup.change_target"}
 DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
 )
@@ -133,6 +138,9 @@ class BastionSimulator:
     ) -> None:
         self.manifests: dict[str, AppManifest] = load_catalog(catalog_dir)
         self.mode = (mode or os.environ.get("BASTION_MODE", "sandbox")).strip().lower()
+        if self.mode not in ("sandbox", "live"):
+            raise ValueError(f"Invalid BASTION_MODE {self.mode!r}: expected sandbox or live")
+        self._engine_lock = threading.RLock()
         self.snapshot_path = Path(
             snapshot_path
             or os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json")
@@ -257,13 +265,22 @@ class BastionSimulator:
         except (OSError, json.JSONDecodeError):
             return
         if isinstance(snap.get("hardware"), dict):
-            self.hardware = HardwareSnapshot.model_validate(snap["hardware"])
+            try:
+                self.hardware = HardwareSnapshot.model_validate(snap["hardware"])
+            except ValidationError:
+                pass
         if isinstance(snap.get("apps"), dict):
             for app_id, raw_app in snap["apps"].items():
                 if app_id in self.apps:
-                    self.apps[app_id] = AppRuntimeState.model_validate(raw_app)
+                    try:
+                        self.apps[app_id] = AppRuntimeState.model_validate(raw_app)
+                    except ValidationError:
+                        continue
         if isinstance(snap.get("backup"), dict):
-            self.backup = BackupState.model_validate(snap["backup"])
+            try:
+                self.backup = BackupState.model_validate(snap["backup"])
+            except ValidationError:
+                pass
 
     def _recalculate_resources(self) -> None:
         if self.mode == "live":
@@ -313,8 +330,8 @@ class BastionSimulator:
         )
 
     def pair_device(self, req: WizardPairRequest) -> WizardPairResponse:
-        if self.wizard_completed:
-            raise GuardrailError("Appliance pairing is locked after initial setup")
+        if self.paired or self.wizard_completed:
+            raise GuardrailError("Appliance pairing is locked after initial device pairing")
         now = datetime.now(UTC)
         cutoff = now - timedelta(minutes=5)
         self._pair_failures = [t for t in self._pair_failures if t >= cutoff]
@@ -332,6 +349,8 @@ class BastionSimulator:
             )
             raise GuardrailError("Invalid factory pairing code")
 
+        if self.mode == "live" and not ED25519_PUB_RE.match(req.device_public_key.strip()):
+            raise GuardrailError("Live mode requires a valid ed25519:<64-hex> public key")
         pub_fp = hashlib.sha256(req.device_public_key.encode("utf-8")).hexdigest()[:16].upper()
         device = PairedDevice(
             device_id=f"dev-{secrets.token_hex(4)}",
@@ -369,6 +388,8 @@ class BastionSimulator:
     def complete_wizard(self, req: WizardCompleteRequest) -> ApplianceState:
         if not self.paired:
             raise GuardrailError("Appliance must be paired before completing wizard")
+        if self.wizard_completed:
+            raise GuardrailError("Initial setup is already completed")
 
         for app_id in self.manifests:
             enable = app_id in req.enable_apps
@@ -470,16 +491,18 @@ class BastionSimulator:
             raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
 
         ed25519_keys = {
-            d.public_key for d in self.paired_devices if d.public_key.startswith("ed25519:")
+            d.public_key for d in self.paired_devices if ED25519_PUB_RE.match(d.public_key)
         }
         must_verify = signature is not None or (
-            self.mode == "live" and bool(ed25519_keys) and proposal.source != "internal:wizard"
+            self.mode == "live" and proposal.source != "internal:wizard"
         )
         if must_verify:
             valid_key = bool(device_public_key and device_public_key in ed25519_keys)
             valid_sig = valid_key and verify_ed25519_approval(
                 public_key_str=device_public_key,
                 proposal_id=proposal_id,
+                action=proposal.action,
+                params=proposal.params,
                 signature_hex=signature,
             )
             if not valid_sig:
@@ -527,6 +550,15 @@ class BastionSimulator:
 
     def _dispatch_or_execute(self, proposal: ActionProposal, *, actor: str) -> None:
         if self.mode == "live":
+            if proposal.action in CORE_STATE_ACTIONS:
+                self._execute_proposal(proposal, actor=actor)
+                return
+            if proposal.action == "system.factory_reset":
+                self.paired = False
+                self.wizard_completed = False
+                self.paired_devices.clear()
+                self.backup = BackupState()
+                self._persist_state()
             proposal.status = ActionStatus.APPROVED
             proposal.result_message = "Signed and queued for bastion-agent"
             self.store.upsert_action(proposal)
