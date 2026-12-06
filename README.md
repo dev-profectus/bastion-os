@@ -81,6 +81,7 @@ Open the `Bastion` desktop app on any PC in the same LAN — it automatically di
 - [x] **`v0.1.0`** — Native Tauri v2 desktop app (`PT-PT`/`EN`), Intel N100 sandbox, 3-tier AI guardrails (Ollama JSON Schema), SHA-256 audit log, native Emergency Kit PDF.
 - [x] **`v0.2.0`** — SQLite WAL persistence, HMAC-SHA256 signed queue, isolated `bastion-agent` (Docker + `compose-guard` + rollback), real Rust `mdns-sd` discovery & Ed25519 identity, 1-command Ubuntu LTS factory provisioner validated live on VM.
 - [x] **`v1.0.0`** — End-to-end Ed25519 cryptographic approval verification (Rust ↔ FastAPI), real AdGuard Home & Nextcloud telemetry/control, Restic AES-256 backup/restore automation, and automated Windows `.msi`/`.exe` installer releases.
+- [x] **`v1.1.0`** — Security hardening release: fail-closed Ed25519 approvals bound to `id+action+sha256(params)`, effective RED actions in `live` mode, WYSIWYS approval cards, atomic `running` job claiming with exception-safe rollback in `bastion-agent`, `ufw` default-deny in the provisioner, and a corrected desktop CSP.
 
 ## License
 
