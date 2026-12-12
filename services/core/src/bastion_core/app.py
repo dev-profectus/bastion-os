@@ -15,6 +15,7 @@ from bastion_core.models import (
     AppManifest,
     ApproveActionRequest,
     AuditEvent,
+    AuditVerification,
     EmergencyKitRequest,
     FaultInjectionRequest,
     ProposeActionRequest,
@@ -162,6 +163,10 @@ def create_app(
             "count": len(events),
             "events": [e.model_dump(mode="json") for e in events],
         }
+
+    @api.get("/api/audit/verify", response_model=AuditVerification)
+    def verify_audit() -> AuditVerification:
+        return engine.audit.verify_persisted()
 
     @api.post("/api/sandbox/fault", response_model=ApplianceState)
     def inject_fault(req: FaultInjectionRequest) -> ApplianceState:

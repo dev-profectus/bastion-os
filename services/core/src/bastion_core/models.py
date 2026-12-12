@@ -119,6 +119,13 @@ class ActionProposal(BaseModel):
     result_message: str | None = None
 
 
+class AuditVerification(BaseModel):
+    valid: bool
+    entries_checked: int
+    broken_at: int | None = None
+    head_hash: str | None = None
+
+
 class AuditEvent(BaseModel):
     seq: int
     timestamp: datetime

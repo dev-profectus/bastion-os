@@ -203,6 +203,25 @@ class BastionStore:
             )
         return events
 
+    def read_audit_rows(self) -> list[dict[str, Any]]:
+        """Raw persisted audit rows in chain order, without ever writing to the database.
+
+        File-backed stores use a separate ``mode=ro`` connection: under WAL it reads one
+        consistent snapshot and does not block the writer. Rows are returned unparsed so
+        that a tampered value is reported by the verifier instead of crashing the loader.
+        """
+        query = "SELECT * FROM audit_log ORDER BY seq ASC"
+        if self.db_path == ":memory:":
+            with self._lock:
+                return [dict(r) for r in self._conn.execute(query).fetchall()]
+        conn = sqlite3.connect(f"{Path(self.db_path).resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
+            return [dict(r) for r in conn.execute(query).fetchall()]
+        finally:
+            conn.close()
+
     def upsert_action(self, proposal: ActionProposal) -> str:
         with self._lock:
             return self._upsert_action_unlocked(proposal)

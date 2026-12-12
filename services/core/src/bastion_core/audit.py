@@ -6,7 +6,7 @@ import threading
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from bastion_core.models import ActionTier, AuditEvent
+from bastion_core.models import ActionTier, AuditEvent, AuditVerification
 
 if TYPE_CHECKING:
     from bastion_core.store import BastionStore
@@ -26,6 +26,64 @@ class AuditLog:
     def _compute_hash(payload: dict[str, Any]) -> str:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+    def verify_persisted(self) -> AuditVerification:
+        """Walk the whole stored chain and report the first entry that does not verify.
+
+        Reads SQLite directly (not the in-memory cache), so edits made to the database
+        after startup are detected. Removing the newest entries leaves a valid shorter
+        chain: compare ``head_hash`` / ``entries_checked`` with an earlier reading.
+        """
+        if self._store is None:
+            with self._lock:
+                rows = [self._as_row(e) for e in self._events]
+        else:
+            rows = self._store.read_audit_rows()
+
+        expected_prev = GENESIS_HASH
+        for checked, row in enumerate(rows, start=1):
+            if not self._row_is_intact(row, expected_prev):
+                return AuditVerification(
+                    valid=False, entries_checked=checked, broken_at=int(row["seq"])
+                )
+            expected_prev = row["entry_hash"]
+        return AuditVerification(
+            valid=True,
+            entries_checked=len(rows),
+            head_hash=expected_prev if rows else None,
+        )
+
+    @staticmethod
+    def _as_row(event: AuditEvent) -> dict[str, Any]:
+        row = event.model_dump(mode="python", exclude={"timestamp", "tier", "details"})
+        row["timestamp"] = event.timestamp.isoformat()
+        row["tier"] = event.tier.value
+        row["details_json"] = json.dumps(event.details)
+        return row
+
+    def _row_is_intact(self, row: dict[str, Any], expected_prev: str) -> bool:
+        if row["prev_hash"] != expected_prev:
+            return False
+        try:
+            payload = {
+                key: row[key]
+                for key in (
+                    "seq",
+                    "timestamp",
+                    "actor",
+                    "action",
+                    "tier",
+                    "status",
+                    "summary_pt",
+                    "summary_en",
+                    "prev_hash",
+                )
+            }
+            payload["details"] = json.loads(row["details_json"])
+            return self._compute_hash(payload) == row["entry_hash"]
+        except (TypeError, ValueError, RecursionError):
+            # A value that can no longer be parsed or serialised is a tampered value.
+            return False
 
     def record(
         self,
