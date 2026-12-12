@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from bastion_agent.collector import collect_backup_status
-from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
+from bastion_agent.templates import (
+    CERTIFIED_TEMPLATES,
+    _chown_if_needed,
+    render_certified_compose,
+)
 
 
 @pytest.mark.parametrize(
@@ -76,3 +83,65 @@ def test_backup_status_missing_file_and_valid_object(tmp_path: Path) -> None:
     payload = {"status": "ok", "last_snapshot_at": "2026-12-06T03:10:00Z"}
     (tmp_path / "backup-status.json").write_text(json.dumps(payload), encoding="utf-8")
     assert collect_backup_status(tmp_path) == payload
+
+
+def test_render_migrates_preexisting_nextcloud_data_ownership_as_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Simulate an existing v1.1.0 Nextcloud stack with pre-existing nested files.
+    nc_dir = tmp_path / "nextcloud"
+    db_sub = nc_dir / "db" / "mysql"
+    data_sub = nc_dir / "data" / "config"
+    db_sub.mkdir(parents=True)
+    data_sub.mkdir(parents=True)
+    db_file = db_sub / "ibdata1"
+    data_file = data_sub / "config.php"
+    db_file.write_text("db-bytes", encoding="utf-8")
+    data_file.write_text("<?php", encoding="utf-8")
+
+    chowned: list[tuple[Path, int, int]] = []
+
+    def fake_chown(path: Path | str, uid: int, gid: int) -> None:
+        chowned.append((Path(path), uid, gid))
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(os, "chown", fake_chown, raising=False)
+
+    render_certified_compose("nextcloud", tmp_path)
+
+    by_path = {p: (u, g) for p, u, g in chowned}
+    assert by_path[nc_dir / "db"] == (999, 999)
+    assert by_path[db_sub] == (999, 999)
+    assert by_path[db_file] == (999, 999)
+    assert by_path[nc_dir / "data"] == (33, 33)
+    assert by_path[data_sub] == (33, 33)
+    assert by_path[data_file] == (33, 33)
+
+
+def test_ownership_migration_skips_non_root_and_symlinks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nc_dir = tmp_path / "nextcloud"
+    (nc_dir / "data").mkdir(parents=True)
+    (nc_dir / "data" / "keep.txt").write_text("ok", encoding="utf-8")
+
+    chowned: list[tuple[Path, int, int]] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(
+        os, "chown", lambda p, u, g: chowned.append((Path(p), u, g)), raising=False
+    )
+
+    render_certified_compose("nextcloud", tmp_path)
+    assert chowned == []
+
+    # Symlink guard: _chown_if_needed must never call chown on symlinks.
+    fake_link = nc_dir / "data" / "link"
+    monkeypatch.setattr(
+        Path,
+        "lstat",
+        lambda self: SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0, st_gid=0),
+    )
+    _chown_if_needed(fake_link, 33, 33)
+    assert chowned == []

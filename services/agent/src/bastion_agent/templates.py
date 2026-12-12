@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import logging
 import os
 import secrets
+import stat
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 CERTIFIED_TEMPLATES: dict[str, str] = {
     "nextcloud": """services:
@@ -106,17 +110,49 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
 DATA_OWNERS: dict[str, dict[str, int]] = {"nextcloud": {"db": 999, "data": 33}}
 
 
-def _prepare_data_dirs(app_id: str, app_dir: Path) -> None:
-    """Create data dirs before Docker would (as root) and hand them to the container user.
+def _chown_if_needed(path: Path, uid: int, gid: int) -> None:
+    """Chown a single non-symlink path when its owner or group differs."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        return
+    if st.st_uid != uid or st.st_gid != gid:
+        try:
+            os.chown(path, uid, gid)
+        except PermissionError:
+            logger.warning(
+                "Skipping ownership migration for %s (insufficient privileges)",
+                path,
+            )
 
-    Only the top-level directory is changed: existing installations already own their
-    contents. Changing the owner needs root, which the agent has under systemd.
+
+def _ensure_tree_ownership(root: Path, uid: int, gid: int) -> None:
+    """Safely migrate ownership of an existing data tree without following symlinks."""
+    _chown_if_needed(root, uid, gid)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for name in dirnames:
+            _chown_if_needed(base / name, uid, gid)
+        for name in filenames:
+            _chown_if_needed(base / name, uid, gid)
+
+
+def _prepare_data_dirs(app_id: str, app_dir: Path) -> None:
+    """Create data dirs and migrate pre-existing trees to the non-root container UID:GID.
+
+    Upgrading a v1.1.0 stack (which ran as root) leaves root-owned files under db/ and
+    data/. Walking with followlinks=False safely migrates ownership to 999:999 (MariaDB)
+    and 33:33 (Nextcloud) when running as root, while remaining a no-op in non-root/sandbox
+    environments.
     """
+    can_chown = hasattr(os, "geteuid") and hasattr(os, "chown") and os.geteuid() == 0
     for name, uid in DATA_OWNERS.get(app_id, {}).items():
         data_dir = app_dir / name
         data_dir.mkdir(exist_ok=True)
-        if hasattr(os, "geteuid") and os.geteuid() == 0 and data_dir.stat().st_uid != uid:
-            os.chown(data_dir, uid, uid)
+        if can_chown:
+            _ensure_tree_ownership(data_dir, uid, uid)
 
 
 def render_certified_compose(app_id: str, apps_root: Path) -> Path:
