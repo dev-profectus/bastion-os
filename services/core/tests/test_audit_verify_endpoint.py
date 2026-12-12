@@ -176,3 +176,24 @@ def test_read_only_connection_handles_paths_with_spaces(tmp_path: Path) -> None:
     report = AuditLog(BastionStore(db, agent_secret="test-only")).verify_persisted()
     assert report.valid is True
     assert report.entries_checked == 2
+
+
+def test_audit_list_and_verify_endpoints_agree_after_sqlite_tampering(tmp_path: Path) -> None:
+    db = tmp_path / "audit.db"
+    _, client = _app_with_events(db)
+
+    audit_before = client.get("/api/audit")
+    assert audit_before.status_code == 200
+    assert audit_before.json()["chain_valid"] is True
+    assert _verify(client)["valid"] is True
+
+    # Tamper directly in SQLite while the app holds intact events in memory.
+    _sql(db, "UPDATE audit_log SET summary_en = 'rewritten' WHERE seq = 2")
+
+    audit_after = client.get("/api/audit")
+    assert audit_after.status_code == 200
+    verify_after = _verify(client)
+    assert verify_after["valid"] is False
+    assert verify_after["broken_at"] == 2
+    assert audit_after.json()["chain_valid"] is False
+    assert audit_after.json()["chain_valid"] == verify_after["valid"]

@@ -159,7 +159,7 @@ def create_app(
     def get_audit(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, object]:
         events: list[AuditEvent] = engine.audit.list_events(limit=limit)
         return {
-            "chain_valid": engine.audit.verify_chain(),
+            "chain_valid": engine.audit.verify_persisted().valid,
             "count": len(events),
             "events": [e.model_dump(mode="json") for e in events],
         }

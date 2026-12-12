@@ -138,24 +138,4 @@ class AuditLog:
             return list(reversed(self._events[-safe_limit:]))
 
     def verify_chain(self) -> bool:
-        with self._lock:
-            expected_prev = GENESIS_HASH
-            for event in self._events:
-                if event.prev_hash != expected_prev:
-                    return False
-                hash_payload = {
-                    "seq": event.seq,
-                    "timestamp": event.timestamp.isoformat(),
-                    "actor": event.actor,
-                    "action": event.action,
-                    "tier": event.tier.value,
-                    "status": event.status,
-                    "summary_pt": event.summary_pt,
-                    "summary_en": event.summary_en,
-                    "details": event.details,
-                    "prev_hash": event.prev_hash,
-                }
-                if self._compute_hash(hash_payload) != event.entry_hash:
-                    return False
-                expected_prev = event.entry_hash
-            return True
+        return self.verify_persisted().valid
