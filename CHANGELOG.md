@@ -2,6 +2,19 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- `GET /api/audit/verify` in `bastion-core`: read-only walk of the persisted SHA-256 audit chain returning `valid`, `entries_checked`, `broken_at` and `head_hash`. It reads SQLite through a separate `mode=ro` connection (consistent snapshot under WAL), so edits made after startup are detected and unreadable values are reported instead of raising.
+- CI job `certified-stacks`: scans the rendered app templates with `ghcr.io/dev-profectus/compose-guard:1.2.0` (20 CIS/CWE rules), checks the manifest scores against the scan, then boots and recreates every stack.
+
+### Security
+- Every certified container now has `pids_limit` (CG018) and `cap_drop: [ALL]` (CG020). Nextcloud and MariaDB run as `33:33` and `999:999` with no added capabilities; AdGuard Home only re-adds `NET_BIND_SERVICE`. MariaDB and AdGuard Home use a read-only root filesystem.
+- `compose_guard_score` in the catalog manifests now states the measured 92 (previously a declared 100, while the 1.1.0 templates scored 62 and 73 on `compose-guard` 1.2.0, below the agent's `--min-score 80` gate).
+
+### Changed
+- `bastion-agent` creates the Nextcloud `db/` and `data/` directories and hands them to the container users before the first deploy.
+
 ## [1.1.0] - 2026-12-04
 
 ### Security
