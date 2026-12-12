@@ -2,7 +2,7 @@
   "id": "nextcloud",
   "category": "files",
   "certified": true,
-  "compose_guard_score": 100,
+  "compose_guard_score": 92,
   "version": "30.0.4",
   "ram_idle_mb": 1200,
   "ram_peak_mb": 2500,

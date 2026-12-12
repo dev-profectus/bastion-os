@@ -45,6 +45,23 @@ def test_certified_templates_pin_images_and_avoid_inline_passwords(app_id: str) 
     assert "PASSWORD:" not in body  # only *_PASSWORD_FILE references are allowed
 
 
+@pytest.mark.parametrize("app_id", sorted(CERTIFIED_TEMPLATES))
+def test_certified_templates_limit_pids_and_drop_all_capabilities(app_id: str) -> None:
+    body = CERTIFIED_TEMPLATES[app_id]
+    services = body.count("    image:")
+    assert body.count("    pids_limit:") == services
+    assert body.count("    cap_drop:\n      - ALL\n") == services
+    assert "privileged" not in body.replace("no-new-privileges", "")
+    assert "DAC_OVERRIDE" not in body
+
+
+def test_render_creates_data_dirs_for_non_root_containers(tmp_path: Path) -> None:
+    body = render_certified_compose("nextcloud", tmp_path).read_text(encoding="utf-8")
+    assert 'user: "999:999"' in body and 'user: "33:33"' in body
+    assert (tmp_path / "nextcloud" / "db").is_dir()
+    assert (tmp_path / "nextcloud" / "data").is_dir()
+
+
 @pytest.mark.parametrize(
     "content",
     ["", "not json", "[1, 2, 3]", '"just a string"', "null", '{"status": "ok"'],

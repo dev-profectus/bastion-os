@@ -60,6 +60,54 @@ jobs:
           pip install -e .
           python -c "from bastion_core.catalog import load_catalog; c = load_catalog(); print('Certified:', list(c.keys()))"
 
+  certified-stacks:
+    name: Certified Stacks (compose-guard 1.2.0 & boot test)
+    runs-on: ubuntu-latest
+    env:
+      APPS: ${{ github.workspace }}/.ci-apps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Render certified templates
+        run: |
+          pip install -e services/agent
+          # As root, like the agent: data dirs get handed to the container users.
+          sudo APPS="$APPS" "$(which python)" -c "import os; from pathlib import Path; from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose; [render_certified_compose(a, Path(os.environ['APPS'])) for a in CERTIFIED_TEMPLATES]"
+      - name: compose-guard gate (20 CIS/CWE rules)
+        run: |
+          docker run --rm -v "$APPS:/scan:ro" ghcr.io/dev-profectus/compose-guard:1.2.0 \
+            /scan --min-score 90 --fail-on high
+      - name: Manifest scores match the scanner
+        run: |
+          docker run --rm -v "$APPS:/scan:ro" ghcr.io/dev-profectus/compose-guard:1.2.0 \
+            /scan --format json --fail-on none > report.json
+          python - <<'PY'
+          import json
+          for report in json.load(open("report.json"))["reports"]:
+              app = report["target"].replace("\\", "/").split("/")[-2]
+              declared = json.load(open(f"catalog/{app}.json"))["compose_guard_score"]
+              assert declared == report["score"], f"{app}: manifest {declared} != scan {report['score']}"
+              print(app, declared)
+          PY
+      - name: Boot every stack, then recreate it on the existing data
+        run: |
+          # The runner's resolver already owns :53.
+          sudo sed -i 's/"53:53/"15353:53/' "$APPS/adguard/docker-compose.yml"
+          for app in adguard nextcloud; do
+            cd "$APPS/$app"
+            docker compose up -d --wait --wait-timeout 300
+            docker compose down
+            docker compose up -d --wait --wait-timeout 300
+            docker compose down
+          done
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          docker ps -a
+          for c in $(docker ps -aq); do docker logs --tail 80 "$c"; done
+
   desktop-frontend:
     name: Desktop UI (Vitest & Build)
     runs-on: ubuntu-latest

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import secrets
 from pathlib import Path
 
@@ -10,6 +11,15 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
     container_name: bastion-nextcloud-db
     restart: unless-stopped
     mem_limit: 512m
+    pids_limit: 512
+    # Built-in mysql user: the root entrypoint step is skipped, so no capabilities at all.
+    user: "999:999"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/mysqld
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     environment:
@@ -35,6 +45,11 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       nextcloud-db:
         condition: service_healthy
     mem_limit: 2048m
+    pids_limit: 512
+    # www-data: Docker allows non-root processes to bind :80 inside the container.
+    user: "33:33"
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     ports:
@@ -59,6 +74,15 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
     container_name: bastion-adguard
     restart: unless-stopped
     mem_limit: 350m
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Runs as root on root-owned volumes; only needs to bind DNS/HTTP ports.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
     security_opt:
       - no-new-privileges:true
     ports:
@@ -78,6 +102,23 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
 }
 
 
+# Bind-mounted data dirs that must belong to the non-root user of their container.
+DATA_OWNERS: dict[str, dict[str, int]] = {"nextcloud": {"db": 999, "data": 33}}
+
+
+def _prepare_data_dirs(app_id: str, app_dir: Path) -> None:
+    """Create data dirs before Docker would (as root) and hand them to the container user.
+
+    Only the top-level directory is changed: existing installations already own their
+    contents. Changing the owner needs root, which the agent has under systemd.
+    """
+    for name, uid in DATA_OWNERS.get(app_id, {}).items():
+        data_dir = app_dir / name
+        data_dir.mkdir(exist_ok=True)
+        if hasattr(os, "geteuid") and os.geteuid() == 0 and data_dir.stat().st_uid != uid:
+            os.chown(data_dir, uid, uid)
+
+
 def render_certified_compose(app_id: str, apps_root: Path) -> Path:
     if app_id not in CERTIFIED_TEMPLATES:
         raise ValueError(f"App '{app_id}' is not in the closed certified catalog")
@@ -91,6 +132,7 @@ def render_certified_compose(app_id: str, apps_root: Path) -> Path:
             if not sec_file.is_file():
                 sec_file.write_text(secrets.token_urlsafe(24) + "\n", encoding="utf-8")
                 sec_file.chmod(0o644)
+    _prepare_data_dirs(app_id, app_dir)
     compose_path = app_dir / "docker-compose.yml"
     compose_path.write_text(CERTIFIED_TEMPLATES[app_id], encoding="utf-8")
     return compose_path
