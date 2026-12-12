@@ -2,6 +2,15 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [1.2.1] - 2026-12-12
+
+### Fixed
+- **Consistent SQLite Audit Verification:** `GET /api/audit` now computes `chain_valid` via the same direct read-only SQLite walk (`verify_persisted()`) used by `GET /api/audit/verify`, ensuring both endpoints report `false` immediately if rows are tampered with at runtime.
+- **Safe v1.1.0 -> v1.2.x Non-Root Upgrade Migration:** `bastion-agent` now safely migrates ownership (`999:999` for MariaDB `db/`, `33:33` for Nextcloud `data/`) recursively across pre-existing directories without following symlinks before recreating non-root containers, while safely skipping `chown` in non-root/sandbox test environments.
+
+### Added
+- **Appliance `compose-guard` Provisioning & Telemetry:** `deploy/provision-appliance.sh` now installs pinned `compose-guard` `1.2.0` into the `bastion-agent` virtualenv and symlinks `/usr/local/bin/compose-guard`. When absent in `live` mode, `bastion-agent` emits an explicit warning and reports `compose_guard_available: false` in `snapshot.json` telemetry.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added
