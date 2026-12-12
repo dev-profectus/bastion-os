@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -10,6 +11,10 @@ from bastion_agent.executor import BastionAgentExecutor
 
 
 def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     db_path = Path(os.environ.get("BASTION_DB_PATH", "/var/lib/bastion/core.db"))
     snapshot_path = Path(os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json"))
     apps_root = Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))

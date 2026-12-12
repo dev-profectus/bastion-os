@@ -5,11 +5,13 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import os
 import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,6 +20,19 @@ from typing import Any
 from urllib.parse import urlparse
 
 from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
+
+logger = logging.getLogger(__name__)
+
+
+def find_compose_guard() -> str | None:
+    """Locate the compose-guard CLI in PATH or alongside the running agent interpreter."""
+    found = shutil.which("compose-guard")
+    if found:
+        return found
+    venv_candidate = Path(sys.executable).resolve().parent / "compose-guard"
+    if venv_candidate.is_file():
+        return str(venv_candidate)
+    return None
 
 DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -157,9 +172,17 @@ class BastionAgentExecutor:
         return res.returncode == 0 and res.stdout.strip() == "true"
 
     def _run_compose_guard(self, compose_path: Path) -> None:
-        if not shutil.which("compose-guard"):
+        guard_bin = find_compose_guard()
+        if not guard_bin:
+            mode = os.environ.get("BASTION_MODE", "live").strip().lower()
+            if mode == "live":
+                logger.warning(
+                    "compose-guard binary is missing in live mode; "
+                    "skipping pre-deploy security gate for %s",
+                    compose_path,
+                )
             return
-        res = self._runner(["compose-guard", str(compose_path), "--min-score", "80"], None)
+        res = self._runner([guard_bin, str(compose_path), "--min-score", "80"], None)
         if res.returncode != 0:
             raise RuntimeError(f"compose-guard rejected manifest: {res.stderr or res.stdout}")
 

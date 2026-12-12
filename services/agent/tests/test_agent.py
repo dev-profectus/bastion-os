@@ -3,11 +3,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-from bastion_agent.collector import write_snapshot_atomic
+import pytest
+
+from bastion_agent.collector import collect_host_snapshot, write_snapshot_atomic
 from bastion_agent.executor import BastionAgentExecutor, CommandResult, canonical_json
 
 
@@ -279,3 +282,101 @@ def test_agent_blocks_adguard_rule_injection_payloads(tmp_path: Path) -> None:
     )
     results = dict((jid, st) for jid, st, _ in agent.process_pending_jobs())
     assert results == {"job-nl": "failed", "job-opt": "failed"}
+
+
+def test_missing_compose_guard_warns_in_live_mode_and_reports_telemetry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db_path = tmp_path / "gate.db"
+    apps_root = tmp_path / "apps"
+    secret = "gate-secret"
+    monkeypatch.setenv("BASTION_MODE", "live")
+    monkeypatch.setattr("bastion_agent.executor.find_compose_guard", lambda: None)
+    monkeypatch.setattr("bastion_agent.collector.find_compose_guard", lambda: None)
+
+    snap = collect_host_snapshot(data_root=tmp_path, apps_root=apps_root, state_dir=tmp_path)
+    assert snap["compose_guard_available"] is False
+
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {
+                "id": "job-gate-missing",
+                "action": "app.enable",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"app_id": "adguard"},
+            }
+        ],
+    )
+
+    agent = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+        runner=lambda _c, _d: CommandResult(returncode=0),
+        health_checker=lambda _a: True,
+    )
+    with caplog.at_level(logging.WARNING, logger="bastion_agent.executor"):
+        results = agent.process_pending_jobs()
+
+    assert results[0][1] == "executed"
+    assert any(
+        "compose-guard" in record.message and "live mode" in record.message
+        for record in caplog.records
+    )
+
+
+def test_available_compose_guard_runs_gate_and_reports_telemetry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = tmp_path / "gate-ok.db"
+    apps_root = tmp_path / "apps"
+    secret = "gate-ok-secret"
+    monkeypatch.setattr(
+        "bastion_agent.executor.find_compose_guard", lambda: "/usr/local/bin/compose-guard"
+    )
+    monkeypatch.setattr(
+        "bastion_agent.collector.find_compose_guard", lambda: "/usr/local/bin/compose-guard"
+    )
+
+    snap = collect_host_snapshot(data_root=tmp_path, apps_root=apps_root, state_dir=tmp_path)
+    assert snap["compose_guard_available"] is True
+
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {
+                "id": "job-gate-run",
+                "action": "app.enable",
+                "tier": "yellow",
+                "status": "approved",
+                "params": {"app_id": "adguard"},
+            }
+        ],
+    )
+
+    executed_cmds: list[list[str]] = []
+
+    def fake_runner(cmd: list[str], _cwd: Path | None) -> CommandResult:
+        executed_cmds.append(cmd)
+        return CommandResult(returncode=0, stdout="ok")
+
+    agent = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=apps_root,
+        agent_secret=secret,
+        runner=fake_runner,
+        health_checker=lambda _a: True,
+    )
+    results = agent.process_pending_jobs()
+    assert results[0][1] == "executed"
+    assert any(
+        cmd[0] == "/usr/local/bin/compose-guard" and "--min-score" in cmd
+        for cmd in executed_cmds
+    )

@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bastion_agent.executor import find_compose_guard
+
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
 
@@ -152,6 +154,7 @@ def collect_host_snapshot(
 
     snap: dict[str, Any] = {
         "collected_at": datetime.now(UTC).isoformat(),
+        "compose_guard_available": find_compose_guard() is not None,
         "hardware": {
             "profile": f"BastionOS Live ({platform.machine()} · Linux)",
             "cpu_percent": 0.0,

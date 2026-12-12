@@ -10,6 +10,7 @@ REPO_DIR="${BASTION_REPO_DIR:-/opt/bastion-os}"
 STATE_DIR="/var/lib/bastion"
 ETC_DIR="/etc/bastion"
 APPS_DIR="/srv/bastion/apps"
+COMPOSE_GUARD_VERSION="1.2.0"
 
 echo "[1/6] Installing base packages (Python, Avahi mDNS, Docker, Restic, UFW)..."
 export DEBIAN_FRONTEND=noninteractive
@@ -66,6 +67,9 @@ python3 -m venv "$REPO_DIR/services/core/.venv"
 python3 -m venv "$REPO_DIR/services/agent/.venv"
 "$REPO_DIR/services/agent/.venv/bin/pip" install -q --upgrade pip
 "$REPO_DIR/services/agent/.venv/bin/pip" install -q -e "$REPO_DIR/services/agent"
+"$REPO_DIR/services/agent/.venv/bin/pip" install -q \
+  "https://github.com/dev-profectus/compose-guard/archive/refs/tags/v${COMPOSE_GUARD_VERSION}.tar.gz"
+ln -sf "$REPO_DIR/services/agent/.venv/bin/compose-guard" /usr/local/bin/compose-guard
 
 echo "[5/6] Configuring Avahi mDNS (_bastion._tcp), systemd units, and LAN firewall..."
 cp "$REPO_DIR/deploy/avahi/bastion.service" /etc/avahi/services/bastion.service
