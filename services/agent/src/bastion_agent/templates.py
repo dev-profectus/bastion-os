@@ -16,6 +16,12 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
     restart: unless-stopped
     mem_limit: 512m
     pids_limit: 512
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Built-in mysql user: the root entrypoint step is skipped, so no capabilities at all.
     user: "999:999"
     read_only: true
@@ -50,6 +56,12 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
         condition: service_healthy
     mem_limit: 2048m
     pids_limit: 512
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # www-data: Docker allows non-root processes to bind :80 inside the container.
     user: "33:33"
     cap_drop:
@@ -79,6 +91,12 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
     restart: unless-stopped
     mem_limit: 350m
     pids_limit: 256
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     read_only: true
     tmpfs:
       - /tmp
