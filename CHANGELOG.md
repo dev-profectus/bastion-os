@@ -2,6 +2,20 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [1.3.0] - 2026-12-13
+
+### Added
+- `GET /api/audit/export?format=json|csv` in `bastion-core`: read-only download of the persisted audit chain with `Cache-Control: no-store`. JSON includes `valid`, `entries_checked`, `head_hash` and `entries`; CSV is RFC 4180 with every cell defused against formula injection. Unreadable stored values are exported as text instead of failing the request.
+- 20 test cases for the export (formats, formula payloads, quoting, headers, tampering, read-only access).
+
+### Changed
+- Certified templates (Nextcloud, MariaDB, AdGuard Home) now set `cpus: 1.0` and `json-file` log rotation (`max-size: 10m`, `max-file: 3`).
+- `provision-appliance.sh` and CI use `compose-guard` `1.3.0` (23 rules); stack scores stay at 92/100.
+- Version 1.3.0 across core, agent and desktop.
+
+### Upgrade notes
+- Re-run `provision-appliance.sh` to install `compose-guard` 1.3.0. Existing stacks get the new limits when the agent next renders and recreates them.
+
 ## [1.2.1] - 2026-12-12
 
 ### Fixed

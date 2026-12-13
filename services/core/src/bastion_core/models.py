@@ -150,7 +150,7 @@ class PairedDevice(BaseModel):
 
 
 class ApplianceState(BaseModel):
-    version: str = "1.2.1"
+    version: str = "1.3.0"
     mode: str = "sandbox"
     box_name: str = "Bastion Casa"
     box_fingerprint: str
