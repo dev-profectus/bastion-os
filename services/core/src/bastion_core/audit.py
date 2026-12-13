@@ -34,12 +34,20 @@ class AuditLog:
         after startup are detected. Removing the newest entries leaves a valid shorter
         chain: compare ``head_hash`` / ``entries_checked`` with an earlier reading.
         """
+        return self._verify_rows(self._read_rows())
+
+    def export_persisted(self) -> tuple[AuditVerification, list[dict[str, Any]]]:
+        """The stored rows and their verification, both from the same database snapshot."""
+        rows = self._read_rows()
+        return self._verify_rows(rows), rows
+
+    def _read_rows(self) -> list[dict[str, Any]]:
         if self._store is None:
             with self._lock:
-                rows = [self._as_row(e) for e in self._events]
-        else:
-            rows = self._store.read_audit_rows()
+                return [self._as_row(e) for e in self._events]
+        return self._store.read_audit_rows()
 
+    def _verify_rows(self, rows: list[dict[str, Any]]) -> AuditVerification:
         expected_prev = GENESIS_HASH
         for checked, row in enumerate(rows, start=1):
             if not self._row_is_intact(row, expected_prev):

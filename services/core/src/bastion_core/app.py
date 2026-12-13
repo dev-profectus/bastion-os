@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from bastion_core import __version__
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
+from bastion_core.audit_export import json_entry, to_csv
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.models import (
     ActionProposal,
@@ -167,6 +170,29 @@ def create_app(
     @api.get("/api/audit/verify", response_model=AuditVerification)
     def verify_audit() -> AuditVerification:
         return engine.audit.verify_persisted()
+
+    @api.get("/api/audit/export")
+    def export_audit(
+        fmt: Literal["json", "csv"] = Query(default="json", alias="format"),
+    ) -> Response:
+        """Read-only download of the whole persisted chain, for offline safekeeping."""
+        report, rows = engine.audit.export_persisted()
+        headers = {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="bastion-audit.{fmt}"',
+        }
+        if fmt == "csv":
+            return Response(to_csv(rows), media_type="text/csv; charset=utf-8", headers=headers)
+        return JSONResponse(
+            {
+                "valid": report.valid,
+                "entries_checked": report.entries_checked,
+                "head_hash": report.head_hash,
+                "entries": [json_entry(row) for row in rows],
+            },
+            headers=headers,
+        )
 
     @api.post("/api/sandbox/fault", response_model=ApplianceState)
     def inject_fault(req: FaultInjectionRequest) -> ApplianceState:
