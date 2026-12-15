@@ -2,6 +2,20 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [1.4.0] - 2026-12-15
+
+### Added
+- `GET /api/metrics` in `bastion-core`: read-only Prometheus text exposition endpoint (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`) reporting zero-PII operational gauges (`bastion_audit_chain_valid`, `bastion_audit_entries_total`, running apps, pending approvals, paired devices, backup snapshots, CPU/RAM).
+- Unit tests covering Prometheus exposition format, headers, zero PII leakage, and live SQLite audit tampering detection in `bastion_audit_chain_valid`.
+
+### Changed
+- Certified templates (MariaDB, AdGuard Home) now declare `noexec,nosuid` on all `tmpfs` mounts (`/tmp:noexec,nosuid`, `/run/mysqld:noexec,nosuid`).
+- `provision-appliance.sh` and CI upgraded to `compose-guard` `1.4.0` (25 CIS/CWE rules, `CG001–CG025`); certified stack scores remain `92/100`.
+- Version bumped to `1.4.0` across core, agent, and desktop.
+
+### Upgrade notes
+- Re-run `provision-appliance.sh` to install `compose-guard` 1.4.0. Existing stacks receive the hardened `tmpfs` flags on the next agent render/recreate.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added
