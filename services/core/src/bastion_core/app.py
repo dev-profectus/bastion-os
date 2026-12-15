@@ -17,6 +17,7 @@ from bastion_core.models import (
     ApplianceState,
     AppManifest,
     ApproveActionRequest,
+    AppStatus,
     AuditEvent,
     AuditVerification,
     EmergencyKitRequest,
@@ -73,6 +74,54 @@ def create_app(
     @api.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "mode": engine.mode}
+
+    @api.get("/api/metrics")
+    def metrics() -> Response:
+        """Read-only Prometheus text metrics (zero PII, zero secrets)."""
+        state = engine.get_state()
+        audit_report = engine.audit.verify_persisted()
+        apps_total = len(state.apps)
+        apps_running = sum(1 for a in state.apps.values() if a.status == AppStatus.RUNNING)
+        lines = [
+            "# HELP bastion_audit_chain_valid 1 if persisted audit chain is valid, 0 otherwise.",
+            "# TYPE bastion_audit_chain_valid gauge",
+            f"bastion_audit_chain_valid {1 if audit_report.valid else 0}",
+            "# HELP bastion_audit_entries_total Entries verified in the persisted audit chain.",
+            "# TYPE bastion_audit_entries_total gauge",
+            f"bastion_audit_entries_total {audit_report.entries_checked}",
+            "# HELP bastion_apps_total Total certified apps tracked by the appliance.",
+            "# TYPE bastion_apps_total gauge",
+            f"bastion_apps_total {apps_total}",
+            "# HELP bastion_apps_running Number of certified apps currently running.",
+            "# TYPE bastion_apps_running gauge",
+            f"bastion_apps_running {apps_running}",
+            "# HELP bastion_pending_approvals Number of pending user action approvals.",
+            "# TYPE bastion_pending_approvals gauge",
+            f"bastion_pending_approvals {len(state.pending_actions)}",
+            "# HELP bastion_paired_devices Number of paired control devices.",
+            "# TYPE bastion_paired_devices gauge",
+            f"bastion_paired_devices {len(state.paired_devices)}",
+            "# HELP bastion_backup_snapshots_total Total recorded encrypted backup snapshots.",
+            "# TYPE bastion_backup_snapshots_total gauge",
+            f"bastion_backup_snapshots_total {state.backup.snapshots_count}",
+            "# HELP bastion_cpu_percent Current appliance CPU utilization percentage.",
+            "# TYPE bastion_cpu_percent gauge",
+            f"bastion_cpu_percent {state.hardware.cpu_percent:.2f}",
+            "# HELP bastion_ram_used_mb Current appliance RAM usage in MiB.",
+            "# TYPE bastion_ram_used_mb gauge",
+            f"bastion_ram_used_mb {state.hardware.ram_used_mb}",
+            "# HELP bastion_ram_total_mb Total appliance RAM capacity in MiB.",
+            "# TYPE bastion_ram_total_mb gauge",
+            f"bastion_ram_total_mb {state.hardware.ram_total_mb}",
+        ]
+        return Response(
+            content="\n".join(lines) + "\n",
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @api.get("/api/state", response_model=ApplianceState)
     def get_state() -> ApplianceState:
