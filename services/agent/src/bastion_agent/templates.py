@@ -26,8 +26,8 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
     user: "999:999"
     read_only: true
     tmpfs:
-      - /tmp
-      - /run/mysqld
+      - /tmp:noexec,nosuid
+      - /run/mysqld:noexec,nosuid
     cap_drop:
       - ALL
     security_opt:
@@ -99,7 +99,7 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
         max-file: "3"
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:noexec,nosuid
     # Runs as root on root-owned volumes; only needs to bind DNS/HTTP ports.
     cap_drop:
       - ALL
