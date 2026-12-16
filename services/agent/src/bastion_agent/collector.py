@@ -41,6 +41,13 @@ def _read_linux_cpu_temp() -> int:
     return 40
 
 
+def _read_linux_uptime_seconds() -> int | None:
+    try:
+        return int(float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0]))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def _collect_docker_states() -> dict[str, str]:
     if not shutil.which("docker"):
         return {}
@@ -155,6 +162,7 @@ def collect_host_snapshot(
     snap: dict[str, Any] = {
         "collected_at": datetime.now(UTC).isoformat(),
         "compose_guard_available": find_compose_guard() is not None,
+        "uptime_seconds": _read_linux_uptime_seconds(),
         "hardware": {
             "profile": f"BastionOS Live ({platform.machine()} · Linux)",
             "cpu_percent": 0.0,

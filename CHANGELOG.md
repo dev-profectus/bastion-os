@@ -4,6 +4,9 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `bastion_agent.report.format_snapshot_markdown`: pure helper that turns `snapshot.json` into a Markdown summary (services, `compose-guard` availability, disks, RAM, uptime). The agent snapshot now includes `uptime_seconds`.
+
 ### Fixed
 - `HEAD /api/health` returns 200 instead of 405, so `curl -I` and HTTP monitors work.
 
