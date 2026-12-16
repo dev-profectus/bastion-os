@@ -2,6 +2,11 @@
 
 All notable changes to BastionOS will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- `HEAD /api/health` returns 200 instead of 405, so `curl -I` and HTTP monitors work.
+
 ## [1.4.0] - 2026-12-15
 
 ### Added

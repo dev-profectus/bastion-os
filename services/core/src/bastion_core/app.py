@@ -72,6 +72,7 @@ def create_app(
     api.state.copilot = copilot
 
     @api.get("/api/health")
+    @api.head("/api/health", include_in_schema=False)
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "mode": engine.mode}
 
