@@ -8,6 +8,7 @@ All notable changes to BastionOS will be documented in this file.
 - `bastion_agent.report.format_snapshot_markdown`: pure helper that turns `snapshot.json` into a Markdown summary (services, `compose-guard` availability, disks, RAM, uptime). The agent snapshot now includes `uptime_seconds`.
 
 ### Fixed
+- **Invented hardware health:** the agent no longer reports `smart_status: PASSED`, `raid_status: HEALTHY`, a disk at 34 °C or CPU at 0 % without measuring them; they are sent as `UNKNOWN` or `null`, and so is an unreadable CPU temperature. In live mode the core no longer shows the sandbox disks before the first snapshot, the assistant does not call the box healthy without a disk reading, the desktop says disk health is not measured, and `bastion_cpu_percent` is omitted while unknown. On an installed box, update the checkout and then run `systemctl restart bastion-agent bastion-core` so both change together.
 - `HEAD /api/health` returns 200 instead of 405, so `curl -I` and HTTP monitors work.
 
 ## [1.4.0] - 2026-12-15

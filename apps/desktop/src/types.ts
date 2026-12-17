@@ -9,14 +9,14 @@ export interface DiskHealth {
   model: string;
   size_gb: number;
   used_gb: number;
-  temp_c: number;
+  temp_c: number | null;
   smart_status: string;
 }
 
 export interface HardwareSnapshot {
   profile: string;
-  cpu_percent: number;
-  cpu_temp_c: number;
+  cpu_percent: number | null;
+  cpu_temp_c: number | null;
   ram_total_mb: number;
   ram_used_mb: number;
   ollama_loaded: boolean;

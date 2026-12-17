@@ -70,3 +70,35 @@ test("renders 3-step zero-jargon welcome wizard on first boot", async () => {
   });
   expect(screen.getByText("1. Reconhecer a Tua Caixa")).toBeTruthy();
 });
+
+test("says disk health is not measured instead of showing a verdict", async () => {
+  const state = {
+    ...mockState,
+    mode: "live",
+    paired: true,
+    wizard_completed: true,
+    hardware: {
+      ...mockState.hardware,
+      cpu_percent: null,
+      cpu_temp_c: null,
+      raid_status: "UNKNOWN",
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      const body = url.endsWith("/api/state")
+        ? state
+        : url.endsWith("/api/audit")
+          ? { chain_valid: true, count: 0, events: [] }
+          : { reachable: false, url: "", model: "", keep_alive: "2m", ram_when_loaded_mb: 0 };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    })
+  );
+
+  render(<App />);
+  await waitFor(() => {
+    expect(screen.getByText(/Saúde dos discos não medida/)).toBeTruthy();
+  });
+  expect(screen.queryByText(/UNKNOWN/)).toBeNull();
+});

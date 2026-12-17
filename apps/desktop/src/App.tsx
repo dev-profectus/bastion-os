@@ -771,7 +771,7 @@ export default function App() {
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span>
                     <HardDrive className="w-3.5 h-3.5 inline mr-1" />
-                    {state.hardware.raid_status} · {state.hardware.disks[0] ? `${state.hardware.disks[0].used_gb.toFixed(0)}/${state.hardware.disks[0].size_gb} GB (${Math.round((state.hardware.disks[0].used_gb / state.hardware.disks[0].size_gb) * 100)}%)` : ""}
+                    {state.hardware.raid_status === "UNKNOWN" ? t.diskHealthUnknown : state.hardware.raid_status} · {state.hardware.disks[0] ? `${state.hardware.disks[0].used_gb.toFixed(0)}/${state.hardware.disks[0].size_gb} GB (${Math.round((state.hardware.disks[0].used_gb / state.hardware.disks[0].size_gb) * 100)}%)` : ""}
                   </span>
                   <span>
                     Ollama ({state.hardware.ollama_model}):{" "}
