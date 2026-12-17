@@ -165,6 +165,8 @@ class BastionSimulator:
         self.paired_devices: list[PairedDevice] = []
         self.alerts: list[dict[str, str]] = []
         self.hardware = HardwareSnapshot(
+            cpu_temp_c=41,
+            raid_status="HEALTHY (RAID-1)",
             disks=[
                 DiskHealth(
                     slot="NVMe-1 (RAID-1)",
@@ -172,6 +174,7 @@ class BastionSimulator:
                     size_gb=500,
                     used_gb=42.5,
                     temp_c=33,
+                    smart_status="PASSED",
                 ),
                 DiskHealth(
                     slot="NVMe-2 (RAID-1)",
@@ -179,9 +182,15 @@ class BastionSimulator:
                     size_gb=500,
                     used_gb=42.5,
                     temp_c=34,
+                    smart_status="PASSED",
                 ),
             ]
         )
+        if self.mode == "live":
+            # The sandbox figures must never pass for measurements of a real box.
+            self.hardware = HardwareSnapshot(
+                profile="Waiting for the first agent snapshot", ram_used_mb=0, disks=[]
+            )
         self.apps: dict[str, AppRuntimeState] = {
             "nextcloud": AppRuntimeState(
                 id="nextcloud",

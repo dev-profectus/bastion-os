@@ -222,11 +222,21 @@ class LocalAICopilot:
         state = self.engine.get_state()
         ram_gb = round(state.hardware.ram_used_mb / 1024, 1)
         total_gb = round(state.hardware.ram_total_mb / 1024, 1)
+        disks = state.hardware.raid_status
+        if disks.startswith("HEALTHY"):
+            verdict_pt, verdict_en = " esta saudavel", " is healthy"
+            disks_pt, disks_en = f"discos {disks}", f"storage {disks}"
+        else:
+            # Without a disk reading there is no basis to call the box healthy.
+            verdict_pt, verdict_en = "", ""
+            unknown = disks == "UNKNOWN"
+            disks_pt = "saude dos discos por medir" if unknown else f"discos {disks}"
+            disks_en = "disk health not measured" if unknown else f"storage {disks}"
         return (
-            f"A tua caixa '{state.box_name}' esta saudavel: memoria em {ram_gb}/{total_gb} GB, "
-            f"discos {state.hardware.raid_status} e copias em modo '{state.backup.target.value}'.",
-            f"Your box '{state.box_name}' is healthy: memory at {ram_gb}/{total_gb} GB, "
-            f"storage {state.hardware.raid_status}, backup mode '{state.backup.target.value}'.",
+            f"A tua caixa '{state.box_name}'{verdict_pt}: memoria em {ram_gb}/{total_gb} GB, "
+            f"{disks_pt} e copias em modo '{state.backup.target.value}'.",
+            f"Your box '{state.box_name}'{verdict_en}: memory at {ram_gb}/{total_gb} GB, "
+            f"{disks_en}, backup mode '{state.backup.target.value}'.",
             {"action": "system.diagnose", "params": {}},
         )
 

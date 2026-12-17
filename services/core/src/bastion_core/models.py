@@ -77,19 +77,19 @@ class DiskHealth(BaseModel):
     model: str
     size_gb: int
     used_gb: float
-    temp_c: int
-    smart_status: str = "PASSED"
+    temp_c: int | None = None
+    smart_status: str = "UNKNOWN"
 
 
 class HardwareSnapshot(BaseModel):
     profile: str = "Intel N100 (4 cores · CPU-only · Sandbox)"
-    cpu_percent: float = 4.2
-    cpu_temp_c: int = 41
+    cpu_percent: float | None = None
+    cpu_temp_c: int | None = None
     ram_total_mb: int = 16384
     ram_used_mb: int = 620
     ollama_loaded: bool = False
     ollama_model: str = "qwen2.5:3b"
-    raid_status: str = "HEALTHY (RAID-1)"
+    raid_status: str = "UNKNOWN"
     disks: list[DiskHealth]
     usb_backup_connected: bool = False
     usb_backup_label: str | None = None

@@ -105,9 +105,6 @@ def create_app(
             "# HELP bastion_backup_snapshots_total Total recorded encrypted backup snapshots.",
             "# TYPE bastion_backup_snapshots_total gauge",
             f"bastion_backup_snapshots_total {state.backup.snapshots_count}",
-            "# HELP bastion_cpu_percent Current appliance CPU utilization percentage.",
-            "# TYPE bastion_cpu_percent gauge",
-            f"bastion_cpu_percent {state.hardware.cpu_percent:.2f}",
             "# HELP bastion_ram_used_mb Current appliance RAM usage in MiB.",
             "# TYPE bastion_ram_used_mb gauge",
             f"bastion_ram_used_mb {state.hardware.ram_used_mb}",
@@ -115,6 +112,12 @@ def create_app(
             "# TYPE bastion_ram_total_mb gauge",
             f"bastion_ram_total_mb {state.hardware.ram_total_mb}",
         ]
+        if state.hardware.cpu_percent is not None:
+            lines += [
+                "# HELP bastion_cpu_percent Current appliance CPU utilization percentage.",
+                "# TYPE bastion_cpu_percent gauge",
+                f"bastion_cpu_percent {state.hardware.cpu_percent:.2f}",
+            ]
         return Response(
             content="\n".join(lines) + "\n",
             media_type="text/plain; version=0.0.4; charset=utf-8",
