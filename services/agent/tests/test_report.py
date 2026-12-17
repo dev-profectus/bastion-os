@@ -79,3 +79,12 @@ def test_collected_snapshot_carries_uptime(tmp_path: Path) -> None:
     snap = collector.collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)
     assert "- Uptime: " in format_snapshot_markdown(snap)
     assert snap["uptime_seconds"] is None or snap["uptime_seconds"] >= 0
+
+
+def test_collector_does_not_invent_hardware_health(tmp_path: Path) -> None:
+    snap = collector.collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)
+    hardware = snap["hardware"]
+    assert hardware["cpu_percent"] is None
+    assert hardware["raid_status"] == "UNKNOWN"
+    assert hardware["disks"][0]["smart_status"] == "UNKNOWN"
+    assert hardware["disks"][0]["temp_c"] is None

@@ -1,8 +1,8 @@
 """Pure Markdown summary of an appliance ``snapshot.json``.
 
 Only fields the agent actually measures are printed. App ``extra`` data (allowed
-domains, share paths) is never included, and neither are SMART, RAID, temperature
-or CPU values, which the collector does not measure yet.
+domains, share paths) is never included. SMART, RAID and CPU usage are not measured
+by the collector yet, so they are left out, as are temperatures.
 """
 
 from __future__ import annotations

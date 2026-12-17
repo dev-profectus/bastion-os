@@ -31,14 +31,14 @@ def _read_linux_ram_mb() -> tuple[int, int]:
     return (total, max(0, total - avail))
 
 
-def _read_linux_cpu_temp() -> int:
+def _read_linux_cpu_temp() -> int | None:
     tz = Path("/sys/class/thermal/thermal_zone0/temp")
     if tz.is_file():
         try:
             return int(tz.read_text(encoding="utf-8").strip()) // 1000
-        except ValueError:
+        except (OSError, ValueError):
             pass
-    return 40
+    return None
 
 
 def _read_linux_uptime_seconds() -> int | None:
@@ -165,21 +165,22 @@ def collect_host_snapshot(
         "uptime_seconds": _read_linux_uptime_seconds(),
         "hardware": {
             "profile": f"BastionOS Live ({platform.machine()} · Linux)",
-            "cpu_percent": 0.0,
+            # Not measured yet: report unknown rather than a healthy-looking value.
+            "cpu_percent": None,
             "cpu_temp_c": _read_linux_cpu_temp(),
             "ram_total_mb": ram_total,
             "ram_used_mb": ram_used,
             "ollama_loaded": False,
             "ollama_model": os.environ.get("BASTION_OLLAMA_MODEL", "llama3.2:3b"),
-            "raid_status": "HEALTHY",
+            "raid_status": "UNKNOWN",
             "disks": [
                 {
                     "slot": "System / Data",
                     "model": "Local Storage",
                     "size_gb": round(disk.total / (1024**3)),
                     "used_gb": round(disk.used / (1024**3), 1),
-                    "temp_c": 34,
-                    "smart_status": "PASSED",
+                    "temp_c": None,
+                    "smart_status": "UNKNOWN",
                 }
             ],
             "usb_backup_connected": usb_connected,
