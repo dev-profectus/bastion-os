@@ -164,3 +164,14 @@ def test_sandbox_keeps_its_simulated_figures() -> None:
     metrics = client.get("/api/metrics").text
     assert "bastion_telemetry_waiting 0" in metrics
     assert "bastion_ram_total_mb 16384" in metrics
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b'{"hardware": "\xff\xfe"}', b"\xef\xbb\xbf{}", b"[" * 100_000],
+    ids=["not-utf8", "utf8-bom", "deeply-nested"],
+)
+def test_undecodable_snapshot_bytes_keep_waiting(tmp_path: Path, raw: bytes) -> None:
+    client, snapshot = _live(tmp_path)
+    snapshot.write_bytes(raw)
+    _assert_waiting(client)

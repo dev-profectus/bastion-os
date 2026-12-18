@@ -291,7 +291,8 @@ class BastionSimulator:
             return False
         try:
             snap = json.loads(self.snapshot_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
+            # ValueError covers invalid JSON and bytes that are not UTF-8.
             return False
         if not isinstance(snap, dict):
             return False
