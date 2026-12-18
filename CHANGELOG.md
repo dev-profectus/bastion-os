@@ -20,6 +20,7 @@ All notable changes to BastionOS will be documented in this file.
 - **One corrupt queue row stalled the agent and broke the API:** unreadable `params_json` now fails that job only (the jobs after it still run); the core skips the row in `/api/state` and lists it in `/api/queue` with `signature_valid: false`.
 - **Undecodable `snapshot.json`** (not UTF-8, or nested too deeply) made every `/api/state` call fail; it is now treated as missing.
 - **Snapshot writing stopped** when `docker ps` timed out or Docker was missing, or when AdGuard Home returned `null` or text counters; those values are now skipped or read as 0 and the rest of the snapshot is still written.
+- **Invented RAM:** without a readable `/proc/meminfo` the agent reported 16 GiB total and 2 GiB used (and guessed half the RAM as free when `MemAvailable` was missing). It now sends `null` for what it cannot read; the core accepts it, omits the matching RAM gauge, the assistant says memory is not measured and the desktop shows "—".
 
 ## [1.4.0] - 2026-12-15
 
