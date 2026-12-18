@@ -31,6 +31,11 @@ def main() -> int:
         apps_root=apps_root,
         agent_secret=secret,
     )
+    try:
+        for job_id, _, _ in executor.fail_interrupted_jobs():
+            logging.warning("job %s was interrupted by a restart and is marked failed", job_id)
+    except Exception as exc:
+        print(f"bastion-agent recovery error: {exc}", file=sys.stderr, flush=True)
     last_snap = 0.0
     while True:
         try:

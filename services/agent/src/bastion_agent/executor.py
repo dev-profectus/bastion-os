@@ -296,6 +296,40 @@ class BastionAgentExecutor:
 
         return f"Action {action} acknowledged by bastion-agent"
 
+    def _signature_for(self, row: dict[str, Any], status: str) -> str:
+        return self._sign(
+            proposal_id=str(row["id"]),
+            action=str(row["action"]),
+            tier=str(row["tier"]),
+            params=json.loads(str(row.get("params_json", "{}"))),
+            status=status,
+        )
+
+    def fail_interrupted_jobs(self) -> list[tuple[str, str, str]]:
+        """Mark jobs left 'running' by a previous agent process as failed.
+
+        They are not retried: an interrupted deploy, restore or factory reset is not safe
+        to run twice, so the user decides after checking the box.
+        """
+        if not self.db_path.is_file():
+            return []
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        results: list[tuple[str, str, str]] = []
+        try:
+            rows = conn.execute("SELECT * FROM action_queue WHERE status = 'running'").fetchall()
+            for r in rows:
+                row = dict(r)
+                msg = (
+                    "Interrupted: bastion-agent restarted while running this job; "
+                    "check the box and propose it again"
+                )
+                self._update_row(conn, row, new_status="failed", message=msg)
+                results.append((str(row["id"]), "failed", msg))
+        finally:
+            conn.close()
+        return results
+
     def _update_row(
         self,
         conn: sqlite3.Connection,
@@ -343,11 +377,12 @@ class BastionAgentExecutor:
                     results.append((job_id, "failed", msg))
                     continue
 
-                # Atomic claim prevents duplicate execution if daemon restarts mid-job
+                # Atomic claim prevents duplicate execution if daemon restarts mid-job. The
+                # claim is signed like every other status, so the core still trusts the row.
                 claim = conn.execute(
-                    "UPDATE action_queue SET status = 'running' "
+                    "UPDATE action_queue SET status = 'running', signature = ? "
                     "WHERE id = ? AND status = 'approved'",
-                    (job_id,),
+                    (self._signature_for(row, "running"), job_id),
                 )
                 conn.commit()
                 if claim.rowcount != 1:

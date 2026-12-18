@@ -380,3 +380,75 @@ def test_available_compose_guard_runs_gate_and_reports_telemetry(
         cmd[0] == "/usr/local/bin/compose-guard" and "--min-score" in cmd
         for cmd in executed_cmds
     )
+
+
+def _row(db_path: Path, job_id: str) -> dict[str, object]:
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        return dict(conn.execute("SELECT * FROM action_queue WHERE id = ?", (job_id,)).fetchone())
+    finally:
+        conn.close()
+
+
+def test_running_claim_is_signed_while_the_job_executes(tmp_path: Path) -> None:
+    db_path = tmp_path / "core.db"
+    secret = "placeholder-secret"
+    _seed_queue_db(
+        db_path,
+        secret,
+        [{"id": "job-1", "action": "system.diagnose", "tier": "green", "status": "approved"}],
+    )
+    seen: dict[str, object] = {}
+    executor = BastionAgentExecutor(
+        db_path=db_path, apps_root=tmp_path / "apps", agent_secret=secret
+    )
+    original = executor._execute_verified_action
+
+    def spy(action: str, params: dict[str, object]) -> str:
+        row = _row(db_path, "job-1")
+        seen["status"] = row["status"]
+        seen["valid"] = executor.verify_row(row)
+        return original(action, params)
+
+    executor._execute_verified_action = spy  # type: ignore[method-assign]
+    assert executor.process_pending_jobs() == [("job-1", "executed", "Host diagnostic completed")]
+    assert seen == {"status": "running", "valid": True}
+    final = _row(db_path, "job-1")
+    assert final["status"] == "executed" and executor.verify_row(final)
+
+
+def test_jobs_interrupted_by_a_restart_fail_instead_of_rerunning(tmp_path: Path) -> None:
+    db_path = tmp_path / "core.db"
+    secret = "placeholder-secret"
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {"id": "stuck", "action": "backup.restore", "tier": "red", "status": "running"},
+            {"id": "done", "action": "system.diagnose", "tier": "green", "status": "executed"},
+        ],
+    )
+    calls: list[list[str]] = []
+    executor = BastionAgentExecutor(
+        db_path=db_path,
+        apps_root=tmp_path / "apps",
+        agent_secret=secret,
+        runner=lambda cmd, cwd: calls.append(cmd) or CommandResult(0),
+    )
+    results = executor.fail_interrupted_jobs()
+    assert [(job, status) for job, status, _ in results] == [("stuck", "failed")]
+    stuck = _row(db_path, "stuck")
+    assert stuck["status"] == "failed"
+    assert "Interrupted" in str(stuck["result_message"])
+    assert executor.verify_row(stuck)
+    assert _row(db_path, "done")["status"] == "executed"
+    assert executor.process_pending_jobs() == []
+    assert calls == []
+
+
+def test_recovery_without_database_is_a_no_op(tmp_path: Path) -> None:
+    executor = BastionAgentExecutor(
+        db_path=tmp_path / "missing.db", apps_root=tmp_path / "apps", agent_secret="x"
+    )
+    assert executor.fail_interrupted_jobs() == []
