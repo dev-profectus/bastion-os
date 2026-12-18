@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from bastion_core.models import ActionProposal, ActionStatus, ActionTier, AuditEvent
+
+logger = logging.getLogger(__name__)
 
 
 def canonical_json(data: Any) -> str:
@@ -114,7 +117,12 @@ class BastionStore:
         return hmac.new(self._agent_secret, payload, hashlib.sha256).hexdigest()
 
     def verify_action_signature(self, row: dict[str, Any]) -> bool:
-        params = json.loads(str(row.get("params_json", "{}")))
+        try:
+            params = json.loads(str(row.get("params_json", "{}")))
+        except (TypeError, ValueError, RecursionError):
+            return False
+        if not isinstance(params, dict):
+            return False
         expected = self.sign_action(
             proposal_id=str(row["id"]),
             action=str(row["action"]),
@@ -299,24 +307,33 @@ class BastionStore:
         rows = self._conn.execute("SELECT * FROM action_queue ORDER BY created_at ASC").fetchall()
         out: dict[str, ActionProposal] = {}
         for r in rows:
-            out[str(r["id"])] = ActionProposal(
-                id=str(r["id"]),
-                action=str(r["action"]),
-                tier=ActionTier(str(r["tier"])),
-                status=ActionStatus(str(r["status"])),
-                params=json.loads(str(r["params_json"])),
-                source=str(r["source"]),
-                title_pt=str(r["title_pt"]),
-                title_en=str(r["title_en"]),
-                reason_pt=str(r["reason_pt"]),
-                reason_en=str(r["reason_en"]),
-                created_at=datetime.fromisoformat(str(r["created_at"])),
-                resolved_at=(
-                    datetime.fromisoformat(str(r["resolved_at"])) if r["resolved_at"] else None
-                ),
-                result_message=r["result_message"],
-            )
+            try:
+                out[str(r["id"])] = self._proposal_from_row(r)
+            except (TypeError, ValueError, RecursionError):
+                # The queue is also written by bastion-agent: one corrupt row must not take
+                # the whole API down. It stays visible, flagged, in GET /api/queue.
+                logger.warning("skipping unreadable action_queue row %s", r["id"])
         return out
+
+    @staticmethod
+    def _proposal_from_row(r: sqlite3.Row) -> ActionProposal:
+        return ActionProposal(
+            id=str(r["id"]),
+            action=str(r["action"]),
+            tier=ActionTier(str(r["tier"])),
+            status=ActionStatus(str(r["status"])),
+            params=json.loads(str(r["params_json"])),
+            source=str(r["source"]),
+            title_pt=str(r["title_pt"]),
+            title_en=str(r["title_en"]),
+            reason_pt=str(r["reason_pt"]),
+            reason_en=str(r["reason_en"]),
+            created_at=datetime.fromisoformat(str(r["created_at"])),
+            resolved_at=(
+                datetime.fromisoformat(str(r["resolved_at"])) if r["resolved_at"] else None
+            ),
+            result_message=r["result_message"],
+        )
 
     def clear_all(self) -> None:
         with self._lock:

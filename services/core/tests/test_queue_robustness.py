@@ -65,3 +65,28 @@ def test_running_job_cannot_be_approved_or_rejected_again(tmp_path: Path) -> Non
 
 def test_running_status_is_part_of_the_model() -> None:
     assert ActionStatus("running") is ActionStatus.RUNNING
+
+
+def test_corrupt_queue_rows_do_not_take_the_api_down(tmp_path: Path) -> None:
+    client, db = _client(tmp_path)
+    bad_json, bad_status = _queue_job(client), _queue_job(client)
+    ok = _queue_job(client, status="pending")
+    _set(db, bad_json, params_json="{bad")
+    _set(db, bad_status, status="exploded")
+
+    assert client.get("/api/state").status_code == 200
+    queue = client.get("/api/queue")
+    assert queue.status_code == 200
+    flags = {item["id"]: item["signature_valid"] for item in queue.json()["items"]}
+    assert flags == {bad_json: False, bad_status: False, ok: True}
+    assert client.post(f"/api/actions/{bad_json}/reject").status_code == 404
+    assert client.post(f"/api/actions/{ok}/reject").status_code == 200
+
+
+def test_non_object_params_fail_signature_verification(tmp_path: Path) -> None:
+    client, db = _client(tmp_path)
+    job = _queue_job(client)
+    _set(db, job, params_json="[1, 2]")
+    items = client.get("/api/queue").json()["items"]
+    assert items[0]["signature_valid"] is False
+    assert client.get("/api/state").status_code == 200
