@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -28,6 +28,14 @@ from bastion_core.models import (
     WizardPairResponse,
 )
 from bastion_core.simulator import BastionSimulator, GuardrailError
+
+SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 
 def create_app(
@@ -60,6 +68,15 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    @api.middleware("http")
+    async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Responses carry the box fingerprint, device keys and, for the emergency kit, the
+        # recovery key: never cache them, never sniff them, never frame them.
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
     engine = BastionSimulator(
         catalog_dir=catalog_dir,
         db_path=db_path,
