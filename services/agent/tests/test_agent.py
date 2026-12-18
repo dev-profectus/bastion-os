@@ -452,3 +452,39 @@ def test_recovery_without_database_is_a_no_op(tmp_path: Path) -> None:
         db_path=tmp_path / "missing.db", apps_root=tmp_path / "apps", agent_secret="x"
     )
     assert executor.fail_interrupted_jobs() == []
+
+
+@pytest.mark.parametrize("bad", ["{bad", "[1, 2]", '"text"', "null"])
+def test_malformed_params_fail_the_job_without_stalling_the_queue(
+    tmp_path: Path, bad: str
+) -> None:
+    db_path = tmp_path / "core.db"
+    secret = "placeholder-secret"
+    _seed_queue_db(
+        db_path,
+        secret,
+        [
+            {"id": "a-bad", "action": "system.diagnose", "tier": "green", "status": "approved"},
+            {"id": "b-ok", "action": "system.diagnose", "tier": "green", "status": "approved"},
+        ],
+    )
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "UPDATE action_queue SET params_json = ?, created_at = '2000-01-01' WHERE id = 'a-bad'",
+        (bad,),
+    )
+    conn.commit()
+    conn.close()
+
+    executor = BastionAgentExecutor(
+        db_path=db_path, apps_root=tmp_path / "apps", agent_secret=secret
+    )
+    results = executor.process_pending_jobs()
+    assert [(job, status) for job, status, _ in results] == [
+        ("a-bad", "failed"),
+        ("b-ok", "executed"),
+    ]
+    assert "params_json" in results[0][2]
+    assert _row(db_path, "a-bad")["status"] == "failed"
+    assert executor.verify_row(_row(db_path, "a-bad")) is False
+    assert executor.process_pending_jobs() == []

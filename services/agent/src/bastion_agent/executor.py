@@ -111,6 +111,15 @@ def canonical_json(data: Any) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
+def _params(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The job parameters, or None when the stored JSON is not an object."""
+    try:
+        params = json.loads(str(row.get("params_json", "{}")))
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return params if isinstance(params, dict) else None
+
+
 class BastionAgentExecutor:
     """Consumes HMAC-signed approved jobs from SQLite WAL with compose-guard & rollback."""
 
@@ -153,7 +162,9 @@ class BastionAgentExecutor:
         return hmac.new(self._secret, payload, hashlib.sha256).hexdigest()
 
     def verify_row(self, row: dict[str, Any]) -> bool:
-        params = json.loads(str(row.get("params_json", "{}")))
+        params = _params(row)
+        if params is None:
+            return False
         expected = self._sign(
             proposal_id=str(row["id"]),
             action=str(row["action"]),
@@ -301,7 +312,9 @@ class BastionAgentExecutor:
             proposal_id=str(row["id"]),
             action=str(row["action"]),
             tier=str(row["tier"]),
-            params=json.loads(str(row.get("params_json", "{}"))),
+            # A row whose params cannot be read gets a signature that never verifies on
+            # the core side either, which is right: the row is corrupt.
+            params=_params(row) or {},
             status=status,
         )
 
@@ -338,14 +351,7 @@ class BastionAgentExecutor:
         new_status: str,
         message: str,
     ) -> None:
-        params = json.loads(str(row.get("params_json", "{}")))
-        new_sig = self._sign(
-            proposal_id=str(row["id"]),
-            action=str(row["action"]),
-            tier=str(row["tier"]),
-            params=params,
-            status=new_status,
-        )
+        new_sig = self._signature_for(row, new_status)
         now = datetime.now(UTC).isoformat()
         conn.execute(
             """
@@ -371,6 +377,11 @@ class BastionAgentExecutor:
             for r in rows:
                 row = dict(r)
                 job_id = str(row["id"])
+                if _params(row) is None:
+                    msg = "Invalid job params_json: not a JSON object"
+                    self._update_row(conn, row, new_status="failed", message=msg)
+                    results.append((job_id, "failed", msg))
+                    continue
                 if not self.verify_row(row):
                     msg = "SECURITY BLOCK: invalid HMAC signature on queued job"
                     self._update_row(conn, row, new_status="failed", message=msg)
@@ -388,13 +399,7 @@ class BastionAgentExecutor:
                 if claim.rowcount != 1:
                     continue
 
-                try:
-                    params = json.loads(str(row.get("params_json", "{}")))
-                except json.JSONDecodeError as exc:
-                    msg = f"Invalid job params_json: {exc}"
-                    self._update_row(conn, row, new_status="failed", message=msg)
-                    results.append((job_id, "failed", msg))
-                    continue
+                params = _params(row) or {}
                 try:
                     msg = self._execute_verified_action(str(row["action"]), params)
                     self._update_row(conn, row, new_status="executed", message=msg)
