@@ -6,10 +6,20 @@ All notable changes to BastionOS will be documented in this file.
 
 ### Added
 - `bastion_agent.report.format_snapshot_markdown`: pure helper that turns `snapshot.json` into a Markdown summary (services, `compose-guard` availability, disks, RAM, uptime). The agent snapshot now includes `uptime_seconds`.
+- `ApplianceState.telemetry` (`sandbox`, `waiting` or `live`) and the `bastion_telemetry_waiting` gauge: a live box reports `waiting` until the agent's first readable snapshot.
+
+### Security
+- Every API response, errors and downloads included, carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. The emergency kit PDF, which contains the recovery key, was cacheable before.
 
 ### Fixed
 - **Invented hardware health:** the agent no longer reports `smart_status: PASSED`, `raid_status: HEALTHY`, a disk at 34 °C or CPU at 0 % without measuring them; they are sent as `UNKNOWN` or `null`, and so is an unreadable CPU temperature. In live mode the core no longer shows the sandbox disks before the first snapshot, the assistant does not call the box healthy without a disk reading, the desktop says disk health is not measured, and `bastion_cpu_percent` is omitted while unknown. On an installed box, update the checkout and then run `systemctl restart bastion-agent bastion-core` so both change together.
 - `HEAD /api/health` returns 200 instead of 405, so `curl -I` and HTTP monitors work.
+- **Sandbox figures in live mode:** before the first agent snapshot, the core hides app readings (files, photos, DNS queries and blocks), RAM, the Ollama model and the CPU, including readings persisted by older versions; the desktop shows "—" and a waiting notice, the assistant says memory is not measured and the RAM gauges are omitted. The demo folders of the Files tab only appear in the sandbox. A snapshot that disappears later brings back the waiting state.
+- **`/api/state` failed with 500 while the agent ran a job:** the core did not know the agent's `running` status. It is now part of `ActionStatus`, and the agent signs it, so the row keeps a valid HMAC during the job.
+- **Jobs interrupted by an agent restart** stayed `running` forever. At start-up the agent marks them `failed` ("Interrupted…") instead of running them again, because deploys, restores and resets are not safe to repeat.
+- **One corrupt queue row stalled the agent and broke the API:** unreadable `params_json` now fails that job only (the jobs after it still run); the core skips the row in `/api/state` and lists it in `/api/queue` with `signature_valid: false`.
+- **Undecodable `snapshot.json`** (not UTF-8, or nested too deeply) made every `/api/state` call fail; it is now treated as missing.
+- **Snapshot writing stopped** when `docker ps` timed out or Docker was missing, or when AdGuard Home returned `null` or text counters; those values are now skipped or read as 0 and the rest of the snapshot is still written.
 
 ## [1.4.0] - 2026-12-15
 
