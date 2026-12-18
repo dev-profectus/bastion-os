@@ -73,6 +73,8 @@ export interface PairedDevice {
 export interface ApplianceState {
   version: string;
   mode: string;
+  /** Older cores omit it; "waiting" means a live box without an agent snapshot yet. */
+  telemetry?: "sandbox" | "waiting" | "live";
   box_name: string;
   box_fingerprint: string;
   language: Language;

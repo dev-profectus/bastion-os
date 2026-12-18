@@ -26,6 +26,9 @@ export const copy: Record<Language, Record<string, string>> = {
     shieldDesc: "Bloqueia anúncios intrusivos, rastreadores e sites falsos em toda a casa.",
     backupTitle: "Cópias de Segurança Encriptadas",
     diskHealthUnknown: "Saúde dos discos não medida",
+    telemetryWaiting:
+      "À espera do primeiro relatório da caixa: os valores aparecem assim que forem medidos.",
+    filesLiveHint: "Abre as tuas pastas no Explorador ou na vista integrada do Nextcloud.",
     backupUsb: "Disco USB Externo (liga atrás da caixa)",
     backupCloud: "Cloud Encriptada Zero-Knowledge",
     nextStep: "Continuar",
@@ -81,6 +84,8 @@ export const copy: Record<Language, Record<string, string>> = {
     shieldDesc: "Blocks intrusive ads, trackers, and phishing websites across your home.",
     backupTitle: "Encrypted Backups",
     diskHealthUnknown: "Disk health not measured",
+    telemetryWaiting: "Waiting for the box's first report: values appear once they are measured.",
+    filesLiveHint: "Open your folders in File Explorer or in the integrated Nextcloud view.",
     backupUsb: "External USB Drive (plug into the box)",
     backupCloud: "Zero-Knowledge Encrypted Cloud",
     nextStep: "Continue",

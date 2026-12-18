@@ -1,0 +1,155 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import App from "./App";
+import type { ApplianceState } from "./types";
+
+const app = (id: string, extra: Record<string, unknown>) => ({
+  id,
+  enabled: true,
+  status: "running" as const,
+  version: "1",
+  ram_mb: 0,
+  auto_heal_attempts: 0,
+  needs_attention: false,
+  extra,
+});
+
+const waitingState: ApplianceState = {
+  version: "1.4.0",
+  mode: "live",
+  telemetry: "waiting",
+  box_name: "Bastion Casa",
+  box_fingerprint: "SHA256:TEST",
+  language: "pt",
+  paired: true,
+  wizard_completed: true,
+  emergency_kit_printed: true,
+  paired_devices: [],
+  hardware: {
+    profile: "Waiting for the first agent snapshot",
+    cpu_percent: null,
+    cpu_temp_c: null,
+    ram_total_mb: 0,
+    ram_used_mb: 0,
+    ollama_loaded: false,
+    ollama_model: "",
+    raid_status: "UNKNOWN",
+    disks: [],
+    usb_backup_connected: false,
+    usb_backup_label: null,
+  },
+  apps: {
+    nextcloud: app("nextcloud", { explorer_path: "\\\\bastion.local\\Ficheiros" }),
+    adguard: app("adguard", { paused_until: null, allowed_domains: [] }),
+  },
+  backup: {
+    target: "none",
+    last_snapshot_at: null,
+    last_status: "never",
+    encrypted_aes256: true,
+    snapshots_count: 0,
+  },
+  pending_actions: [],
+  alerts: [],
+};
+
+const liveState: ApplianceState = {
+  ...waitingState,
+  telemetry: "live",
+  hardware: {
+    ...waitingState.hardware,
+    profile: "BastionOS Live (x86_64 · Linux)",
+    ram_total_mb: 8192,
+    ram_used_mb: 2048,
+    ollama_model: "qwen2.5:3b",
+  },
+  apps: {
+    nextcloud: app("nextcloud", { files_gb: 3.25, photos_synced: 12 }),
+    adguard: app("adguard", { blocked_today: 7, allowed_domains: [] }),
+  },
+};
+
+let current: ApplianceState = waitingState;
+
+function stubApi() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      const body = url.endsWith("/api/state")
+        ? current
+        : url.endsWith("/api/audit")
+          ? { chain_valid: true, count: 0, events: [] }
+          : { reachable: false, url: "", model: "", keep_alive: "2m", ram_when_loaded_mb: 0 };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    })
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  current = waitingState;
+});
+
+const SANDBOX_FIGURES = /14820|2914|1 ?420|1,420|18\.4|16 GB|Intel N100|42 ficheiros/;
+
+test("a live box without a snapshot shows dashes and a waiting notice", async () => {
+  current = waitingState;
+  stubApi();
+  render(<App />);
+  expect(await screen.findByText(/À espera do primeiro relatório da caixa/)).toBeTruthy();
+  expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(3);
+  expect(screen.getByText(/RAM\s*—/)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(SANDBOX_FIGURES);
+  expect(document.body.textContent).not.toMatch(/NaN|Infinity|0 GB \(0%\)/);
+  expect(screen.queryByText(/Waiting for the first agent snapshot/)).toBeNull();
+});
+
+test("the first snapshot replaces the dashes with measured values", async () => {
+  current = waitingState;
+  stubApi();
+  render(<App />);
+  await screen.findByText(/À espera do primeiro relatório da caixa/);
+
+  current = liveState;
+  // Any refresh picks up the new state; the shield button triggers one after its action.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Pausar|Pause/ }));
+  });
+  await waitFor(() => expect(screen.getByText("3.25 GB")).toBeTruthy());
+  expect(screen.getByText("12")).toBeTruthy();
+  expect(screen.getByText("7")).toBeTruthy();
+  expect(screen.getByText(/RAM 2\.0 \/ 8 GB \(25%\)/)).toBeTruthy();
+  expect(screen.getByText("BastionOS Live (x86_64 · Linux)")).toBeTruthy();
+  expect(screen.queryByText(/À espera do primeiro relatório/)).toBeNull();
+});
+
+test("sandbox mode keeps its simulated figures and demo folders", async () => {
+  current = {
+    ...liveState,
+    mode: "sandbox",
+    telemetry: "sandbox",
+    hardware: { ...liveState.hardware, profile: "Intel N100", ram_total_mb: 16384, ram_used_mb: 620 },
+    apps: {
+      nextcloud: app("nextcloud", { files_gb: 18.4, photos_synced: 1420 }),
+      adguard: app("adguard", { blocked_today: 2914, allowed_domains: [] }),
+    },
+  };
+  stubApi();
+  render(<App />);
+  expect(await screen.findByText("18.4 GB")).toBeTruthy();
+  expect(screen.getByText("2914")).toBeTruthy();
+  expect(screen.getByText(/Intel N100 · RAM 0\.6 \/ 16 GB/)).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: /Ficheiros/ })[0]);
+  expect(await screen.findByText("42 ficheiros · 1,2 GB")).toBeTruthy();
+});
+
+test("live mode never lists the demo folders", async () => {
+  current = liveState;
+  stubApi();
+  render(<App />);
+  await screen.findByText("3.25 GB");
+  fireEvent.click(screen.getAllByRole("button", { name: /Ficheiros/ })[0]);
+  expect(await screen.findByText(/Abre as tuas pastas no Explorador/)).toBeTruthy();
+  expect(screen.queryByText(/42 ficheiros/)).toBeNull();
+});

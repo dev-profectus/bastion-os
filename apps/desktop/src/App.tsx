@@ -409,7 +409,14 @@ export default function App() {
     );
   }
 
-  const ramPct = Math.round((state.hardware.ram_used_mb / state.hardware.ram_total_mb) * 100);
+  // A live box that has not reported yet shows no figures at all, not zeros or sandbox values.
+  const waiting = state.telemetry === "waiting";
+  const reading = (value: unknown, unit = "") =>
+    waiting || value === undefined || value === null ? "—" : `${String(value)}${unit}`;
+  const ramPct =
+    !waiting && state.hardware.ram_total_mb > 0
+      ? Math.round((state.hardware.ram_used_mb / state.hardware.ram_total_mb) * 100)
+      : 0;
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
   const shieldPaused = Boolean(ag?.extra.paused_until);
@@ -614,7 +621,9 @@ export default function App() {
                   <h1 className="text-lg font-semibold">
                     {needsAttention ? t.statusAttention : t.statusHealthy}
                   </h1>
-                  <p className="text-xs text-slate-400">{state.hardware.profile}</p>
+                  <p className="text-xs text-slate-400">
+                    {waiting ? t.telemetryWaiting : state.hardware.profile}
+                  </p>
                 </div>
               </div>
               <button
@@ -650,7 +659,7 @@ export default function App() {
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80">
                     <div className="text-slate-400">{lang === "pt" ? "Espaço usado" : "Used"}</div>
                     <div className="text-base font-semibold mt-0.5">
-                      {String(nc?.extra.files_gb ?? 0)} GB
+                      {reading(nc?.extra.files_gb, " GB")}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80">
@@ -658,7 +667,7 @@ export default function App() {
                       {lang === "pt" ? "Fotos protegidas" : "Photos synced"}
                     </div>
                     <div className="text-base font-semibold mt-0.5">
-                      {String(nc?.extra.photos_synced ?? 0)}
+                      {reading(nc?.extra.photos_synced)}
                     </div>
                   </div>
                 </div>
@@ -701,7 +710,7 @@ export default function App() {
                       {lang === "pt" ? "Bloqueados hoje" : "Blocked today"}
                     </div>
                     <div className="text-base font-semibold mt-0.5 text-emerald-400">
-                      {String(ag?.extra.blocked_today ?? 0)}
+                      {reading(ag?.extra.blocked_today)}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80">
@@ -758,8 +767,12 @@ export default function App() {
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   <Cpu className="w-4 h-4 text-sky-400" />
                   <span>
-                    Intel N100 · RAM {(state.hardware.ram_used_mb / 1024).toFixed(1)} /{" "}
-                    {(state.hardware.ram_total_mb / 1024).toFixed(0)} GB ({ramPct}%)
+                    {state.mode === "sandbox" ? "Intel N100 · " : ""}RAM{" "}
+                    {waiting || state.hardware.ram_total_mb <= 0
+                      ? "—"
+                      : `${(state.hardware.ram_used_mb / 1024).toFixed(1)} / ${(
+                          state.hardware.ram_total_mb / 1024
+                        ).toFixed(0)} GB (${ramPct}%)`}
                   </span>
                 </div>
                 <div className="w-full h-2.5 rounded-full bg-slate-950 overflow-hidden">
@@ -774,8 +787,8 @@ export default function App() {
                     {state.hardware.raid_status === "UNKNOWN" ? t.diskHealthUnknown : state.hardware.raid_status} · {state.hardware.disks[0] ? `${state.hardware.disks[0].used_gb.toFixed(0)}/${state.hardware.disks[0].size_gb} GB (${Math.round((state.hardware.disks[0].used_gb / state.hardware.disks[0].size_gb) * 100)}%)` : ""}
                   </span>
                   <span>
-                    Ollama ({state.hardware.ollama_model}):{" "}
-                    {state.hardware.ollama_loaded ? "Active" : "Standby (0 GB RAM)"}
+                    Ollama{state.hardware.ollama_model ? ` (${state.hardware.ollama_model})` : ""}:{" "}
+                    {waiting ? "—" : state.hardware.ollama_loaded ? "Active" : "Standby (0 GB RAM)"}
                   </span>
                 </div>
               </div>
@@ -970,6 +983,10 @@ export default function App() {
                 <FolderOpen className="w-4 h-4" /> {t.openExplorer}
               </button>
             </div>
+            {state.mode !== "sandbox" && (
+              <p className="text-xs text-slate-400">{t.filesLiveHint}</p>
+            )}
+            {state.mode === "sandbox" && (
             <div className="grid sm:grid-cols-3 gap-4">
               {(lang === "pt"
                 ? [
@@ -993,6 +1010,7 @@ export default function App() {
                 </div>
               ))}
             </div>
+            )}
           </div>
         )}
 
