@@ -1,6 +1,12 @@
 export type Language = "pt" | "en";
 export type ActionTier = "green" | "yellow" | "red";
-export type ActionStatus = "pending" | "executed" | "rejected" | "failed";
+export type ActionStatus =
+  | "pending"
+  | "approved"
+  | "running"
+  | "executed"
+  | "rejected"
+  | "failed";
 export type AppStatus = "running" | "stopped" | "unhealthy";
 export type BackupTarget = "none" | "usb" | "cloud";
 

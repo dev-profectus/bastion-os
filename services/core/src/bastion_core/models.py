@@ -21,6 +21,8 @@ class ActionTier(StrEnum):
 class ActionStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
+    # Claimed by bastion-agent and being executed (set by the agent, never by the core).
+    RUNNING = "running"
     EXECUTED = "executed"
     REJECTED = "rejected"
     FAILED = "failed"
