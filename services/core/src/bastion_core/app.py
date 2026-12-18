@@ -105,13 +105,19 @@ def create_app(
             "# HELP bastion_backup_snapshots_total Total recorded encrypted backup snapshots.",
             "# TYPE bastion_backup_snapshots_total gauge",
             f"bastion_backup_snapshots_total {state.backup.snapshots_count}",
-            "# HELP bastion_ram_used_mb Current appliance RAM usage in MiB.",
-            "# TYPE bastion_ram_used_mb gauge",
-            f"bastion_ram_used_mb {state.hardware.ram_used_mb}",
-            "# HELP bastion_ram_total_mb Total appliance RAM capacity in MiB.",
-            "# TYPE bastion_ram_total_mb gauge",
-            f"bastion_ram_total_mb {state.hardware.ram_total_mb}",
+            "# HELP bastion_telemetry_waiting 1 while a live box has no agent snapshot.",
+            "# TYPE bastion_telemetry_waiting gauge",
+            f"bastion_telemetry_waiting {1 if state.telemetry == 'waiting' else 0}",
         ]
+        if state.telemetry != "waiting":
+            lines += [
+                "# HELP bastion_ram_used_mb Current appliance RAM usage in MiB.",
+                "# TYPE bastion_ram_used_mb gauge",
+                f"bastion_ram_used_mb {state.hardware.ram_used_mb}",
+                "# HELP bastion_ram_total_mb Total appliance RAM capacity in MiB.",
+                "# TYPE bastion_ram_total_mb gauge",
+                f"bastion_ram_total_mb {state.hardware.ram_total_mb}",
+            ]
         if state.hardware.cpu_percent is not None:
             lines += [
                 "# HELP bastion_cpu_percent Current appliance CPU utilization percentage.",

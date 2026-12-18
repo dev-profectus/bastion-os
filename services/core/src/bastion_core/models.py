@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -152,6 +152,8 @@ class PairedDevice(BaseModel):
 class ApplianceState(BaseModel):
     version: str = "1.4.0"
     mode: str = "sandbox"
+    # sandbox: simulated figures; waiting: live box, no agent snapshot yet; live: measured.
+    telemetry: Literal["sandbox", "waiting", "live"] = "sandbox"
     box_name: str = "Bastion Casa"
     box_fingerprint: str
     language: Language = Language.PT

@@ -116,6 +116,9 @@ DOMAIN_RE = re.compile(
 )
 BASE_OS_RAM_MB = 620
 OLLAMA_ACTIVE_RAM_MB = 2800
+# App ``extra`` keys that are core configuration, not measurements: they are shown before
+# the agent reports. Everything else in ``extra`` is a reading and needs a snapshot.
+CONFIG_EXTRA_KEYS = frozenset({"explorer_path", "paused_until", "allowed_domains"})
 MAX_AUTO_HEAL_PER_WINDOW = 3
 AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
@@ -188,9 +191,7 @@ class BastionSimulator:
         )
         if self.mode == "live":
             # The sandbox figures must never pass for measurements of a real box.
-            self.hardware = HardwareSnapshot(
-                profile="Waiting for the first agent snapshot", ram_used_mb=0, disks=[]
-            )
+            self.hardware = self._waiting_hardware()
         self.apps: dict[str, AppRuntimeState] = {
             "nextcloud": AppRuntimeState(
                 id="nextcloud",
@@ -216,8 +217,26 @@ class BastionSimulator:
                 },
             ),
         }
+        if self.mode == "live":
+            for runtime in self.apps.values():
+                runtime.extra = self._config_extra(runtime.extra)
         self.backup = BackupState()
         self._recalculate_resources()
+
+    @staticmethod
+    def _waiting_hardware() -> HardwareSnapshot:
+        """Neutral hardware for a live box whose agent has not reported yet."""
+        return HardwareSnapshot(
+            profile="Waiting for the first agent snapshot",
+            ram_total_mb=0,
+            ram_used_mb=0,
+            ollama_model="",
+            disks=[],
+        )
+
+    @staticmethod
+    def _config_extra(extra: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in extra.items() if k in CONFIG_EXTRA_KEYS}
 
     def _persist_state(self) -> None:
         payload = {
@@ -266,16 +285,21 @@ class BastionSimulator:
         self._init_defaults()
         return self.get_state()
 
-    def _overlay_live_snapshot(self) -> None:
+    def _overlay_live_snapshot(self) -> bool:
+        """Apply the agent snapshot; True only when it carried valid hardware readings."""
         if self.mode != "live" or not self.snapshot_path.is_file():
-            return
+            return False
         try:
             snap = json.loads(self.snapshot_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            return
+            return False
+        if not isinstance(snap, dict):
+            return False
+        received = False
         if isinstance(snap.get("hardware"), dict):
             try:
                 self.hardware = HardwareSnapshot.model_validate(snap["hardware"])
+                received = True
             except ValidationError:
                 pass
         if isinstance(snap.get("apps"), dict):
@@ -290,6 +314,7 @@ class BastionSimulator:
                 self.backup = BackupState.model_validate(snap["backup"])
             except ValidationError:
                 pass
+        return received
 
     def _recalculate_resources(self) -> None:
         if self.mode == "live":
@@ -317,13 +342,30 @@ class BastionSimulator:
         return "BSTN-" + "-".join(groups)
 
     def get_state(self) -> ApplianceState:
-        self._overlay_live_snapshot()
+        received = self._overlay_live_snapshot()
         self._recalculate_resources()
         # Reload latest proposal statuses in case bastion-agent resolved live jobs
         self._proposals = self.store.load_proposals()
         pending = [p for p in self._proposals.values() if p.status == ActionStatus.PENDING]
+        hardware, apps = self.hardware, self.apps
+        if self.mode == "sandbox":
+            telemetry = "sandbox"
+        elif received:
+            telemetry = "live"
+        else:
+            # No readable snapshot: hide readings, including ones persisted by older versions
+            # or left over from a snapshot that has since disappeared.
+            telemetry = "waiting"
+            hardware = self._waiting_hardware()
+            apps = {
+                app_id: runtime.model_copy(
+                    update={"ram_mb": 0, "extra": self._config_extra(runtime.extra)}
+                )
+                for app_id, runtime in self.apps.items()
+            }
         return ApplianceState(
             mode=self.mode,
+            telemetry=telemetry,
             box_name=self.box_name,
             box_fingerprint=self._box_fingerprint,
             language=self.language,
@@ -331,8 +373,8 @@ class BastionSimulator:
             wizard_completed=self.wizard_completed,
             emergency_kit_printed=self.emergency_kit_printed,
             paired_devices=list(self.paired_devices),
-            hardware=self.hardware,
-            apps=self.apps,
+            hardware=hardware,
+            apps=apps,
             backup=self.backup,
             pending_actions=pending,
             alerts=list(self.alerts),
@@ -597,7 +639,8 @@ class BastionSimulator:
         if action == "system.diagnose":
             healthy_apps = sum(1 for a in self.apps.values() if a.status == AppStatus.RUNNING)
             used, total = self.hardware.ram_used_mb, self.hardware.ram_total_mb
-            msg = f"RAM {used}/{total}MB, apps={healthy_apps}"
+            ram = f"RAM {used}/{total}MB" if total else "RAM not measured"
+            msg = f"{ram}, apps={healthy_apps}"
         elif action == "app.enable":
             app = self._require_app(params)
             app.enabled = True

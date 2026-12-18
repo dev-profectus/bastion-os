@@ -232,10 +232,15 @@ class LocalAICopilot:
             unknown = disks == "UNKNOWN"
             disks_pt = "saude dos discos por medir" if unknown else f"discos {disks}"
             disks_en = "disk health not measured" if unknown else f"storage {disks}"
+        if state.telemetry == "waiting":
+            memory_pt, memory_en = "memoria por medir", "memory not measured"
+        else:
+            memory_pt = f"memoria em {ram_gb}/{total_gb} GB"
+            memory_en = f"memory at {ram_gb}/{total_gb} GB"
         return (
-            f"A tua caixa '{state.box_name}'{verdict_pt}: memoria em {ram_gb}/{total_gb} GB, "
+            f"A tua caixa '{state.box_name}'{verdict_pt}: {memory_pt}, "
             f"{disks_pt} e copias em modo '{state.backup.target.value}'.",
-            f"Your box '{state.box_name}'{verdict_en}: memory at {ram_gb}/{total_gb} GB, "
+            f"Your box '{state.box_name}'{verdict_en}: {memory_en}, "
             f"{disks_en}, backup mode '{state.backup.target.value}'.",
             {"action": "system.diagnose", "params": {}},
         )
