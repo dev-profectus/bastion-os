@@ -17,18 +17,25 @@ from bastion_agent.executor import find_compose_guard
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
 
-def _read_linux_ram_mb() -> tuple[int, int]:
-    meminfo = Path("/proc/meminfo")
-    if not meminfo.is_file():
-        return (16384, 2048)
+def _read_linux_ram_mb(meminfo: Path = Path("/proc/meminfo")) -> tuple[int | None, int | None]:
+    """(total, used) in MiB; None for any value /proc/meminfo does not give reliably.
+
+    Never guesses: a missing, unreadable or malformed file reports unknown RAM.
+    """
+    try:
+        text = meminfo.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return (None, None)
     vals: dict[str, int] = {}
-    for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1].isdigit():
             vals[parts[0].rstrip(":")] = int(parts[1]) // 1024
-    total = vals.get("MemTotal", 16384)
-    avail = vals.get("MemAvailable", total // 2)
-    return (total, max(0, total - avail))
+    total = vals.get("MemTotal") or None  # 0 MiB is not a real reading either
+    avail = vals.get("MemAvailable")
+    if total is None or avail is None or avail > total:
+        return (total, None)
+    return (total, total - avail)
 
 
 def _read_linux_cpu_temp() -> int | None:
