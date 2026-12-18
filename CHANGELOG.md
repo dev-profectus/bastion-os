@@ -4,11 +4,14 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-18
+
 ### Added
 - `bastion_agent.report.format_snapshot_markdown`: pure helper that turns `snapshot.json` into a Markdown summary (services, `compose-guard` availability, disks, RAM, uptime). The agent snapshot now includes `uptime_seconds`.
 - `ApplianceState.telemetry` (`sandbox`, `waiting` or `live`) and the `bastion_telemetry_waiting` gauge: a live box reports `waiting` until the agent's first readable snapshot.
 
 ### Security
+- The certified-stacks CI gate and the appliance provisioner use `compose-guard` 1.5.0 (27 rules); catalog scores are unchanged (AdGuard Home 92, Nextcloud 92).
 - Every API response, errors and downloads included, carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. The emergency kit PDF, which contains the recovery key, was cacheable before.
 
 ### Fixed
