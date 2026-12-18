@@ -51,13 +51,17 @@ def _read_linux_uptime_seconds() -> int | None:
 def _collect_docker_states() -> dict[str, str]:
     if not shutil.which("docker"):
         return {}
-    proc = subprocess.run(
-        ["docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        # A hung or vanished Docker daemon must not stop the rest of the snapshot.
+        return {}
     if proc.returncode != 0:
         return {}
     out: dict[str, str] = {}
@@ -113,19 +117,30 @@ def collect_nextcloud_metrics(apps_root: Path) -> dict[str, Any]:
     }
 
 
+def _count(value: Any) -> int:
+    """A non-negative counter from AdGuard JSON, 0 when it is missing or not a number."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def collect_adguard_metrics() -> dict[str, Any]:
     stats = _adguard_get_json("/control/stats") or {}
     status = _adguard_get_json("/control/status") or {}
     filtering = _adguard_get_json("/control/filtering/status") or {}
     allowed: list[str] = []
-    for rule in filtering.get("user_rules") or []:
+    rules = filtering.get("user_rules")
+    for rule in rules if isinstance(rules, list) else []:
         r = str(rule).strip()
         if r.startswith("@@||") and r.endswith("^"):
             allowed.append(r[4:-1])
     paused = status.get("protection_enabled") is False
     return {
-        "queries_today": int(stats.get("num_dns_queries", 0)),
-        "blocked_today": int(stats.get("num_blocked_filtering", 0)),
+        "queries_today": _count(stats.get("num_dns_queries")),
+        "blocked_today": _count(stats.get("num_blocked_filtering")),
         "paused_until": "paused" if paused else None,
         "allowed_domains": allowed,
     }
