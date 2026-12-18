@@ -333,7 +333,8 @@ class BastionSimulator:
         if self.hardware.ollama_loaded:
             ram += OLLAMA_ACTIVE_RAM_MB
             cpu += 42.0
-        self.hardware.ram_used_mb = min(ram, self.hardware.ram_total_mb)
+        total = self.hardware.ram_total_mb
+        self.hardware.ram_used_mb = ram if total is None else min(ram, total)
         self.hardware.cpu_percent = round(min(cpu, 99.0), 1)
 
     @staticmethod
@@ -640,7 +641,7 @@ class BastionSimulator:
         if action == "system.diagnose":
             healthy_apps = sum(1 for a in self.apps.values() if a.status == AppStatus.RUNNING)
             used, total = self.hardware.ram_used_mb, self.hardware.ram_total_mb
-            ram = f"RAM {used}/{total}MB" if total else "RAM not measured"
+            ram = f"RAM {used}/{total}MB" if total and used is not None else "RAM not measured"
             msg = f"{ram}, apps={healthy_apps}"
         elif action == "app.enable":
             app = self._require_app(params)

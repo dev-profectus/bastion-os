@@ -220,8 +220,7 @@ class LocalAICopilot:
 
         # Default safe read-only health summary (Green tier)
         state = self.engine.get_state()
-        ram_gb = round(state.hardware.ram_used_mb / 1024, 1)
-        total_gb = round(state.hardware.ram_total_mb / 1024, 1)
+        used_mb, total_mb = state.hardware.ram_used_mb, state.hardware.ram_total_mb
         disks = state.hardware.raid_status
         if disks.startswith("HEALTHY"):
             verdict_pt, verdict_en = " esta saudavel", " is healthy"
@@ -232,9 +231,10 @@ class LocalAICopilot:
             unknown = disks == "UNKNOWN"
             disks_pt = "saude dos discos por medir" if unknown else f"discos {disks}"
             disks_en = "disk health not measured" if unknown else f"storage {disks}"
-        if state.telemetry == "waiting":
+        if state.telemetry == "waiting" or not total_mb or used_mb is None:
             memory_pt, memory_en = "memoria por medir", "memory not measured"
         else:
+            ram_gb, total_gb = round(used_mb / 1024, 1), round(total_mb / 1024, 1)
             memory_pt = f"memoria em {ram_gb}/{total_gb} GB"
             memory_en = f"memory at {ram_gb}/{total_gb} GB"
         return (

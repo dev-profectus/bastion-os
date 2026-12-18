@@ -126,11 +126,15 @@ def create_app(
             "# TYPE bastion_telemetry_waiting gauge",
             f"bastion_telemetry_waiting {1 if state.telemetry == 'waiting' else 0}",
         ]
-        if state.telemetry != "waiting":
+        # An unknown reading is left out rather than exported as a misleading 0.
+        if state.telemetry != "waiting" and state.hardware.ram_used_mb is not None:
             lines += [
                 "# HELP bastion_ram_used_mb Current appliance RAM usage in MiB.",
                 "# TYPE bastion_ram_used_mb gauge",
                 f"bastion_ram_used_mb {state.hardware.ram_used_mb}",
+            ]
+        if state.telemetry != "waiting" and state.hardware.ram_total_mb is not None:
+            lines += [
                 "# HELP bastion_ram_total_mb Total appliance RAM capacity in MiB.",
                 "# TYPE bastion_ram_total_mb gauge",
                 f"bastion_ram_total_mb {state.hardware.ram_total_mb}",

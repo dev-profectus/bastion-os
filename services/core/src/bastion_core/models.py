@@ -87,8 +87,9 @@ class HardwareSnapshot(BaseModel):
     profile: str = "Intel N100 (4 cores · CPU-only · Sandbox)"
     cpu_percent: float | None = None
     cpu_temp_c: int | None = None
-    ram_total_mb: int = 16384
-    ram_used_mb: int = 620
+    # None: the agent could not read the host's memory (no or unreadable /proc/meminfo).
+    ram_total_mb: int | None = 16384
+    ram_used_mb: int | None = 620
     ollama_loaded: bool = False
     ollama_model: str = "qwen2.5:3b"
     raid_status: str = "UNKNOWN"

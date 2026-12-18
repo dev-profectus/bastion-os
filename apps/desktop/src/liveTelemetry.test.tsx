@@ -153,3 +153,16 @@ test("live mode never lists the demo folders", async () => {
   expect(await screen.findByText(/Abre as tuas pastas no Explorador/)).toBeTruthy();
   expect(screen.queryByText(/42 ficheiros/)).toBeNull();
 });
+
+test.each([
+  [null, null],
+  [8192, null],
+  [null, 2048],
+])("a live box with unreadable memory (total %s, used %s) shows a dash, not a guess", async (total, used) => {
+  current = { ...liveState, hardware: { ...liveState.hardware, ram_total_mb: total, ram_used_mb: used } };
+  stubApi();
+  render(<App />);
+  expect(await screen.findByText("BastionOS Live (x86_64 · Linux)")).toBeTruthy();
+  expect(screen.getByText(/RAM\s*—/)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/NaN|null|Infinity|GB \(0%\)/);
+});

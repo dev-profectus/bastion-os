@@ -23,8 +23,8 @@ export interface HardwareSnapshot {
   profile: string;
   cpu_percent: number | null;
   cpu_temp_c: number | null;
-  ram_total_mb: number;
-  ram_used_mb: number;
+  ram_total_mb: number | null;
+  ram_used_mb: number | null;
   ollama_loaded: boolean;
   ollama_model: string;
   raid_status: string;

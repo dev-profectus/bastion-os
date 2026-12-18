@@ -413,10 +413,11 @@ export default function App() {
   const waiting = state.telemetry === "waiting";
   const reading = (value: unknown, unit = "") =>
     waiting || value === undefined || value === null ? "—" : `${String(value)}${unit}`;
-  const ramPct =
-    !waiting && state.hardware.ram_total_mb > 0
-      ? Math.round((state.hardware.ram_used_mb / state.hardware.ram_total_mb) * 100)
-      : 0;
+  // null = the agent could not read the host's memory; never show a guessed figure.
+  const ramUsed = state.hardware.ram_used_mb;
+  const ramTotal = state.hardware.ram_total_mb;
+  const ramKnown = !waiting && ramUsed !== null && ramTotal !== null && ramTotal > 0;
+  const ramPct = ramKnown ? Math.round((ramUsed / ramTotal) * 100) : 0;
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
   const shieldPaused = Boolean(ag?.extra.paused_until);
@@ -768,11 +769,9 @@ export default function App() {
                   <Cpu className="w-4 h-4 text-sky-400" />
                   <span>
                     {state.mode === "sandbox" ? "Intel N100 · " : ""}RAM{" "}
-                    {waiting || state.hardware.ram_total_mb <= 0
-                      ? "—"
-                      : `${(state.hardware.ram_used_mb / 1024).toFixed(1)} / ${(
-                          state.hardware.ram_total_mb / 1024
-                        ).toFixed(0)} GB (${ramPct}%)`}
+                    {ramKnown
+                      ? `${(ramUsed / 1024).toFixed(1)} / ${(ramTotal / 1024).toFixed(0)} GB (${ramPct}%)`
+                      : "—"}
                   </span>
                 </div>
                 <div className="w-full h-2.5 rounded-full bg-slate-950 overflow-hidden">
