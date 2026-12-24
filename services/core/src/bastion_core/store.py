@@ -211,6 +211,14 @@ class BastionStore:
             )
         return events
 
+    def audit_tail(self) -> tuple[int, str] | None:
+        """Sequence number and hash of the newest stored entry, whatever state it is in."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT seq, CAST(entry_hash AS BLOB) FROM audit_log ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+        return (int(row[0]), row[1].decode("utf-8", errors="replace")) if row else None
+
     def read_audit_rows(self) -> list[dict[str, Any]]:
         """Raw persisted audit rows in chain order, without ever writing to the database.
 

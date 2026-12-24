@@ -21,6 +21,9 @@ class AuditLog:
         self._store = store
         self._lock = threading.RLock()
         self._events: list[AuditEvent] = store.load_audit_events() if store else []
+        # Taken from the stored row, not from how many rows there are: with one missing, a
+        # count would reuse a sequence number and every later action would fail.
+        self._tail: tuple[int, str] = (store.audit_tail() if store else None) or (0, GENESIS_HASH)
 
     @staticmethod
     def _compute_hash(payload: dict[str, Any]) -> str:
@@ -105,9 +108,9 @@ class AuditLog:
         details: dict[str, Any] | None = None,
     ) -> AuditEvent:
         with self._lock:
-            seq = len(self._events) + 1
+            seq = self._tail[0] + 1
             timestamp = datetime.now(UTC)
-            prev_hash = self._events[-1].entry_hash if self._events else GENESIS_HASH
+            prev_hash = self._tail[1]
             clean_details = details or {}
             hash_payload = {
                 "seq": seq,
@@ -138,6 +141,7 @@ class AuditLog:
             if self._store is not None:
                 self._store.save_audit_event(event)
             self._events.append(event)
+            self._tail = (seq, entry_hash)
             return event
 
     def list_events(self, limit: int = 100) -> list[AuditEvent]:
