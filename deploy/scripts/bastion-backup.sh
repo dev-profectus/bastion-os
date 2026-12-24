@@ -23,11 +23,15 @@ fi
 # Atomic MariaDB dump before snapshot if bastion-nextcloud-db is running
 DUMP_DIR="/var/lib/bastion/backups/dumps"
 mkdir -p "$DUMP_DIR"
+DUMP="$DUMP_DIR/nextcloud-db.sql.gz"
+# The dump is written aside and renamed once whole: a failed one keeps the last good copy.
+trap 'rm -f "$DUMP.tmp"' EXIT
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "bastion-nextcloud-db"; then
   DB_PASS="$(cat "$APPS_DIR/nextcloud/secrets/nc_db_pass" 2>/dev/null || true)"
   if [[ -n "$DB_PASS" ]]; then
     docker exec -e MYSQL_PWD="$DB_PASS" bastion-nextcloud-db mariadb-dump -unextcloud nextcloud \
-      | gzip -c > "$DUMP_DIR/nextcloud-db.sql.gz"
+      | gzip -c > "$DUMP.tmp"
+    mv "$DUMP.tmp" "$DUMP"
   fi
 fi
 

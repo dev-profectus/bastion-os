@@ -10,6 +10,7 @@ All notable changes to BastionOS will be documented in this file.
 
 ### Fixed
 - **A damaged audit row stopped the core:** an unreadable tier, date or details made `bastion-core` fail at start-up. The row is now left out of the list and `GET /api/audit/verify` reports it.
+- **A failed database dump replaced the good one:** `bastion-backup.sh` wrote straight over `nextcloud-db.sql.gz`, so an interrupted `mariadb-dump` left half a file for the next snapshot. It is now written aside and renamed.
 - **Backups, restores and image pulls were cut after 180 s:** the agent now allows six hours for a backup or restore and thirty minutes for a pull.
 - **Audit log after a removed row:** with an earlier entry deleted from the database, every later action failed on a duplicate sequence number. New entries now follow the newest stored one, and verification still reports the gap.
 
