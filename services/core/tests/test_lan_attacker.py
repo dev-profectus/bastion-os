@@ -206,3 +206,40 @@ def test_a_busy_model_does_not_hold_up_the_box(monkeypatch) -> None:
 def test_health_does_not_wait_for_a_worker_thread() -> None:
     route = next(r for r in live_app().routes if getattr(r, "path", "") == "/api/health")
     assert inspect.iscoroutinefunction(route.endpoint)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["evil.example", "evil.example:8420", "192.168.1.10.evil.example", "x.local@evil.example", "["],
+)
+def test_a_name_from_the_internet_does_not_reach_the_box(host: str) -> None:
+    # A web page whose domain resolves to the box's address (DNS rebinding) is same-origin.
+    app = live_app()
+    client = client_of(app)
+
+    read = client.get("/api/state", headers={"host": host})
+    asked = client.post("/api/actions/propose", json={"action": "x"}, headers={"host": host})
+
+    assert (read.status_code, asked.status_code) == (400, 400)
+    assert read.headers["cache-control"] == "no-store"
+    assert app.state.engine.audit.list_events() == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["192.168.1.10:8420", "127.0.0.1", "[::1]:8420", "localhost:8420", "bastion", "BASTION.local."],
+)
+def test_the_names_a_home_network_uses_still_work(host: str) -> None:
+    assert client_of(live_app()).get("/api/state", headers={"host": host}).status_code == 200
+
+
+def test_the_owner_can_allow_a_name_of_their_own(monkeypatch) -> None:
+    monkeypatch.setenv("BASTION_ALLOWED_HOSTS", " Box.Example , other.example")
+    client = client_of(live_app())
+
+    codes = [
+        client.get("/api/health", headers={"host": host}).status_code
+        for host in ("box.example:8420", "other.example", "evil.example", "sub.box.example")
+    ]
+
+    assert codes == [200, 200, 400, 400]

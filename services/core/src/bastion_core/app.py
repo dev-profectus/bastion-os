@@ -12,6 +12,7 @@ from bastion_core import __version__
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
 from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
+from bastion_core.hosts import HostFilter
 from bastion_core.limits import BodyLimit, RequestLimiter
 from bastion_core.models import (
     ActionProposal,
@@ -64,8 +65,9 @@ def create_app(
         version=__version__,
         description="Unprivileged appliance control plane with 3-tier guardrails and local AI.",
     )
-    # Innermost, so its 413 still goes out with the CORS and security headers.
+    # Innermost, so their refusals still go out with the CORS and security headers.
     api.add_middleware(BodyLimit)
+    api.add_middleware(HostFilter)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=[
