@@ -162,3 +162,49 @@ def test_two_approvals_at_once_run_the_action_once(tmp_path: Path, mode: str) ->
         thread.join()
 
     assert sorted(outcomes) == ["refused", "run"]
+
+
+def test_a_stored_origin_does_not_replace_the_signature(tmp_path: Path) -> None:
+    box = Box(tmp_path / "q.db")
+    reset = box.propose("system.factory_reset", {})
+    # The origin is not part of what the queue signs, so it is no evidence of anything.
+    box.sql("UPDATE action_queue SET source = 'internal:wizard' WHERE id = ?", reset)
+
+    reply = box.client.post(
+        f"/api/actions/{reset}/approve", json={"biometric_verified": True, "double_confirmed": True}
+    )
+
+    assert reply.status_code == 403
+    assert box.stored_status(reset) == "pending"
+    assert box.client.get("/api/state").json()["paired"] is True
+
+
+def test_the_wizard_still_enables_the_chosen_services(tmp_path: Path) -> None:
+    box = Box(tmp_path / "q.db")
+
+    reply = box.client.post(
+        "/api/wizard/complete",
+        json={
+            "enable_apps": ["nextcloud", "adguard"],
+            "backup_target": "usb",
+            "emergency_kit_printed": True,
+        },
+    )
+
+    assert reply.status_code == 200
+    queue = box.app.state.engine.store.list_queue()
+    assert [(row["action"], row["status"]) for row in queue] == [("app.enable", "approved")] * 2
+
+
+@pytest.mark.parametrize("code", [None, "", "  "])
+def test_a_live_box_without_its_own_code_does_not_start(
+    code: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if code is None:
+        monkeypatch.delenv("BASTION_PAIRING_CODE")
+    else:
+        monkeypatch.setenv("BASTION_PAIRING_CODE", code)
+
+    with pytest.raises(ValueError, match="BASTION_PAIRING_CODE"):
+        create_app(mode="live", agent_secret="queue-test-secret")
+    assert create_app(mode="sandbox").state.engine.mode == "sandbox"

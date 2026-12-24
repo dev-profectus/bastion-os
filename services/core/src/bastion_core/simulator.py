@@ -117,6 +117,9 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
 WATCHDOG_SOURCE = "deterministic_watchdog"
 WATCHDOG_ACTIONS = frozenset({"app.auto_heal"})
 
+# Published in this repository, so it opens the sandbox and nothing else.
+SANDBOX_PAIRING_CODE = "BSTN-4829-K7Q2"
+
 ED25519_PUB_RE = re.compile(r"^ed25519:[0-9a-fA-F]{64}$")
 CORE_STATE_ACTIONS = {"device.revoke", "backup.change_target"}
 DOMAIN_RE = re.compile(
@@ -169,7 +172,11 @@ class BastionSimulator:
         )
         self.store = BastionStore(db_path=db_path, agent_secret=agent_secret)
         self.audit = AuditLog(store=self.store)
-        self._pairing_code = os.environ.get("BASTION_PAIRING_CODE", "BSTN-4829-K7Q2")
+        self._pairing_code = os.environ.get("BASTION_PAIRING_CODE", "").strip()
+        if not self._pairing_code:
+            if self.mode == "live":
+                raise ValueError("BASTION_PAIRING_CODE is not set: a live box needs its own code")
+            self._pairing_code = SANDBOX_PAIRING_CODE
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
         self._pair_failures: list[datetime] = []
         self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
@@ -471,7 +478,7 @@ class BastionSimulator:
                     params={"app_id": app_id},
                     source="internal:wizard",
                 )
-                self.approve_action(prop.id)
+                self.approve_action(prop.id, from_wizard=True)
             else:
                 self.apps[app_id].enabled = enable
                 self.apps[app_id].status = AppStatus.RUNNING if enable else AppStatus.STOPPED
@@ -568,7 +575,13 @@ class BastionSimulator:
         double_confirmed: bool = False,
         device_public_key: str | None = None,
         signature: str | None = None,
+        from_wizard: bool = False,
     ) -> ActionProposal:
+        """Approve a queued proposal; a live box needs the signature of a paired device.
+
+        Only the setup wizard passes `from_wizard`, for the services just chosen. It is an
+        argument because the `source` stored with the proposal can be edited in the database.
+        """
         proposal, signed = self.store.load_signed_proposal(proposal_id)
         if not proposal:
             raise KeyError(f"Proposal not found: {proposal_id}")
@@ -580,9 +593,7 @@ class BastionSimulator:
         ed25519_keys = {
             d.public_key for d in self.paired_devices if ED25519_PUB_RE.match(d.public_key)
         }
-        must_verify = signature is not None or (
-            self.mode == "live" and proposal.source != "internal:wizard"
-        )
+        must_verify = signature is not None or (self.mode == "live" and not from_wizard)
         if must_verify:
             valid_key = bool(device_public_key and device_public_key in ed25519_keys)
             valid_sig = valid_key and verify_ed25519_approval(
