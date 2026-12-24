@@ -4,6 +4,16 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+Findings of an internal red-team review; details, limits and update steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md). Versions up to 1.6.0 are affected.
+- **Restarts without a signature (P1):** anyone on the network could queue `app.auto_heal`, the same restart that `app.restart` needs a signature for. Only the internal watchdog may now.
+- **One request broke the box for the app (P1):** action parameters that no JSON reply can carry were stored first, and `/api/state` and `/api/audit` then answered 500. They are refused with 400, and rows already stored no longer break those replies.
+- **Misleading approval cards (P1):** the desktop takes the title and tier of an action from its own catalogue instead of the box, always shows the action, and cannot approve an unknown one. The assistant's text is no longer the reason on the card.
+- **Unbounded requests (P2):** bodies stop at 64 KiB (413); each address gets 30 proposals or chats and 30 decisions a minute (429); the local model answers one question at a time.
+- **DNS rebinding (P2):** requests addressed to a public domain name get 400. A name of your own goes in `BASTION_ALLOWED_HOSTS`.
+- **Files written by root (P2):** the agent and the backup script no longer follow links left in the state folder; database dumps, restored files and service passwords are readable by root only.
+- **Signature exemption and demo code (P3):** a proposal's stored origin no longer replaces a signature, and a live box without `BASTION_PAIRING_CODE` refuses to start.
+
 ## [1.6.0] - 2026-12-24
 
 ### Changed

@@ -10,6 +10,10 @@
    - **Red (Ed25519 Device Signature + Double Confirmation):** Staged restore, device revocation, backup target change, factory reset *(native OS biometric prompt planned; Restic repository key lives in `/etc/bastion/restic.key`)*.
 4. **Zero-Knowledge Design:** Encryption keys and device credentials are generated locally on the appliance and never leave the user's home network.
 
+## Audits
+
+[`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) lists the findings of the latest internal review, their fixes and the known limits.
+
 ## Reporting a Vulnerability
 
 Please report security issues privately via GitHub Security Advisories on `dev-profectus/bastion-os` rather than opening public issues.
