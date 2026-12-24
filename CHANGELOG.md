@@ -6,6 +6,7 @@ All notable changes to BastionOS will be documented in this file.
 
 ### Security
 - **Edited queue rows were approved and signed again:** approving a pending proposal did not check its HMAC signature or its tier, so a row changed in the database (a factory reset relabelled as routine, a finished job put back to pending) was signed afresh and run by the agent. Approval now needs an intact row and the catalogue's tier.
+- **Two approvals at once ran the action twice:** approving and rejecting a proposal now take the engine lock.
 
 ### Fixed
 - **A damaged audit row stopped the core:** an unreadable tier, date or details made `bastion-core` fail at start-up. The row is now left out of the list and `GET /api/audit/verify` reports it.

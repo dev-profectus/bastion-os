@@ -7,7 +7,9 @@ import os
 import re
 import secrets
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +127,17 @@ AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
 class GuardrailError(ValueError):
     """Raised when an action violates closed-catalog or approval guardrails."""
+
+
+def _one_at_a_time[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Hold the engine lock: two requests must not both find the same proposal pending."""
+
+    @wraps(method)
+    def locked(*args: P.args, **kwargs: P.kwargs) -> R:
+        with args[0]._engine_lock:  # type: ignore[attr-defined]
+            return method(*args, **kwargs)
+
+    return locked
 
 
 class BastionSimulator:
@@ -527,6 +540,7 @@ class BastionSimulator:
             )
         return proposal
 
+    @_one_at_a_time
     def approve_action(
         self,
         proposal_id: str,
@@ -600,6 +614,7 @@ class BastionSimulator:
         )
         raise GuardrailError("Queued proposal failed its integrity check")
 
+    @_one_at_a_time
     def reject_action(self, proposal_id: str) -> ActionProposal:
         self._proposals = self.store.load_proposals()
         proposal = self._proposals.get(proposal_id)

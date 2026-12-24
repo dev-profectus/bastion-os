@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from bastion_core.app import create_app
 from bastion_core.crypto import approval_signing_message
+from bastion_core.simulator import GuardrailError
 
 
 class Box:
@@ -77,7 +80,7 @@ def test_a_red_action_relabelled_as_yellow_is_not_approved(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     "statement",
     [
-        "UPDATE action_queue SET params_json = '{\"app_id\":\"adguard\"}' WHERE id = ?",
+        'UPDATE action_queue SET params_json = \'{"app_id":"adguard"}\' WHERE id = ?',
         "UPDATE action_queue SET action = 'app.restart' WHERE id = ?",
         "UPDATE action_queue SET signature = 'f00d' WHERE id = ?",
     ],
@@ -113,9 +116,49 @@ def test_a_finished_job_put_back_to_pending_cannot_be_run_again(tmp_path: Path) 
 def test_sandbox_approvals_survive_a_restart_without_a_fixed_secret(tmp_path: Path) -> None:
     db = tmp_path / "q.db"
     first = TestClient(create_app(db_path=db, mode="sandbox"))
-    proposal = first.post("/api/actions/propose", json={"action": "app.disable",
-                          "params": {"app_id": "nextcloud"}}).json()["id"]
+    proposal = first.post(
+        "/api/actions/propose", json={"action": "app.disable", "params": {"app_id": "nextcloud"}}
+    ).json()["id"]
 
     second = TestClient(create_app(db_path=db, mode="sandbox"))
 
     assert second.post(f"/api/actions/{proposal}/approve", json={}).status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["live", "sandbox"])
+def test_two_approvals_at_once_run_the_action_once(tmp_path: Path, mode: str) -> None:
+    box = Box(tmp_path / "q.db", mode=mode)
+    engine = box.app.state.engine
+    proposal = box.propose("backup.change_target", {"target": "local"})
+    message = approval_signing_message(proposal, "backup.change_target", {"target": "local"})
+    signature = box.key.sign(message).hex()
+    read = engine.store.load_signed_proposal
+
+    def slow_read(proposal_id: str):
+        result = read(proposal_id)
+        time.sleep(0.2)  # long enough for the other request to read the same pending row
+        return result
+
+    engine.store.load_signed_proposal = slow_read
+    outcomes: list[str] = []
+
+    def approve() -> None:
+        try:
+            engine.approve_action(
+                proposal,
+                biometric_verified=True,
+                double_confirmed=True,
+                device_public_key=box.public,
+                signature=signature,
+            )
+            outcomes.append("run")
+        except GuardrailError:
+            outcomes.append("refused")
+
+    threads = [threading.Thread(target=approve) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(outcomes) == ["refused", "run"]
