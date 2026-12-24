@@ -306,12 +306,12 @@ class LocalAICopilot:
             if not isinstance(params, dict):
                 params = {}
             try:
+                # The reply stays in the chat. Whoever wrote the question steers its text, so it
+                # must not become the reason shown beside the button that signs the action.
                 proposal = self.engine.propose_action(
                     action=action_name,
                     params=params,
                     source=f"local_ai:{engine_used}",
-                    reason_pt=plan.reply_pt,
-                    reason_en=plan.reply_en,
                 )
             except GuardrailError:
                 # Layer 2 guardrail: LLM hallucinated an action outside closed catalog

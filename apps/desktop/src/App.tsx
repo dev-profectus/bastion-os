@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, discoverAppliances, getApiBase, getDeviceIdentity, openNativeExplorerFolder, saveAndOpenEmergencyKitPdf, setApiBase, type DiscoveredBox } from "./api";
+import { knownAction } from "./actions";
 import { copy } from "./i18n";
 import type {
   ActionProposal,
@@ -27,6 +28,10 @@ import type {
   Language,
   OllamaStatus,
 } from "./types";
+
+// Confirmations belong to exactly what was on screen: the same id with another action, or with
+// other parameters, has to be confirmed again.
+const confirmKey = (p: ActionProposal) => JSON.stringify([p.id, p.action, p.params]);
 
 type Tab = "home" | "ai" | "files" | "audit";
 
@@ -158,15 +163,17 @@ export default function App() {
 
   const handleApprove = async (p: ActionProposal) => {
     try {
-      const flags = redConfirm[p.id] || { bio: false, dbl: false };
+      const known = knownAction(p.action);
+      if (!known) return;
+      const flags = redConfirm[confirmKey(p)] || { bio: false, dbl: false };
       await api.approveAction(
         p.id,
         p.action,
         p.params,
-        p.tier === "red" ? flags.bio : false,
-        p.tier === "red" ? flags.dbl : false
+        known.tier === "red" ? flags.bio : false,
+        known.tier === "red" ? flags.dbl : false
       );
-      notify(lang === "pt" ? `Executado: ${p.title_pt}` : `Executed: ${p.title_en}`);
+      notify(lang === "pt" ? `Executado: ${known.pt}` : `Executed: ${known.en}`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed");
@@ -511,8 +518,9 @@ export default function App() {
               <ShieldAlert className="w-4 h-4" /> {t.pendingTitle}
             </h2>
             {state.pending_actions.map((p) => {
-              const isRed = p.tier === "red";
-              const flags = redConfirm[p.id] || { bio: false, dbl: false };
+              const known = knownAction(p.action);
+              const isRed = known?.tier !== "yellow";
+              const flags = redConfirm[confirmKey(p)] || { bio: false, dbl: false };
               return (
                 <div
                   key={p.id}
@@ -534,16 +542,13 @@ export default function App() {
                         {isRed ? "RED · CRITICO" : "YELLOW · 1-CLIQUE"}
                       </span>
                       <div className="font-semibold text-sm">
-                        {lang === "pt" ? p.title_pt : p.title_en}
+                        {known ? known[lang] : t.unknownAction}
                       </div>
-                      <p className="text-xs text-slate-300 mt-0.5">
-                        {lang === "pt" ? p.reason_pt : p.reason_en}
-                      </p>
-                      {Object.keys(p.params).length > 0 && (
-                        <code className="mt-1.5 inline-block rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                          {p.action} · {JSON.stringify(p.params)}
-                        </code>
-                      )}
+                      <code className="mt-1.5 inline-block rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                        {Object.keys(p.params).length > 0
+                          ? `${p.action} · ${JSON.stringify(p.params)}`
+                          : p.action}
+                      </code>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -552,21 +557,23 @@ export default function App() {
                       >
                         <XCircle className="w-3.5 h-3.5" /> {t.cancelBtn}
                       </button>
-                      <button
-                        onClick={() => void handleApprove(p)}
-                        disabled={isRed && !(flags.bio && flags.dbl)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-40 flex items-center gap-1 ${
-                          isRed
-                            ? "bg-rose-500 hover:bg-rose-400 text-white"
-                            : "bg-amber-400 hover:bg-amber-300 text-slate-950"
-                        }`}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {isRed ? t.confirmRedBtn : t.confirm1Click}
-                      </button>
+                      {known && (
+                        <button
+                          onClick={() => void handleApprove(p)}
+                          disabled={isRed && !(flags.bio && flags.dbl)}
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-40 flex items-center gap-1 ${
+                            isRed
+                              ? "bg-rose-500 hover:bg-rose-400 text-white"
+                              : "bg-amber-400 hover:bg-amber-300 text-slate-950"
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {isRed ? t.confirmRedBtn : t.confirm1Click}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  {isRed && (
+                  {known && isRed && (
                     <div className="mt-3 pt-3 border-t border-rose-500/20 space-y-1.5 text-xs text-rose-200">
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
@@ -575,7 +582,7 @@ export default function App() {
                           onChange={(e) =>
                             setRedConfirm((prev) => ({
                               ...prev,
-                              [p.id]: { ...flags, bio: e.target.checked },
+                              [confirmKey(p)]: { ...flags, bio: e.target.checked },
                             }))
                           }
                         />
@@ -588,7 +595,7 @@ export default function App() {
                           onChange={(e) =>
                             setRedConfirm((prev) => ({
                               ...prev,
-                              [p.id]: { ...flags, dbl: e.target.checked },
+                              [confirmKey(p)]: { ...flags, dbl: e.target.checked },
                             }))
                           }
                         />

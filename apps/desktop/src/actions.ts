@@ -1,0 +1,76 @@
+import type { ActionTier, Language } from "./types";
+
+/**
+ * The catalogue as this app knows it. The box answers over plain HTTP, so its titles, reasons
+ * and tiers are not evidence of what an approval signs: only the action and its parameters are.
+ * Kept equal to ACTION_CATALOG in bastion-core by `test_desktop_catalog.py`.
+ */
+const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> = {
+  "system.diagnose": {
+    tier: "green",
+    pt: "Verificar saúde da caixa",
+    en: "Run appliance health diagnostic",
+  },
+  "app.auto_heal": {
+    tier: "green",
+    pt: "Recuperação automática de serviço",
+    en: "Automatic service self-healing",
+  },
+  "app.enable": {
+    tier: "yellow",
+    pt: "Ativar aplicação certificada",
+    en: "Enable certified application",
+  },
+  "app.disable": {
+    tier: "yellow",
+    pt: "Desativar aplicação certificada",
+    en: "Disable certified application",
+  },
+  "app.restart": { tier: "yellow", pt: "Reiniciar aplicação", en: "Restart application" },
+  "app.update": {
+    tier: "yellow",
+    pt: "Atualizar aplicação (com rollback automático)",
+    en: "Update application (with automatic rollback)",
+  },
+  "shield.pause": {
+    tier: "yellow",
+    pt: "Pausar Escudo da Rede temporariamente",
+    en: "Temporarily pause Home Shield",
+  },
+  "shield.resume": { tier: "yellow", pt: "Retomar Escudo da Rede", en: "Resume Home Shield" },
+  "shield.allow_domain": {
+    tier: "yellow",
+    pt: "Permitir site no Escudo da Rede",
+    en: "Allow website in Home Shield",
+  },
+  "backup.run_now": {
+    tier: "yellow",
+    pt: "Executar cópia de segurança encriptada agora",
+    en: "Run encrypted backup now",
+  },
+  "backup.change_target": {
+    tier: "red",
+    pt: "Alterar destino das cópias de segurança",
+    en: "Change backup destination",
+  },
+  "backup.restore": {
+    tier: "red",
+    pt: "Restaurar cópia de segurança (sobrescreve dados)",
+    en: "Restore backup snapshot (overwrites data)",
+  },
+  "device.revoke": {
+    tier: "red",
+    pt: "Revogar acesso de computador emparelhado",
+    en: "Revoke paired computer access",
+  },
+  "system.factory_reset": {
+    tier: "red",
+    pt: "Repor caixa de fábrica",
+    en: "Factory reset appliance",
+  },
+};
+
+/** The catalogued action, or null for a name this app does not know and must not sign. */
+export function knownAction(action: string) {
+  return Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : null;
+}
