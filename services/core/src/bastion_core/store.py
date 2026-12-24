@@ -191,25 +191,31 @@ class BastionStore:
             return self._load_audit_unlocked()
 
     def _load_audit_unlocked(self) -> list[AuditEvent]:
-        rows = self._conn.execute("SELECT * FROM audit_log ORDER BY seq ASC").fetchall()
         events: list[AuditEvent] = []
-        for r in rows:
-            events.append(
-                AuditEvent(
-                    seq=int(r["seq"]),
-                    timestamp=datetime.fromisoformat(str(r["timestamp"])),
-                    actor=str(r["actor"]),
-                    action=str(r["action"]),
-                    tier=ActionTier(str(r["tier"])),
-                    status=str(r["status"]),
-                    summary_pt=str(r["summary_pt"]),
-                    summary_en=str(r["summary_en"]),
-                    details=json.loads(str(r["details_json"])),
-                    prev_hash=str(r["prev_hash"]),
-                    entry_hash=str(r["entry_hash"]),
-                )
-            )
+        for r in self.read_audit_rows():
+            try:
+                events.append(self._event_from_row(r))
+            except (TypeError, ValueError, RecursionError):
+                # A damaged row must not stop the core from starting: the verifier reads the
+                # stored rows itself and reports it.
+                logger.warning("skipping unreadable audit_log row %s", r["seq"])
         return events
+
+    @staticmethod
+    def _event_from_row(r: dict[str, Any]) -> AuditEvent:
+        return AuditEvent(
+            seq=int(r["seq"]),
+            timestamp=datetime.fromisoformat(str(r["timestamp"])),
+            actor=str(r["actor"]),
+            action=str(r["action"]),
+            tier=ActionTier(str(r["tier"])),
+            status=str(r["status"]),
+            summary_pt=str(r["summary_pt"]),
+            summary_en=str(r["summary_en"]),
+            details=json.loads(str(r["details_json"])),
+            prev_hash=str(r["prev_hash"]),
+            entry_hash=str(r["entry_hash"]),
+        )
 
     def audit_tail(self) -> tuple[int, str] | None:
         """Sequence number and hash of the newest stored entry, whatever state it is in."""

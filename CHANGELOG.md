@@ -5,6 +5,7 @@ All notable changes to BastionOS will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **A damaged audit row stopped the core:** an unreadable tier, date or details made `bastion-core` fail at start-up. The row is now left out of the list and `GET /api/audit/verify` reports it.
 - **Audit log after a removed row:** with an earlier entry deleted from the database, every later action failed on a duplicate sequence number. New entries now follow the newest stored one, and verification still reports the gap.
 
 ## [1.5.0] - 2026-12-18

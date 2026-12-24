@@ -5,6 +5,10 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+from fastapi.testclient import TestClient
+
+from bastion_core.app import create_app
 from bastion_core.audit import AuditLog
 from bastion_core.models import ActionTier
 from bastion_core.store import BastionStore
@@ -44,3 +48,35 @@ def test_recording_continues_after_an_earlier_row_was_deleted(tmp_path: Path) ->
     report = log.verify_persisted()
     assert (report.valid, report.broken_at) == (False, 3)
     assert [e.seq for e in log.list_events()] == [5, 4, 3, 1]
+
+
+@pytest.mark.parametrize(
+    "column, value",
+    [
+        ("tier", "purple"),
+        ("timestamp", "yesterday"),
+        ("details_json", "{not json"),
+        ("details_json", "[1, 2]"),
+        ("actor", b"\xff\xfe"),
+    ],
+)
+def test_a_damaged_row_is_reported_and_does_not_stop_the_core(
+    tmp_path: Path, column: str, value: object
+) -> None:
+    db = tmp_path / "audit.db"
+    _record(_log(db), 3)
+    text = "CAST(? AS TEXT)" if isinstance(value, bytes) else "?"
+    _sql(db, f"UPDATE audit_log SET {column} = {text} WHERE seq = 3", value)
+
+    app = create_app(db_path=db, agent_secret="test-only")
+
+    client = TestClient(app)
+    assert client.get("/api/audit/verify").json() == {
+        "valid": False,
+        "entries_checked": 3,
+        "broken_at": 3,
+        "head_hash": None,
+    }
+    assert client.get("/api/audit").json()["chain_valid"] is False
+    app.state.engine.propose_action(action="system.diagnose")
+    assert client.get("/api/audit/verify").json()["broken_at"] == 3
