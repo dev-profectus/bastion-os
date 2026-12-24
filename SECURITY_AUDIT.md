@@ -4,7 +4,7 @@ Internal red-team review of `bastion-core`, `bastion-agent`, the deployment scri
 version 1.6.0. It looked for authentication and authorization bypasses, injection, path traversal, race conditions,
 denial of service, leaks in errors and logs, and flaws in the signed queue and the audit chain.
 
-**Versions up to and including 1.6.0 are affected by every finding below.** All of them are fixed on `main`, each with a
+**Versions up to and including 1.6.0 are affected by every finding below.** All of them are fixed in 1.6.1, each with a
 test that fails without the fix. The first two can be used by any device on the same network, without credentials.
 
 | Id | Severity | Finding | Fix |
@@ -88,5 +88,5 @@ These need a change of protocol and are not fixed:
 
 1. Update the checkout and run the provisioner again: it installs the new backup scripts and closes the applications folder.
 2. Restart `bastion-agent` and `bastion-core`, then run one backup, which closes the folder of the earlier dumps.
-3. Install the new desktop app: B3 is fixed there.
+3. Install the desktop app 1.6.1 on every paired computer: B3 is fixed there.
 4. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`.

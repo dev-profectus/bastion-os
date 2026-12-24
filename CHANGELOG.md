@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-24
+
 ### Security
 Findings of an internal red-team review; details, limits and update steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md). Versions up to 1.6.0 are affected.
 - **Restarts without a signature (P1):** anyone on the network could queue `app.auto_heal`, the same restart that `app.restart` needs a signature for. Only the internal watchdog may now.
