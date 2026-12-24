@@ -90,6 +90,7 @@ Open the `Bastion` desktop app on any PC in the same LAN — it automatically di
 - [x] **`v1.3.0`** — Audit chain export (`GET /api/audit/export`, JSON/CSV) and certified stacks with CPU limits and log rotation, aligned with `compose-guard` 1.3.0 (CG021–CG023).
 - [x] **`v1.4.0`** — Read-only Prometheus metrics (`GET /api/metrics`) and certified stacks with `noexec,nosuid` `tmpfs` mounts, aligned with `compose-guard` 1.4.0 (CG024–CG025).
 - [x] **`v1.5.0`** — Honest live telemetry (no invented RAM, disk or SMART/RAID health; `waiting` until the first agent snapshot), recovery from corrupt queue rows and interrupted jobs, security headers on every API response, and certified stacks gated by `compose-guard` 1.5.0 (CG026–CG027).
+- [x] **`v1.6.0`** — Approvals only of an unaltered queued action and never twice, backups and restores no longer cut at 180 s, database dumps written atomically, and certified stacks checked with `compose-guard` 1.6.0 (CG001–CG033).
 
 ## License
 

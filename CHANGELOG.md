@@ -4,6 +4,11 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-24
+
+### Changed
+- The certified stacks, the CI gate and the provisioner use `compose-guard` 1.6.0 (33 rules).
+
 ### Security
 - **Edited queue rows were approved and signed again:** approving a pending proposal did not check its HMAC signature or its tier, so a row changed in the database (a factory reset relabelled as routine, a finished job put back to pending) was signed afresh and run by the agent. Approval now needs an intact row and the catalogue's tier.
 - **Two approvals at once ran the action twice:** approving and rejecting a proposal now take the engine lock.
