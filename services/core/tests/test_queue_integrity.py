@@ -1,0 +1,121 @@
+"""Only a proposal the core itself wrote may be approved, and only once."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi.testclient import TestClient
+
+from bastion_core.app import create_app
+from bastion_core.crypto import approval_signing_message
+
+
+class Box:
+    """A live box with one paired device that signs approvals."""
+
+    def __init__(self, db: Path, mode: str = "live") -> None:
+        self.db = db
+        self.app = create_app(db_path=db, mode=mode, agent_secret="queue-test-secret")
+        self.client = TestClient(self.app)
+        self.key = Ed25519PrivateKey.generate()
+        raw = self.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+        self.public = f"ed25519:{raw}"
+        paired = self.client.post(
+            "/api/wizard/pair",
+            json={
+                "pairing_code": "BSTN-4829-K7Q2",
+                "device_name": "DESKTOP",
+                "device_public_key": self.public,
+            },
+        )
+        assert paired.status_code == 200
+
+    def propose(self, action: str, params: dict | None = None) -> str:
+        reply = self.client.post("/api/actions/propose", json={"action": action, "params": params})
+        return reply.json()["id"]
+
+    def approve(self, proposal_id: str, action: str, params: dict | None = None, **extra):
+        message = approval_signing_message(proposal_id, action, params or {})
+        return self.client.post(
+            f"/api/actions/{proposal_id}/approve",
+            json={
+                "device_public_key": self.public,
+                "signature": self.key.sign(message).hex(),
+                **extra,
+            },
+        )
+
+    def sql(self, statement: str, *values: object) -> None:
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.execute(statement, values)
+        conn.close()
+
+    def stored_status(self, proposal_id: str) -> str:
+        conn = sqlite3.connect(self.db)
+        row = conn.execute("SELECT status FROM action_queue WHERE id = ?", (proposal_id,))
+        value = row.fetchone()[0]
+        conn.close()
+        return value
+
+
+def test_a_red_action_relabelled_as_yellow_is_not_approved(tmp_path: Path) -> None:
+    box = Box(tmp_path / "q.db")
+    proposal = box.propose("system.factory_reset", {})
+    box.sql("UPDATE action_queue SET tier = 'yellow' WHERE id = ?", proposal)
+
+    # No biometric and no double confirmation: what a yellow action would need.
+    assert box.approve(proposal, "system.factory_reset", {}).status_code == 403
+    assert box.stored_status(proposal) == "pending"
+    assert box.client.get("/api/state").json()["paired"] is True
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE action_queue SET params_json = '{\"app_id\":\"adguard\"}' WHERE id = ?",
+        "UPDATE action_queue SET action = 'app.restart' WHERE id = ?",
+        "UPDATE action_queue SET signature = 'f00d' WHERE id = ?",
+    ],
+)
+def test_an_edited_pending_row_is_not_signed_over_by_an_approval(
+    tmp_path: Path, statement: str
+) -> None:
+    box = Box(tmp_path / "q.db")
+    proposal = box.propose("app.disable", {"app_id": "nextcloud"})
+    box.sql(statement, proposal)
+    row = box.client.get("/api/queue").json()["items"][0]
+    assert row["signature_valid"] is False
+
+    # The device signs what it is now shown: the signature alone would pass.
+    shown = box.app.state.engine.store.load_proposals()[proposal]
+    reply = box.approve(proposal, shown.action, shown.params)
+
+    assert reply.status_code == 403
+    assert box.stored_status(proposal) == "pending"
+    assert box.client.get("/api/audit/verify").json()["valid"] is True
+
+
+def test_a_finished_job_put_back_to_pending_cannot_be_run_again(tmp_path: Path) -> None:
+    box = Box(tmp_path / "q.db")
+    proposal = box.propose("backup.run_now", {})
+    assert box.approve(proposal, "backup.run_now").status_code == 200
+    box.sql("UPDATE action_queue SET status = 'pending' WHERE id = ?", proposal)
+
+    assert box.approve(proposal, "backup.run_now").status_code == 403
+    assert box.stored_status(proposal) == "pending"
+
+
+def test_sandbox_approvals_survive_a_restart_without_a_fixed_secret(tmp_path: Path) -> None:
+    db = tmp_path / "q.db"
+    first = TestClient(create_app(db_path=db, mode="sandbox"))
+    proposal = first.post("/api/actions/propose", json={"action": "app.disable",
+                          "params": {"app_id": "nextcloud"}}).json()["id"]
+
+    second = TestClient(create_app(db_path=db, mode="sandbox"))
+
+    assert second.post(f"/api/actions/{proposal}/approve", json={}).status_code == 200

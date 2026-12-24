@@ -313,6 +313,20 @@ class BastionStore:
             out.append(item)
         return out
 
+    def load_signed_proposal(self, proposal_id: str) -> tuple[ActionProposal | None, bool]:
+        """One proposal and whether its stored signature holds, both from the same read."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM action_queue WHERE id = ?", (proposal_id,)
+            ).fetchone()
+        if row is None:
+            return None, False
+        try:
+            proposal = self._proposal_from_row(row)
+        except (TypeError, ValueError, RecursionError):
+            return None, False
+        return proposal, self.verify_action_signature(dict(row))
+
     def load_proposals(self) -> dict[str, ActionProposal]:
         with self._lock:
             return self._load_proposals_unlocked()

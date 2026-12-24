@@ -536,12 +536,13 @@ class BastionSimulator:
         device_public_key: str | None = None,
         signature: str | None = None,
     ) -> ActionProposal:
-        self._proposals = self.store.load_proposals()
-        proposal = self._proposals.get(proposal_id)
+        proposal, signed = self.store.load_signed_proposal(proposal_id)
         if not proposal:
             raise KeyError(f"Proposal not found: {proposal_id}")
         if proposal.status != ActionStatus.PENDING:
             raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
+        self._require_intact(proposal, signed=signed)
+        self._proposals[proposal_id] = proposal
 
         ed25519_keys = {
             d.public_key for d in self.paired_devices if ED25519_PUB_RE.match(d.public_key)
@@ -577,6 +578,27 @@ class BastionSimulator:
 
         self._dispatch_or_execute(proposal, actor="human_approved")
         return proposal
+
+    def _require_intact(self, proposal: ActionProposal, *, signed: bool) -> None:
+        """Refuse a queued row that was edited: approving it would sign the edit.
+
+        The tier decides which confirmations are asked for, so it has to be the catalogue's.
+        In sandbox nothing consumes the queue, and without a fixed agent secret the
+        signatures do not survive a restart, so only a live box checks them.
+        """
+        catalogued = ACTION_CATALOG.get(proposal.action)
+        if catalogued and catalogued[0] == proposal.tier and (signed or self.mode != "live"):
+            return
+        self.audit.record(
+            actor="unauthenticated",
+            action=proposal.action,
+            tier=ActionTier.RED,
+            status="blocked",
+            summary_pt="Aprovacao bloqueada: a proposta em fila foi alterada.",
+            summary_en="Approval blocked: the queued proposal was altered.",
+            details={"proposal_id": proposal.id},
+        )
+        raise GuardrailError("Queued proposal failed its integrity check")
 
     def reject_action(self, proposal_id: str) -> ActionProposal:
         self._proposals = self.store.load_proposals()
