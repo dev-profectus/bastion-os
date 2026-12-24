@@ -67,13 +67,29 @@ CommandRunner = Callable[[list[str], Path | None], CommandResult]
 AdGuardClient = Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any]]]
 
 
+# A first backup, a restore and an image pull move gigabytes: cutting them at the limit of an
+# ordinary command failed them half way, and an update then rolled back.
+COMMAND_TIMEOUT = 180
+PULL_TIMEOUT = 30 * 60
+BACKUP_TIMEOUT = 6 * 3600
+BACKUP_SCRIPTS = ("bastion-backup.sh", "bastion-restore.sh")
+
+
+def command_timeout(cmd: list[str]) -> int:
+    if cmd[0].endswith(BACKUP_SCRIPTS):
+        return BACKUP_TIMEOUT
+    if cmd[:3] == ["docker", "compose", "pull"]:
+        return PULL_TIMEOUT
+    return COMMAND_TIMEOUT
+
+
 def default_runner(cmd: list[str], cwd: Path | None = None) -> CommandResult:
     proc = subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=command_timeout(cmd),
         check=False,
     )
     return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
