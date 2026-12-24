@@ -111,6 +111,11 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     ),
 }
 
+# Green, so it runs without approval, yet it restarts a service just like app.restart: only the
+# core's own bounded watchdog may ask for it.
+WATCHDOG_SOURCE = "deterministic_watchdog"
+WATCHDOG_ACTIONS = frozenset({"app.auto_heal"})
+
 ED25519_PUB_RE = re.compile(r"^ed25519:[0-9a-fA-F]{64}$")
 CORE_STATE_ACTIONS = {"device.revoke", "backup.change_target"}
 DOMAIN_RE = re.compile(
@@ -509,6 +514,16 @@ class BastionSimulator:
                 summary_en=f"Blocked action outside closed catalog: {action}",
             )
             raise GuardrailError(f"Action '{action}' is not in the closed certified catalog")
+        if action in WATCHDOG_ACTIONS and source != WATCHDOG_SOURCE:
+            self.audit.record(
+                actor=source,
+                action=action,
+                tier=ActionTier.RED,
+                status="blocked",
+                summary_pt=f"Acao reservada ao vigilante interno bloqueada: {action}",
+                summary_en=f"Blocked action reserved for the internal watchdog: {action}",
+            )
+            raise GuardrailError(f"Action '{action}' is reserved for the internal watchdog")
 
         tier, title_pt, title_en = ACTION_CATALOG[action]
         proposal = ActionProposal(
@@ -842,7 +857,7 @@ class BastionSimulator:
             proposal = self.propose_action(
                 action="app.auto_heal",
                 params={"app_id": app_id},
-                source="deterministic_watchdog",
+                source=WATCHDOG_SOURCE,
                 reason_pt=f"Servico {app_id} recuperado automaticamente.",
                 reason_en=f"Service {app_id} automatically recovered.",
             )

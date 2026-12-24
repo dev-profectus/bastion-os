@@ -10,7 +10,12 @@ import httpx
 from pydantic import BaseModel, Field
 
 from bastion_core.models import ActionProposal, ActionTier, Language
-from bastion_core.simulator import ACTION_CATALOG, BastionSimulator, GuardrailError
+from bastion_core.simulator import (
+    ACTION_CATALOG,
+    WATCHDOG_ACTIONS,
+    BastionSimulator,
+    GuardrailError,
+)
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
@@ -102,7 +107,7 @@ class LocalAICopilot:
 
     def _build_system_prompt(self) -> str:
         state = self.engine.get_state()
-        allowed = ", ".join(sorted(ACTION_CATALOG.keys()))
+        allowed = ", ".join(sorted(ACTION_CATALOG.keys() - WATCHDOG_ACTIONS))
         summary = {
             "box_name": state.box_name,
             "ram_used_mb": state.hardware.ram_used_mb,
