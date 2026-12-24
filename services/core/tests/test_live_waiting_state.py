@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -68,7 +69,9 @@ def _assert_waiting(client: TestClient) -> dict:
     for app in state["apps"].values():
         assert app["ram_mb"] == 0
         assert set(app["extra"]) <= {"explorer_path", "paused_until", "allowed_domains"}
-    body = json.dumps(state)
+    # The box fingerprint and the timestamps differ on every run and can spell any short number.
+    figures = {key: value for key, value in state.items() if key != "box_fingerprint"}
+    body = re.sub(r"\d{4}-\d\d-\d\dT[\d:.+Z-]+", "", json.dumps(figures))
     for marker in SANDBOX_MARKERS:
         assert marker not in body
     return state
