@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -249,7 +250,15 @@ def write_snapshot_atomic(
         apps_root=apps_root,
         state_dir=snapshot_path.parent,
     )
-    tmp_path = snapshot_path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(snap, indent=2), encoding="utf-8")
-    os.replace(tmp_path, snapshot_path)
+    # The core can write to this folder and the agent is root, so a fixed temporary name could be
+    # a link to any file. mkstemp only ever creates, and the rest goes through its descriptor.
+    fd, tmp_name = tempfile.mkstemp(prefix=".snapshot-", dir=snapshot_path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            os.fchmod(tmp.fileno(), 0o644)
+            json.dump(snap, tmp, indent=2)
+        os.replace(tmp_name, snapshot_path)
+    except BaseException:
+        os.unlink(tmp_name)
+        raise
     return snap

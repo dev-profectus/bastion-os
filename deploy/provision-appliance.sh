@@ -25,6 +25,8 @@ mkdir -p "$STATE_DIR" "$ETC_DIR" "$APPS_DIR"
 chown root:bastion "$STATE_DIR" "$ETC_DIR"
 chmod 0775 "$STATE_DIR"
 chmod 0750 "$ETC_DIR"
+# Holds the database passwords, which the containers read through their own mounts.
+chmod 0700 "$APPS_DIR"
 
 echo "[3/6] Generating unique factory pairing code and HMAC agent secret..."
 if [[ ! -f "$ETC_DIR/agent.key" ]]; then

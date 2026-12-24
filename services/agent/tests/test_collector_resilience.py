@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -75,3 +76,29 @@ def test_snapshot_is_written_while_docker_hangs(
     snap = json.loads(target.read_text(encoding="utf-8"))
     assert "hardware" in snap
     assert not (tmp_path / "state" / "snapshot.json.tmp").exists()
+
+
+def test_the_snapshot_does_not_write_through_a_path_the_core_controls(tmp_path: Path) -> None:
+    # The state folder belongs to the core's group, and the agent writes there as root.
+    target = tmp_path / "snapshot.json"
+    planted = tmp_path / "snapshot.json.tmp"
+    planted.write_text("planted", encoding="utf-8")
+
+    collector.write_snapshot_atomic(target, tmp_path, apps_root=tmp_path / "apps")
+
+    assert planted.read_text(encoding="utf-8") == "planted"
+    assert "hardware" in json.loads(target.read_text(encoding="utf-8"))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["snapshot.json", "snapshot.json.tmp"]
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_snapshot_that_cannot_be_moved_leaves_nothing_behind(tmp_path: Path) -> None:
+    (tmp_path / "snapshot.json").mkdir()
+
+    with pytest.raises(OSError):
+        collector.write_snapshot_atomic(
+            tmp_path / "snapshot.json", tmp_path, apps_root=tmp_path / "apps"
+        )
+
+    assert [p.name for p in tmp_path.iterdir()] == ["snapshot.json"]
