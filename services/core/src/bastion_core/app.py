@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -12,6 +12,7 @@ from bastion_core import __version__
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
 from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
+from bastion_core.limits import BodyLimit, RequestLimiter
 from bastion_core.models import (
     ActionProposal,
     ApplianceState,
@@ -63,6 +64,8 @@ def create_app(
         version=__version__,
         description="Unprivileged appliance control plane with 3-tier guardrails and local AI.",
     )
+    # Innermost, so its 413 still goes out with the CORS and security headers.
+    api.add_middleware(BodyLimit)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -97,10 +100,14 @@ def create_app(
     copilot = LocalAICopilot(engine, ollama_url=ollama_url, model=ollama_model)
     api.state.engine = engine
     api.state.copilot = copilot
+    # Neither asking nor a refused approval needs a signature, and both write to the database.
+    # Two limits, so a flood of proposals does not stop the owner from deciding.
+    asking = [Depends(RequestLimiter())]
+    deciding = [Depends(RequestLimiter())]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
-    def health() -> dict[str, str]:
+    async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "mode": engine.mode}
 
     @api.get("/api/metrics")
@@ -202,7 +209,7 @@ def create_app(
             headers={"Content-Disposition": 'attachment; filename="BastionOS-Emergency-Kit.pdf"'},
         )
 
-    @api.post("/api/actions/propose", response_model=ActionProposal)
+    @api.post("/api/actions/propose", response_model=ActionProposal, dependencies=asking)
     def propose_action(req: ProposeActionRequest) -> ActionProposal:
         safe_source = req.source if req.source in {"user", "ui"} else "user"
         try:
@@ -216,7 +223,11 @@ def create_app(
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @api.post("/api/actions/{proposal_id}/approve", response_model=ActionProposal)
+    @api.post(
+        "/api/actions/{proposal_id}/approve",
+        response_model=ActionProposal,
+        dependencies=deciding,
+    )
     def approve_action(proposal_id: str, req: ApproveActionRequest) -> ActionProposal:
         try:
             return engine.approve_action(
@@ -231,7 +242,11 @@ def create_app(
         except GuardrailError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    @api.post("/api/actions/{proposal_id}/reject", response_model=ActionProposal)
+    @api.post(
+        "/api/actions/{proposal_id}/reject",
+        response_model=ActionProposal,
+        dependencies=deciding,
+    )
     def reject_action(proposal_id: str) -> ActionProposal:
         try:
             return engine.reject_action(proposal_id)
@@ -318,7 +333,7 @@ def create_app(
     def ai_status() -> OllamaStatus:
         return copilot.status()
 
-    @api.post("/api/ai/chat", response_model=ChatResponse)
+    @api.post("/api/ai/chat", response_model=ChatResponse, dependencies=asking)
     def ai_chat(req: ChatRequest) -> ChatResponse:
         return copilot.chat(req)
 

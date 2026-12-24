@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from typing import Any
 
@@ -77,6 +78,8 @@ class LocalAICopilot:
         self.timeout_seconds = timeout_seconds
         self.engine.hardware.ollama_model = self.model
         self._status_cache: tuple[float, OllamaStatus] | None = None
+        # One question at a time: each holds a worker thread for up to the model's timeout.
+        self._model_slot = threading.Lock()
 
     def status(self, *, force: bool = False) -> OllamaStatus:
         now = time.monotonic()
@@ -281,8 +284,11 @@ class LocalAICopilot:
 
         plan: LLMPlanOutput | None = None
         engine_used = "deterministic_fallback"
-        if req.prefer_ollama:
-            plan = self._call_ollama(req.message)
+        if req.prefer_ollama and self._model_slot.acquire(blocking=False):
+            try:
+                plan = self._call_ollama(req.message)
+            finally:
+                self._model_slot.release()
             if plan is not None:
                 engine_used = "ollama"
 

@@ -220,7 +220,8 @@ class EmergencyKitRequest(BaseModel):
 
 
 class ProposeActionRequest(BaseModel):
-    action: str
+    # An unknown name is written to the audit log as given.
+    action: str = Field(max_length=64)
     params: dict[str, Any] = Field(default_factory=dict)
     source: str = "user"
     reason_pt: str | None = None

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -10,8 +12,10 @@ from fastapi.testclient import TestClient
 
 from bastion_core.ai_copilot import LLMPlanOutput
 from bastion_core.app import create_app
+from bastion_core.limits import RequestLimiter
 
 JSON = {"content-type": "application/json"}
+CHAT = {"message": "ajuda"}
 
 
 def live_app(db: str | Path = ":memory:"):
@@ -109,3 +113,96 @@ def test_a_box_already_poisoned_answers_again(params: str, tmp_path: Path) -> No
     assert [p["id"] for p in client.get("/api/state").json()["pending_actions"]] == [good.id]
     assert client.get("/api/audit").json()["chain_valid"] is True
     assert client.get("/api/audit/export").json()["entries_checked"] == 3
+
+
+def restart(client: TestClient):
+    return client.post(
+        "/api/actions/propose", json={"action": "app.restart", "params": {"app_id": "adguard"}}
+    )
+
+
+def test_a_large_body_is_refused_with_or_without_its_length() -> None:
+    client = client_of(live_app())
+    body = json.dumps({"action": "app.restart", "params": {"app_id": "a" * 70_000}}).encode()
+
+    declared = client.post("/api/actions/propose", content=body, headers=JSON)
+    chunked = client.post(
+        "/api/actions/propose", content=iter([body[:40_000], body[40_000:]]), headers=JSON
+    )
+
+    assert (declared.status_code, chunked.status_code) == (413, 413)
+    assert declared.headers["cache-control"] == chunked.headers["cache-control"] == "no-store"
+
+
+def test_proposals_and_chats_share_a_limit_per_minute() -> None:
+    app = live_app()
+    client = client_of(app)
+
+    codes = [restart(client).status_code for _ in range(29)]
+    codes.append(client.post("/api/ai/chat", json={"message": "restart"}).status_code)
+    late = [restart(client), client.post("/api/ai/chat", json={"message": "restart"})]
+
+    assert set(codes) == {200}
+    assert [r.status_code for r in late] == [429, 429]
+    assert int(late[0].headers["retry-after"]) >= 1
+    assert len(app.state.engine.store.list_queue(limit=500)) == 30
+    # Reading and deciding are not held up by whoever used the proposals up.
+    pending = client.get("/api/state").json()["pending_actions"]
+    assert client.post(f"/api/actions/{pending[0]['id']}/reject").status_code == 200
+
+
+def test_unsigned_approvals_are_limited_because_each_one_is_audited() -> None:
+    client = client_of(live_app())
+    proposal = restart(client).json()["id"]
+
+    url = f"/api/actions/{proposal}/approve"
+
+    codes = [client.post(url, json={}).status_code for _ in range(31)]
+
+    assert codes == [403] * 30 + [429]
+
+
+def test_the_limit_is_per_device_and_forgets_old_requests() -> None:
+    clock = [0.0]
+    limiter = RequestLimiter(limit=2, window=60.0, max_clients=2, clock=lambda: clock[0])
+
+    assert [limiter.wait("a"), limiter.wait("a")] == [0, 0]
+    assert limiter.wait("a") == 60
+    assert limiter.wait("b") == 0
+    clock[0] = 61.0
+    assert limiter.wait("a") == 0
+    for client in "cdefg":
+        limiter.wait(client)
+    assert len(limiter._seen) <= 2
+
+
+def test_a_busy_model_does_not_hold_up_the_box(monkeypatch) -> None:
+    app = live_app()
+    client = client_of(app)
+    started, release = threading.Event(), threading.Event()
+    asked: list[str] = []
+
+    def slow_model(message: str) -> None:
+        asked.append(message)
+        started.set()
+        release.wait(2)
+
+    monkeypatch.setattr(app.state.copilot, "_call_ollama", slow_model)
+    first = threading.Thread(target=client.post, args=("/api/ai/chat",), kwargs={"json": CHAT})
+    first.start()
+    try:
+        assert started.wait(5)
+        second = client.post("/api/ai/chat", json=CHAT)
+        assert second.json()["engine_used"] == "deterministic_fallback"
+        assert len(asked) == 1
+    finally:
+        release.set()
+        first.join()
+    # The model is free again for the next question.
+    client.post("/api/ai/chat", json=CHAT)
+    assert len(asked) == 2
+
+
+def test_health_does_not_wait_for_a_worker_thread() -> None:
+    route = next(r for r in live_app().routes if getattr(r, "path", "") == "/api/health")
+    assert inspect.iscoroutinefunction(route.endpoint)
