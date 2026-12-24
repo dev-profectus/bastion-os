@@ -35,6 +35,7 @@ from bastion_core.models import (
     WizardCompleteRequest,
     WizardPairRequest,
     WizardPairResponse,
+    params_problem,
 )
 from bastion_core.store import BastionStore
 
@@ -524,6 +525,9 @@ class BastionSimulator:
                 summary_en=f"Blocked action reserved for the internal watchdog: {action}",
             )
             raise GuardrailError(f"Action '{action}' is reserved for the internal watchdog")
+        problem = params_problem(params or {})
+        if problem:
+            raise GuardrailError(problem)
 
         tier, title_pt, title_en = ACTION_CATALOG[action]
         proposal = ActionProposal(

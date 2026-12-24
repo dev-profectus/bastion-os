@@ -12,7 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from bastion_core.models import ActionProposal, ActionStatus, ActionTier, AuditEvent
+from bastion_core.models import (
+    ActionProposal,
+    ActionStatus,
+    ActionTier,
+    AuditEvent,
+    params_problem,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -345,12 +351,16 @@ class BastionStore:
 
     @staticmethod
     def _proposal_from_row(r: sqlite3.Row) -> ActionProposal:
+        params = json.loads(str(r["params_json"]))
+        # Stored by a version that did not check them: one such row broke GET /api/state.
+        if not isinstance(params, dict) or params_problem(params):
+            raise ValueError("unsafe action parameters")
         return ActionProposal(
             id=str(r["id"]),
             action=str(r["action"]),
             tier=ActionTier(str(r["tier"])),
             status=ActionStatus(str(r["status"])),
-            params=json.loads(str(r["params_json"])),
+            params=params,
             source=str(r["source"]),
             title_pt=str(r["title_pt"]),
             title_en=str(r["title_en"]),

@@ -39,13 +39,20 @@ def _reject_constant(name: str) -> None:
     raise ValueError(f"Non-standard JSON constant: {name}")
 
 
+def safe_details(details: Any) -> Any:
+    """The details as given; ValueError or RecursionError if a JSON reply cannot carry them."""
+    json.dumps(details, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return details
+
+
 def json_entry(row: dict[str, Any]) -> dict[str, Any]:
     """One entry with ``details`` parsed; unreadable details stay as the stored text."""
     entry = {column: _plain(row[column]) for column in COLUMNS if column != "details_json"}
     try:
-        details = json.loads(row["details_json"], parse_constant=_reject_constant)
-        json.dumps(details, allow_nan=False)  # rejects 1e999 and nesting too deep to emit
-        entry["details"] = details
+        # Rejects 1e999, lone surrogates and nesting too deep to emit.
+        entry["details"] = safe_details(
+            json.loads(row["details_json"], parse_constant=_reject_constant)
+        )
     except (TypeError, ValueError, RecursionError):
         entry["details"] = None
         entry["details_json"] = _plain(row["details_json"])

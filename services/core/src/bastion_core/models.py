@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -104,6 +105,26 @@ class BackupState(BaseModel):
     last_status: str = "never"
     encrypted_aes256: bool = True
     snapshots_count: int = 0
+
+
+MAX_PARAMS_BYTES = 1024
+
+
+def params_problem(params: dict[str, Any]) -> str | None:
+    """Why these action parameters are refused, or None when they are fine.
+
+    Every catalogued action takes a few plain values. Anything else (deep nesting, text that is
+    not valid Unicode, megabytes) was stored first and then broke every reply that carried it.
+    """
+    if not all(v is None or isinstance(v, str | int | float) for v in params.values()):
+        return "Action parameters must be plain values"
+    try:
+        encoded = json.dumps(params, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except ValueError:  # NaN, Infinity or a lone surrogate
+        return "Action parameters must be finite numbers and valid text"
+    if len(encoded) > MAX_PARAMS_BYTES:
+        return f"Action parameters are over {MAX_PARAMS_BYTES} bytes"
+    return None
 
 
 class ActionProposal(BaseModel):

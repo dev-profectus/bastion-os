@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from bastion_core import __version__
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
-from bastion_core.audit_export import json_entry, to_csv
+from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.models import (
     ActionProposal,
@@ -36,6 +36,16 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+
+
+def _audit_entry(event: AuditEvent) -> dict[str, object]:
+    """One entry for GET /api/audit; details no reply can carry are left out, not the entry."""
+    entry = event.model_dump(mode="json", exclude={"details"})
+    try:
+        entry["details"] = safe_details(event.details)
+    except (ValueError, RecursionError):
+        entry["details"] = None
+    return entry
 
 
 def create_app(
@@ -239,13 +249,15 @@ def create_app(
         return {"mode": engine.mode, "count": len(items), "items": items}
 
     @api.get("/api/audit")
-    def get_audit(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, object]:
+    def get_audit(limit: int = Query(default=100, ge=1, le=500)) -> JSONResponse:
         events: list[AuditEvent] = engine.audit.list_events(limit=limit)
-        return {
-            "chain_valid": engine.audit.verify_persisted().valid,
-            "count": len(events),
-            "events": [e.model_dump(mode="json") for e in events],
-        }
+        return JSONResponse(
+            {
+                "chain_valid": engine.audit.verify_persisted().valid,
+                "count": len(events),
+                "events": [_audit_entry(e) for e in events],
+            }
+        )
 
     @api.get("/api/audit/verify", response_model=AuditVerification)
     def verify_audit() -> AuditVerification:
