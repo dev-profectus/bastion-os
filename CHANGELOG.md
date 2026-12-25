@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-25
+
 **Update the box first, then the desktop app on every computer.** Each paired computer then asks for the factory code once, to confirm its box. Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 
 ### Security

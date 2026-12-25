@@ -5,8 +5,8 @@ version 1.6.0. It looked for authentication and authorization bypasses, injectio
 denial of service, leaks in errors and logs, and flaws in the signed queue and the audit chain.
 
 **Versions up to and including 1.6.0 are affected by every finding below.** B1 to B8 are fixed in 1.6.1. B9 to B11 needed a
-change of protocol: they were known limits of 1.6.1 and are fixed in `main`, after that version. Each fix has a test that fails
-without it. B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
+change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. Each fix has a test that fails without it.
+B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
 
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
