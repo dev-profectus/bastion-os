@@ -13,6 +13,7 @@ from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, O
 from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.hosts import HostFilter
+from bastion_core.identity import SIGNATURE_HEADER, SignedResponses
 from bastion_core.limits import BodyLimit, RequestLimiter
 from bastion_core.models import (
     ActionProposal,
@@ -22,6 +23,8 @@ from bastion_core.models import (
     AppStatus,
     AuditEvent,
     AuditVerification,
+    BoxIdentityResponse,
+    DeviceSignature,
     EmergencyKitRequest,
     FaultInjectionRequest,
     ProposeActionRequest,
@@ -29,7 +32,7 @@ from bastion_core.models import (
     WizardPairRequest,
     WizardPairResponse,
 )
-from bastion_core.simulator import BastionSimulator, GuardrailError
+from bastion_core.simulator import BastionSimulator, GuardrailError, SignatureError
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
@@ -65,9 +68,17 @@ def create_app(
         version=__version__,
         description="Unprivileged appliance control plane with 3-tier guardrails and local AI.",
     )
-    # Innermost, so their refusals still go out with the CORS and security headers.
+    engine = BastionSimulator(
+        catalog_dir=catalog_dir,
+        db_path=db_path,
+        mode=mode,
+        snapshot_path=snapshot_path,
+        agent_secret=agent_secret,
+    )
+    # Innermost, so their refusals still go out signed and with the CORS and security headers.
     api.add_middleware(BodyLimit)
     api.add_middleware(HostFilter)
+    api.add_middleware(SignedResponses, identity=engine.identity)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -82,6 +93,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=[SIGNATURE_HEADER],
     )
     @api.middleware("http")
     async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -92,13 +104,6 @@ def create_app(
             response.headers.setdefault(name, value)
         return response
 
-    engine = BastionSimulator(
-        catalog_dir=catalog_dir,
-        db_path=db_path,
-        mode=mode,
-        snapshot_path=snapshot_path,
-        agent_secret=agent_secret,
-    )
     copilot = LocalAICopilot(engine, ollama_url=ollama_url, model=ollama_model)
     api.state.engine = engine
     api.state.copilot = copilot
@@ -111,6 +116,10 @@ def create_app(
     @api.head("/api/health", include_in_schema=False)
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "mode": engine.mode}
+
+    @api.get("/api/identity", response_model=BoxIdentityResponse)
+    def identity() -> BoxIdentityResponse:
+        return BoxIdentityResponse(public_key=engine.identity.public_key)
 
     @api.get("/api/metrics")
     def metrics() -> Response:
@@ -188,10 +197,12 @@ def create_app(
         except GuardrailError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    @api.post("/api/wizard/complete", response_model=ApplianceState)
+    @api.post("/api/wizard/complete", response_model=ApplianceState, dependencies=deciding)
     def wizard_complete(req: WizardCompleteRequest) -> ApplianceState:
         try:
             return engine.complete_wizard(req)
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -249,11 +260,16 @@ def create_app(
         response_model=ActionProposal,
         dependencies=deciding,
     )
-    def reject_action(proposal_id: str) -> ActionProposal:
+    def reject_action(proposal_id: str, req: DeviceSignature | None = None) -> ActionProposal:
+        by = req or DeviceSignature()
         try:
-            return engine.reject_action(proposal_id)
+            return engine.reject_action(
+                proposal_id, device_public_key=by.device_public_key, signature=by.signature
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -6,6 +6,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
+from owner import complete_body, pair
 
 from bastion_core.app import create_app
 from bastion_core.crypto import approval_signing_message
@@ -29,37 +30,16 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
     attacker_priv, attacker_pub = _ed25519_pair()
 
     # Non-Ed25519 key must be rejected in live mode (fail-closed)
-    bad_key = client.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "BSTN-4829-K7Q2",
-            "device_name": "WEB-DEMO",
-            "device_public_key": "ed25519-web-demo-1234567890",
-        },
-    )
+    bad_key = pair(client, "ed25519-web-demo-1234567890")
     assert bad_key.status_code == 403
 
     # Pair owner's real Ed25519 public key
-    pair = client.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "BSTN-4829-K7Q2",
-            "device_name": "DESKTOP-OWNER",
-            "device_public_key": owner_pub,
-        },
-    )
-    assert pair.status_code == 200
-    owner_dev_id = pair.json()["device"]["device_id"]
+    paired = pair(client, owner_pub)
+    assert paired.status_code == 200
+    owner_dev_id = paired.json()["device"]["device_id"]
 
     # Second device cannot pair with same code
-    second = client.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "BSTN-4829-K7Q2",
-            "device_name": "ATTACKER",
-            "device_public_key": attacker_pub,
-        },
-    )
+    second = pair(client, attacker_pub)
     assert second.status_code == 403
 
     # Propose a YELLOW action
@@ -112,19 +92,14 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
 def test_wizard_complete_cannot_repeat_and_sandbox_blocked_in_live(tmp_path: Path) -> None:
     app = create_app(db_path=tmp_path / "lock.db", mode="live", agent_secret="s")
     client = TestClient(app)
-    _, pub = _ed25519_pair()
+    key, pub = _ed25519_pair()
 
     assert client.post("/api/sandbox/fault", json={"fault": "fill_disk"}).status_code == 403
     assert client.post("/api/sandbox/tick").status_code == 403
 
-    assert (
-        client.post(
-            "/api/wizard/pair",
-            json={"pairing_code": "BSTN-4829-K7Q2", "device_name": "PC", "device_public_key": pub},
-        ).status_code
-        == 200
-    )
-    assert client.post("/api/wizard/complete", json={"enable_apps": []}).status_code == 200
+    device_id = pair(client, pub).json()["device"]["device_id"]
+    done = complete_body(client, key, pub, device_id)
+    assert client.post("/api/wizard/complete", json=done).status_code == 200
     # Repeat wizard/complete must fail
     assert (
         client.post(

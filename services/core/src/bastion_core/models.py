@@ -192,8 +192,14 @@ class ApplianceState(BaseModel):
     alerts: list[dict[str, str]] = Field(default_factory=list)
 
 
+class BoxIdentityResponse(BaseModel):
+    public_key: str
+
+
 class WizardPairRequest(BaseModel):
-    pairing_code: str = Field(min_length=4, max_length=64)
+    # The factory code itself is never sent: a fake box would keep it.
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    proof: str = Field(pattern=r"^[0-9a-f]{64}$")
     device_name: str = Field(min_length=1, max_length=64)
     device_public_key: str = Field(min_length=16, max_length=256)
     box_name: str = Field(default="Bastion Casa", min_length=1, max_length=64)
@@ -204,10 +210,17 @@ class WizardPairResponse(BaseModel):
     paired: bool
     device: PairedDevice
     box_fingerprint: str
-    recovery_key: str
+    # None once the setup is over: a paired computer that repeats the code changes nothing.
+    recovery_key: str | None
+    box_proof: str
 
 
-class WizardCompleteRequest(BaseModel):
+class DeviceSignature(BaseModel):
+    device_public_key: str | None = None
+    signature: str | None = None
+
+
+class WizardCompleteRequest(DeviceSignature):
     enable_apps: list[str] = Field(default_factory=lambda: ["nextcloud", "adguard"])
     backup_target: BackupTarget = BackupTarget.USB
     emergency_kit_printed: bool = True
@@ -228,11 +241,9 @@ class ProposeActionRequest(BaseModel):
     reason_en: str | None = None
 
 
-class ApproveActionRequest(BaseModel):
+class ApproveActionRequest(DeviceSignature):
     biometric_verified: bool = False
     double_confirmed: bool = False
-    device_public_key: str | None = None
-    signature: str | None = None
 
 
 class FaultInjectionRequest(BaseModel):

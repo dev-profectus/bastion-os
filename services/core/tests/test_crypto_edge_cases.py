@@ -6,7 +6,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from bastion_core.crypto import approval_signing_message, verify_ed25519_approval
+from bastion_core.crypto import approval_signing_message, verify_ed25519
 
 
 def _pair() -> tuple[Ed25519PrivateKey, str]:
@@ -16,13 +16,7 @@ def _pair() -> tuple[Ed25519PrivateKey, str]:
 
 
 def _verify(pub: str | None, sig: str | None, params: dict | None = None) -> bool:
-    return verify_ed25519_approval(
-        public_key_str=pub,
-        proposal_id="p-1",
-        action="device.revoke",
-        params=params,
-        signature_hex=sig,
-    )
+    return verify_ed25519(pub, approval_signing_message("p-1", "device.revoke", params), sig)
 
 
 def test_signing_message_is_canonical_regardless_of_key_order() -> None:

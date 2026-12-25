@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from owner import pair
 
 from bastion_core.app import SECURITY_HEADERS, create_app
 
@@ -40,16 +41,10 @@ def test_head_and_error_responses() -> None:
 
 
 def test_emergency_kit_with_the_recovery_key_is_never_cached() -> None:
-    pair = client.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "BSTN-4829-K7Q2",
-            "device_name": "Laptop",
-            "device_public_key": "ed25519:" + "ab" * 32,
-        },
-    )
-    assert pair.status_code == 200
-    pdf = client.post("/api/emergency-kit/pdf", json={"recovery_key": pair.json()["recovery_key"]})
+    paired = pair(client, "ed25519:" + "ab" * 32)
+    assert paired.status_code == 200
+    kit = {"recovery_key": paired.json()["recovery_key"]}
+    pdf = client.post("/api/emergency-kit/pdf", json=kit)
     assert pdf.status_code == 200
     assert pdf.headers["content-type"] == "application/pdf"
     _assert_headers(pdf)

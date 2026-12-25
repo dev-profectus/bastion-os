@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from owner import new_key, pair, reject_body
 
 from bastion_core.ai_copilot import LLMPlanOutput
 from bastion_core.app import create_app
@@ -147,8 +148,12 @@ def test_proposals_and_chats_share_a_limit_per_minute() -> None:
     assert int(late[0].headers["retry-after"]) >= 1
     assert len(app.state.engine.store.list_queue(limit=500)) == 30
     # Reading and deciding are not held up by whoever used the proposals up.
+    key, public = new_key()
+    assert pair(client, public).status_code == 200
     pending = client.get("/api/state").json()["pending_actions"]
-    assert client.post(f"/api/actions/{pending[0]['id']}/reject").status_code == 200
+    target = pending[0]["id"]
+    signed = reject_body(client, key, public, target)
+    assert client.post(f"/api/actions/{target}/reject", json=signed).status_code == 200
 
 
 def test_unsigned_approvals_are_limited_because_each_one_is_audited() -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from owner import pair
 
 from bastion_core.app import create_app
 
@@ -22,27 +23,11 @@ def test_wizard_pairing_and_emergency_kit_pdf() -> None:
     client = _make_client()
 
     # Wrong factory code is rejected
-    bad = client.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "WRONG-CODE",
-            "device_name": "PC-Sala",
-            "device_public_key": "ed25519-pub-key-demo-1234567890",
-        },
-    )
+    bad = pair(client, "ed25519-pub-key-demo-1234567890", code="WRONG-CODE")
     assert bad.status_code == 403
 
     # Valid factory code pairs device and returns Recovery Key
-    ok = client.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "BSTN-4829-K7Q2",
-            "device_name": "PC-Sala",
-            "device_public_key": "ed25519-pub-key-demo-1234567890",
-            "box_name": "Bastion Familia",
-            "language": "pt",
-        },
-    )
+    ok = pair(client, "ed25519-pub-key-demo-1234567890", box_name="Bastion Familia")
     assert ok.status_code == 200
     body = ok.json()
     assert body["paired"] is True

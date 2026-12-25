@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+# Every message below starts with its own purpose, so a signature made for one is never valid for
+# another. `apps/desktop/src/trust.ts` and `src-tauri/src/lib.rs` build the same bytes;
+# `apps/desktop/src/protocol-vectors.json` keeps them equal.
 
 
 def approval_signing_message(
@@ -19,15 +25,62 @@ def approval_signing_message(
     return f"approve:{proposal_id}:{action}:{params_hash}".encode()
 
 
-def verify_ed25519_approval(
+def rejection_signing_message(box_public_key: str, proposal_id: str) -> bytes:
+    """The id alone names the proposal: one with odd parameters must still be easy to refuse."""
+    return f"reject:{box_public_key}:{proposal_id}".encode()
+
+
+def wizard_signing_message(
     *,
-    public_key_str: str | None,
-    proposal_id: str,
-    action: str,
-    params: dict[str, Any] | None = None,
-    signature_hex: str | None,
-) -> bool:
-    """Verify an Ed25519 signature over 'approve:<proposal_id>:<action>:<params_sha256>'."""
+    box_public_key: str,
+    device_id: str,
+    enable_apps: list[str],
+    backup_target: str,
+    emergency_kit_printed: bool,
+) -> bytes:
+    """`device_id` is new in every pairing, so this cannot be replayed after a factory reset."""
+    kit = "true" if emergency_kit_printed else "false"
+    apps = ",".join(enable_apps)
+    return f"wizard.complete:{box_public_key}:{device_id}:{apps}:{backup_target}:{kit}".encode()
+
+
+def response_signing_message(
+    *, method: str, target: str, nonce: str, request_sha256: str, status: int, body: bytes
+) -> bytes:
+    lines = ["bastion-response-v1", method, target, nonce, request_sha256, str(status)]
+    return "\n".join([*lines, hashlib.sha256(body).hexdigest()]).encode()
+
+
+def pairing_key(code: str, box_public_key: str) -> bytes:
+    """Stretch the short factory code, bound to one box.
+
+    Whoever records a pairing can try codes against it: 32 MiB and about 0.1 s for each of 2^40.
+    """
+    salt = f"bastion-pair-v1:{box_public_key}".encode()
+    return Scrypt(salt=salt, length=32, n=2**15, r=8, p=1).derive(code.strip().upper().encode())
+
+
+def pairing_proof(
+    key: bytes,
+    role: str,
+    *,
+    box_public_key: str,
+    device_public_key: str,
+    nonce: str,
+    device_name: str,
+    box_name: str,
+    language: str,
+) -> str:
+    """Shows that `role` ("client" or "box") knows the code, without sending it."""
+    free_text = [
+        hashlib.sha256(text.encode()).hexdigest()
+        for text in (device_public_key, device_name, box_name)
+    ]
+    message = "\n".join(["bastion-pair-v1", role, box_public_key, nonce, language, *free_text])
+    return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+
+
+def verify_ed25519(public_key_str: str | None, message: bytes, signature_hex: str | None) -> bool:
     if not public_key_str or not signature_hex:
         return False
     if not public_key_str.startswith("ed25519:"):
@@ -36,9 +89,7 @@ def verify_ed25519_approval(
     try:
         pub_bytes = bytes.fromhex(raw_pub_hex)
         sig_bytes = bytes.fromhex(signature_hex.strip())
-        pub_key = Ed25519PublicKey.from_public_bytes(pub_bytes)
-        msg = approval_signing_message(proposal_id, action, params)
-        pub_key.verify(sig_bytes, msg)
+        Ed25519PublicKey.from_public_bytes(pub_bytes).verify(sig_bytes, message)
         return True
     except (ValueError, InvalidSignature):
         return False

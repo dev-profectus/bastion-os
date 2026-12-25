@@ -1,0 +1,67 @@
+"""The desktop's side of the pairing protocol, for tests that need a paired box."""
+
+from __future__ import annotations
+
+import secrets
+from functools import lru_cache
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from bastion_core.crypto import (
+    pairing_key,
+    pairing_proof,
+    rejection_signing_message,
+    wizard_signing_message,
+)
+
+CODE = "BSTN-4829-K7Q2"
+stretched = lru_cache(pairing_key)
+
+
+def new_key() -> tuple[Ed25519PrivateKey, str]:
+    key = Ed25519PrivateKey.generate()
+    raw = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return key, f"ed25519:{raw.hex()}"
+
+
+def box_key(client) -> str:
+    return client.get("/api/identity").json()["public_key"]
+
+
+def pair_body(client, public: str, *, code: str = CODE, box: str | None = None, **over) -> dict:
+    """What a desktop sends to pair; `box` is the key it believes the box has."""
+    box = box or box_key(client)
+    body = {
+        "nonce": secrets.token_hex(16),
+        "device_name": "PC",
+        "device_public_key": public,
+        "box_name": "Bastion Casa",
+        "language": "pt",
+        **over,
+    }
+    proof = pairing_proof(stretched(code, box), "client", box_public_key=box, **body)
+    return {**body, "proof": proof}
+
+
+def pair(client, public: str, **over):
+    return client.post("/api/wizard/pair", json=pair_body(client, public, **over))
+
+
+def signed(key: Ed25519PrivateKey, public: str, message: bytes) -> dict:
+    return {"device_public_key": public, "signature": key.sign(message).hex()}
+
+
+def complete_body(client, key, public: str, device_id: str, **over) -> dict:
+    choices = {
+        "enable_apps": [],
+        "backup_target": "usb",
+        "emergency_kit_printed": True,
+        **over,
+    }
+    message = wizard_signing_message(box_public_key=box_key(client), device_id=device_id, **choices)
+    return {**choices, **signed(key, public, message)}
+
+
+def reject_body(client, key, public: str, proposal_id: str) -> dict:
+    return signed(key, public, rejection_signing_message(box_key(client), proposal_id))

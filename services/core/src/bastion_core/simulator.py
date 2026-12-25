@@ -17,7 +17,15 @@ from pydantic import ValidationError
 
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
-from bastion_core.crypto import verify_ed25519_approval
+from bastion_core.crypto import (
+    approval_signing_message,
+    pairing_key,
+    pairing_proof,
+    rejection_signing_message,
+    verify_ed25519,
+    wizard_signing_message,
+)
+from bastion_core.identity import BoxIdentity
 from bastion_core.models import (
     ActionProposal,
     ActionStatus,
@@ -138,6 +146,10 @@ class GuardrailError(ValueError):
     """Raised when an action violates closed-catalog or approval guardrails."""
 
 
+class SignatureError(GuardrailError):
+    """Raised when a live box is asked to act without the signature of a paired device."""
+
+
 def _one_at_a_time[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """Hold the engine lock: two requests must not both find the same proposal pending."""
 
@@ -177,6 +189,8 @@ class BastionSimulator:
             if self.mode == "live":
                 raise ValueError("BASTION_PAIRING_CODE is not set: a live box needs its own code")
             self._pairing_code = SANDBOX_PAIRING_CODE
+        self.identity = BoxIdentity.beside(self.store.db_path)
+        self._pairing_key: bytes | None = None
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
         self._pair_failures: list[datetime] = []
         self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
@@ -185,7 +199,7 @@ class BastionSimulator:
 
     def _init_defaults(self) -> None:
         self._recovery_key_hash: str | None = None
-        self._box_fingerprint = f"SHA256:{secrets.token_hex(12).upper()}"
+        self._box_fingerprint = self.identity.fingerprint
         self.box_name = "Bastion Casa"
         self.language = Language.PT
         self.paired = False
@@ -408,15 +422,38 @@ class BastionSimulator:
             alerts=list(self.alerts),
         )
 
+    def _proof(self, role: str, req: WizardPairRequest) -> str:
+        if self._pairing_key is None:  # made once: it is slow on purpose
+            self._pairing_key = pairing_key(self._pairing_code, self.identity.public_key)
+        return pairing_proof(
+            self._pairing_key,
+            role,
+            box_public_key=self.identity.public_key,
+            device_public_key=req.device_public_key,
+            nonce=req.nonce,
+            device_name=req.device_name,
+            box_name=req.box_name,
+            language=req.language.value,
+        )
+
+    @_one_at_a_time
     def pair_device(self, req: WizardPairRequest) -> WizardPairResponse:
-        if self.paired or self.wizard_completed:
+        """Pair the first device, or let a paired one check the box again with the code.
+
+        The second case is for a desktop that has not kept the key of this box yet, and for one
+        that was closed before the setup ended.
+        """
+        known = next(
+            (d for d in self.paired_devices if d.public_key == req.device_public_key), None
+        )
+        if (self.paired or self.wizard_completed) and known is None:
             raise GuardrailError("Appliance pairing is locked after initial device pairing")
         now = datetime.now(UTC)
         cutoff = now - timedelta(minutes=5)
         self._pair_failures = [t for t in self._pair_failures if t >= cutoff]
         if len(self._pair_failures) >= 5:
             raise GuardrailError("Too many failed pairing attempts; wait 5 minutes")
-        if not hmac.compare_digest(req.pairing_code.strip().upper(), self._pairing_code.upper()):
+        if not hmac.compare_digest(req.proof, self._proof("client", req)):
             self._pair_failures.append(now)
             self.audit.record(
                 actor="unauthenticated",
@@ -430,8 +467,25 @@ class BastionSimulator:
 
         if self.mode == "live" and not ED25519_PUB_RE.match(req.device_public_key.strip()):
             raise GuardrailError("Live mode requires a valid ed25519:<64-hex> public key")
+        if known and self.wizard_completed:
+            self.audit.record(
+                actor=known.device_name,
+                action="wizard.link",
+                tier=ActionTier.YELLOW,
+                status="executed",
+                summary_pt=f"Computador '{known.device_name}' confirmou a identidade da caixa.",
+                summary_en=f"Computer '{known.device_name}' confirmed the identity of the box.",
+                details={"device_id": known.device_id},
+            )
+            return WizardPairResponse(
+                paired=True,
+                device=known,
+                box_fingerprint=self._box_fingerprint,
+                recovery_key=None,
+                box_proof=self._proof("box", req),
+            )
         pub_fp = hashlib.sha256(req.device_public_key.encode("utf-8")).hexdigest()[:16].upper()
-        device = PairedDevice(
+        device = known or PairedDevice(
             device_id=f"dev-{secrets.token_hex(4)}",
             device_name=req.device_name,
             public_key_fingerprint=pub_fp,
@@ -439,7 +493,8 @@ class BastionSimulator:
             biometric_bound=True,
             paired_at=datetime.now(UTC),
         )
-        self.paired_devices.append(device)
+        if not known:
+            self.paired_devices.append(device)
         self.box_name = req.box_name
         self.language = req.language
         self.paired = True
@@ -462,13 +517,67 @@ class BastionSimulator:
             device=device,
             box_fingerprint=self._box_fingerprint,
             recovery_key=recovery_key,
+            box_proof=self._proof("box", req),
         )
 
+    def _require_device_signature(
+        self,
+        message: bytes,
+        *,
+        device_public_key: str | None,
+        signature: str | None,
+        action: str,
+        what_pt: str,
+        what_en: str,
+        details: dict[str, Any],
+    ) -> None:
+        """Refuse and audit what no paired device signed.
+
+        The sandbox has no secrets and its browser demo cannot sign, so there a signature is
+        only checked when one is sent.
+        """
+        if self.mode != "live" and signature is None:
+            return
+        keys = {d.public_key for d in self.paired_devices if ED25519_PUB_RE.match(d.public_key)}
+        if device_public_key in keys and verify_ed25519(device_public_key, message, signature):
+            return
+        self.audit.record(
+            actor="unauthenticated",
+            action=action,
+            tier=ActionTier.RED,
+            status="blocked",
+            summary_pt=f"{what_pt}: assinatura Ed25519 invalida ou em falta.",
+            summary_en=f"{what_en}: invalid or missing Ed25519 device signature.",
+            details=details,
+        )
+        raise SignatureError("Invalid or missing Ed25519 device signature")
+
+    @_one_at_a_time
     def complete_wizard(self, req: WizardCompleteRequest) -> ApplianceState:
         if not self.paired:
             raise GuardrailError("Appliance must be paired before completing wizard")
         if self.wizard_completed:
             raise GuardrailError("Initial setup is already completed")
+        signer = next(
+            (d for d in self.paired_devices if d.public_key == req.device_public_key), None
+        )
+        self._require_device_signature(
+            wizard_signing_message(
+                box_public_key=self.identity.public_key,
+                device_id=signer.device_id if signer else "",
+                enable_apps=req.enable_apps,
+                backup_target=req.backup_target.value,
+                emergency_kit_printed=req.emergency_kit_printed,
+            ),
+            device_public_key=req.device_public_key,
+            signature=req.signature,
+            action="wizard.complete",
+            what_pt="Fim da configuracao bloqueado",
+            what_en="End of the setup blocked",
+            details={},
+        )
+        if not set(req.enable_apps) <= self.manifests.keys():
+            raise GuardrailError("Unknown certified app in the setup")
 
         for app_id in self.manifests:
             enable = app_id in req.enable_apps
@@ -590,30 +699,16 @@ class BastionSimulator:
         self._require_intact(proposal, signed=signed)
         self._proposals[proposal_id] = proposal
 
-        ed25519_keys = {
-            d.public_key for d in self.paired_devices if ED25519_PUB_RE.match(d.public_key)
-        }
-        must_verify = signature is not None or (self.mode == "live" and not from_wizard)
-        if must_verify:
-            valid_key = bool(device_public_key and device_public_key in ed25519_keys)
-            valid_sig = valid_key and verify_ed25519_approval(
-                public_key_str=device_public_key,
-                proposal_id=proposal_id,
+        if not from_wizard:
+            self._require_device_signature(
+                approval_signing_message(proposal_id, proposal.action, proposal.params),
+                device_public_key=device_public_key,
+                signature=signature,
                 action=proposal.action,
-                params=proposal.params,
-                signature_hex=signature,
+                what_pt="Aprovacao bloqueada",
+                what_en="Approval blocked",
+                details={"proposal_id": proposal_id},
             )
-            if not valid_sig:
-                self.audit.record(
-                    actor="unauthenticated",
-                    action=proposal.action,
-                    tier=ActionTier.RED,
-                    status="blocked",
-                    summary_pt="Aprovacao bloqueada: assinatura Ed25519 invalida ou em falta.",
-                    summary_en="Approval blocked: invalid or missing Ed25519 device signature.",
-                    details={"proposal_id": proposal_id},
-                )
-                raise GuardrailError("Invalid or missing Ed25519 device signature")
 
         if proposal.tier == ActionTier.RED and not (biometric_verified and double_confirmed):
             raise GuardrailError(
@@ -645,13 +740,28 @@ class BastionSimulator:
         raise GuardrailError("Queued proposal failed its integrity check")
 
     @_one_at_a_time
-    def reject_action(self, proposal_id: str) -> ActionProposal:
+    def reject_action(
+        self,
+        proposal_id: str,
+        *,
+        device_public_key: str | None = None,
+        signature: str | None = None,
+    ) -> ActionProposal:
         self._proposals = self.store.load_proposals()
         proposal = self._proposals.get(proposal_id)
         if not proposal:
             raise KeyError(f"Proposal not found: {proposal_id}")
         if proposal.status != ActionStatus.PENDING:
             raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
+        self._require_device_signature(
+            rejection_signing_message(self.identity.public_key, proposal_id),
+            device_public_key=device_public_key,
+            signature=signature,
+            action=proposal.action,
+            what_pt="Rejeicao bloqueada",
+            what_en="Rejection blocked",
+            details={"proposal_id": proposal_id},
+        )
 
         proposal.status = ActionStatus.REJECTED
         proposal.resolved_at = datetime.now(UTC)

@@ -11,6 +11,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
+from owner import complete_body, pair
 
 from bastion_core.app import create_app
 from bastion_core.crypto import approval_signing_message
@@ -27,15 +28,9 @@ class Box:
         self.key = Ed25519PrivateKey.generate()
         raw = self.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
         self.public = f"ed25519:{raw}"
-        paired = self.client.post(
-            "/api/wizard/pair",
-            json={
-                "pairing_code": "BSTN-4829-K7Q2",
-                "device_name": "DESKTOP",
-                "device_public_key": self.public,
-            },
-        )
+        paired = pair(self.client, self.public)
         assert paired.status_code == 200
+        self.device_id = paired.json()["device"]["device_id"]
 
     def propose(self, action: str, params: dict | None = None) -> str:
         reply = self.client.post("/api/actions/propose", json={"action": action, "params": params})
@@ -184,11 +179,13 @@ def test_the_wizard_still_enables_the_chosen_services(tmp_path: Path) -> None:
 
     reply = box.client.post(
         "/api/wizard/complete",
-        json={
-            "enable_apps": ["nextcloud", "adguard"],
-            "backup_target": "usb",
-            "emergency_kit_printed": True,
-        },
+        json=complete_body(
+            box.client,
+            box.key,
+            box.public,
+            box.device_id,
+            enable_apps=["nextcloud", "adguard"],
+        ),
     )
 
     assert reply.status_code == 200

@@ -1,0 +1,44 @@
+{
+  "pairing": {
+    "code": " bstn-test-code ",
+    "request": {
+      "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "device_public_key": "ed25519:abababababababababababababababababababababababababababababababab",
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "device_name": "PC da Sala – ação",
+      "box_name": "Bastion Família 🏠",
+      "language": "pt"
+    },
+    "stretched": "60dd8888970d55e2caa41db700bebb78b9ca4e342c9ce998b67637644186916b",
+    "client_proof": "0a09621317911c3397b4975ed6db6f6b5ecacf2ab22923636a55bc963925ff68",
+    "box_proof": "035a9b64d136f95af11c227e5579b6d3faba49fd2e083359b15fade7aa60f3db"
+  },
+  "response": {
+    "method": "POST",
+    "target": "/api/actions/act-1/reject?x=%C3%A7",
+    "nonce": "fedcba9876543210fedcba9876543210",
+    "request_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "status": 403,
+    "body": "{\"detail\":\"não\"}",
+    "public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "signature": "c91abc35e48e9c3164af26d58b363baa5bc5ac474040aab75d1025f88118742fee0aa837790b3205c2a98bf9e4568b2ac8aad52bca88182a4cd0c4ab5d40fc0f"
+  },
+  "wizard": {
+    "request": {
+      "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "device_id": "dev-0a1b2c3d",
+      "enable_apps": [
+        "nextcloud",
+        "adguard"
+      ],
+      "backup_target": "usb",
+      "emergency_kit_printed": true
+    },
+    "message": "wizard.complete:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:dev-0a1b2c3d:nextcloud,adguard:usb:true"
+  },
+  "reject": {
+    "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "proposal_id": "act-0123456789",
+    "message": "reject:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:act-0123456789"
+  }
+}

@@ -7,6 +7,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
+from owner import pair
 
 from bastion_core.app import create_app
 from bastion_core.crypto import approval_signing_message
@@ -17,16 +18,8 @@ def test_sqlite_wal_persists_wizard_and_audit_across_restarts(tmp_path: Path) ->
 
     app1 = create_app(db_path=db_file, agent_secret="test-secret-key")
     c1 = TestClient(app1)
-    pair = c1.post(
-        "/api/wizard/pair",
-        json={
-            "pairing_code": "BSTN-4829-K7Q2",
-            "device_name": "PC-Casa",
-            "device_public_key": "ed25519-pub-persist-12345678",
-            "box_name": "Bastion Persistente",
-        },
-    )
-    assert pair.status_code == 200
+    paired = pair(c1, "ed25519-pub-persist-12345678", box_name="Bastion Persistente")
+    assert paired.status_code == 200
     c1.post(
         "/api/wizard/complete",
         json={"enable_apps": ["nextcloud", "adguard"], "backup_target": "usb"},
@@ -82,13 +75,7 @@ def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path)
 
     priv = Ed25519PrivateKey.generate()
     pub = f"ed25519:{priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()}"
-    assert (
-        client.post(
-            "/api/wizard/pair",
-            json={"pairing_code": "BSTN-4829-K7Q2", "device_name": "PC", "device_public_key": pub},
-        ).status_code
-        == 200
-    )
+    assert pair(client, pub).status_code == 200
 
     # Propose & approve a YELLOW action with real Ed25519 signature -> queued with valid HMAC
     prop = client.post("/api/actions/propose", json={"action": "backup.run_now"}).json()

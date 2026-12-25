@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from owner import new_key, pair, reject_body
 
 from bastion_core.app import create_app
 from bastion_core.models import ActionProposal, ActionStatus
@@ -69,6 +70,8 @@ def test_running_status_is_part_of_the_model() -> None:
 
 def test_corrupt_queue_rows_do_not_take_the_api_down(tmp_path: Path) -> None:
     client, db = _client(tmp_path)
+    key, public = new_key()
+    assert pair(client, public).status_code == 200
     bad_json, bad_status = _queue_job(client), _queue_job(client)
     ok = _queue_job(client, status="pending")
     _set(db, bad_json, params_json="{bad")
@@ -80,7 +83,8 @@ def test_corrupt_queue_rows_do_not_take_the_api_down(tmp_path: Path) -> None:
     flags = {item["id"]: item["signature_valid"] for item in queue.json()["items"]}
     assert flags == {bad_json: False, bad_status: False, ok: True}
     assert client.post(f"/api/actions/{bad_json}/reject").status_code == 404
-    assert client.post(f"/api/actions/{ok}/reject").status_code == 200
+    signed = reject_body(client, key, public, ok)
+    assert client.post(f"/api/actions/{ok}/reject", json=signed).status_code == 200
 
 
 def test_non_object_params_fail_signature_verification(tmp_path: Path) -> None:
