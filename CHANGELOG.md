@@ -4,7 +4,25 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+**Update the box first, then the desktop app on every computer.** Each paired computer then asks for the factory code once, to confirm its box. Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
+
+### Security
+These were known limits of 1.6.1; details in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#how-the-desktop-knows-its-box).
+- **Fake boxes on the network (P1):** the box has an Ed25519 key of its own and signs its answers. The desktop keeps that key when it pairs and uses no answer without that signature. Among several boxes it opens the one it knows.
+- **The factory code is no longer sent (P1):** each side proves to the other that it knows it. `/api/wizard/pair` takes `nonce` and `proof` instead of `pairing_code`.
+- **Finishing the setup (P2):** on a live box `/api/wizard/complete` needs the signature of the paired computer, and only takes certified services.
+- **Rejecting a proposal (P2):** on a live box it needs the signature of a paired computer, as approving does.
+
+### Added
+- `GET /api/identity`: the public key of the box. The fingerprint on the Emergency Kit of a new box is derived from it.
+
+### Fixed
+- Closing the desktop app during the setup left the box paired and impossible to finish. The same computer can now type the code again and go on, with a new recovery key.
+- Two pairings at the same moment could both succeed.
+- Choosing the sandbox in the list of boxes jumped back to the live one.
+
 ### Changed
+- The desktop's native tests run in CI, and `@noble/curves` and `@noble/hashes` are new dependencies of the desktop.
 - The certified-stacks CI gate and the provisioner use `compose-guard` 1.6.1 (34 rules); catalog scores are unchanged (92). An appliance gets it when the provisioner runs again.
 
 ## [1.6.1] - 2026-12-24

@@ -79,7 +79,7 @@ npm run tauri dev
 sudo git clone https://github.com/dev-profectus/bastion-os.git /opt/bastion-os
 sudo bash /opt/bastion-os/deploy/provision-appliance.sh
 ```
-Open the `Bastion` desktop app on any PC in the same LAN — it automatically discovers `_bastion._tcp.local.` via mDNS and prompts for the printed factory pairing code.
+Open the `Bastion` desktop app on any PC in the same LAN — it automatically discovers `_bastion._tcp.local.` via mDNS and prompts for the printed factory pairing code. The code is never sent: both sides prove that they know it, and from then on the app only uses answers signed by that box.
 
 To update an installed appliance, follow the steps at the end of [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 

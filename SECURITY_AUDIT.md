@@ -4,8 +4,9 @@ Internal red-team review of `bastion-core`, `bastion-agent`, the deployment scri
 version 1.6.0. It looked for authentication and authorization bypasses, injection, path traversal, race conditions,
 denial of service, leaks in errors and logs, and flaws in the signed queue and the audit chain.
 
-**Versions up to and including 1.6.0 are affected by every finding below.** All of them are fixed in 1.6.1, each with a
-test that fails without the fix. The first two can be used by any device on the same network, without credentials.
+**Versions up to and including 1.6.0 are affected by every finding below.** B1 to B8 are fixed in 1.6.1. B9 to B11 needed a
+change of protocol: they were known limits of 1.6.1 and are fixed in `main`, after that version. Each fix has a test that fails
+without it. B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
 
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
@@ -17,6 +18,9 @@ test that fails without the fix. The first two can be used by any device on the 
 | B6 | P2 | Root wrote through paths the unprivileged core controls | Exclusive temporary files in folders only root can change |
 | B7 | P3 | A stored origin replaced the signature of an approval | The exemption is an argument, not a database value |
 | B8 | P3 | A live box without its own code used the published demo code | Such a box refuses to start |
+| B9 | P1 | A fake box could pass for the real one and collect the pairing code | The box signs its answers; the code is never sent |
+| B10 | P2 | Anyone on the network could finish the setup | It needs the signature of the paired computer |
+| B11 | P2 | Anyone on the network could reject pending proposals | It needs the signature of a paired computer |
 
 ## Findings
 
@@ -75,12 +79,45 @@ test that fails without the fix. The first two can be used by any device on the 
 - **Effect:** the provisioner always writes a random code, so only hand-made installations were affected.
 - **Fix:** in live mode the core refuses to start without `BASTION_PAIRING_CODE`. The sandbox is unchanged.
 
+### B9 · P1 · A fake box could pass for the real one and collect the pairing code
+- **Where:** `apps/desktop/src/App.tsx`, `api.ts`; `simulator.py`, `pair_device`.
+- **Effect:** the desktop opened the first box announced by mDNS and believed what it said. The factory code was sent to it as typed, so
+  a fake box could keep it and pair with the real one first.
+- **Fix:** see [How the desktop knows its box](#how-the-desktop-knows-its-box).
+
+### B10 · P2 · Anyone on the network could finish the setup
+- **Where:** `simulator.py`, `complete_wizard`.
+- **Effect:** between pairing and the end of the setup, any device could choose the services and the backup destination, and close the
+  setup before the owner did. A name outside the catalogue was accepted and written to the audit log.
+- **Fix:** a live box needs an Ed25519 signature of the paired computer over the box, that pairing and every choice, so a recorded one is
+  worthless after a factory reset. Only certified services are accepted. Refusals are audited and limited per minute.
+
+### B11 · P2 · Anyone on the network could reject pending proposals
+- **Where:** `simulator.py`, `reject_action`.
+- **Effect:** any device could cancel each proposal before the owner approved it, such as a backup or an update, and the audit log
+  named a person as the author.
+- **Fix:** a live box needs the signature of a paired computer over the box and the proposal.
+
+## How the desktop knows its box
+
+1. On its first start the box makes an Ed25519 key, in a file that only the core can read (`box_ed25519.key`, beside the database). If the
+   file is damaged the core does not start, instead of quietly becoming another box.
+2. To pair, each side shows that it knows the factory code without sending it: an HMAC over both public keys, the names and a random
+   value, with a key derived from the code and the key of the box (scrypt, 32 MiB). A fake box can neither answer nor use what it received.
+   Trying every code against a recorded pairing costs about 0.1 s for each of 2^40, and a code pairs once.
+3. The desktop then keeps the key of the box. The box signs every answer together with the request it answers and a random value from the
+   desktop. An answer that was changed, repeated or signed by another key is not used.
+4. The rule depends on the address and not on what the box says: only this computer itself, where the sandbox runs, is exempt. Among
+   several boxes the desktop opens the one it knows. For an unknown box it only shows the pairing step, with a warning if it has another.
+
+A computer that is already paired types the code once more to confirm its box. Nothing changes on the box.
+
 ## Known limits
 
-These need a change of protocol and are not fixed:
-
-- The desktop and the box talk over plain HTTP on the home network, and the desktop does not pin the identity of the box.
-- Rejecting a proposal needs no signature. Neither does finishing the wizard, between pairing and the end of the setup.
+- The traffic is authentic but not secret. Whoever can record the home network reads the state of the box, and also the recovery key when
+  it is shown at the end of the pairing and when the PDF is made. Secrecy needs TLS.
+- Reading the state, proposing an action and asking the assistant need no signature. They are limited per minute.
+- A device on the network can still get in the way: block traffic, or use up the five pairing attempts of each five minutes.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
 - The limits per minute are kept in memory and count addresses. They restart with the service.
 
@@ -88,5 +125,8 @@ These need a change of protocol and are not fixed:
 
 1. Update the checkout and run the provisioner again: it installs the new backup scripts and closes the applications folder.
 2. Restart `bastion-agent` and `bastion-core`, then run one backup, which closes the folder of the earlier dumps.
-3. Install the desktop app 1.6.1 on every paired computer: B3 is fixed there.
-4. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`.
+3. Install the desktop app of the same version on every paired computer, after the box: it does not open a box that cannot prove its
+   identity. An older app can still approve on an updated box, but it can no longer pair, finish the setup or reject.
+4. On each of those computers, type the factory code once to confirm the box. The provisioner prints it, and it is kept in
+   `/etc/bastion/core.env`.
+5. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`.
