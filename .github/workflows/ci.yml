@@ -137,6 +137,9 @@ jobs:
       - name: Cargo Check
         working-directory: apps/desktop/src-tauri
         run: cargo check
+      - name: Cargo Test
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --lib
 
   security:
     name: Security (Bandit, ShellCheck & Gitleaks)

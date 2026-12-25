@@ -7,6 +7,7 @@ import type {
   Language,
   OllamaStatus,
 } from "./types";
+import { answerIsFrom, isThisComputer, newNonce, pairingKey, pairingProof } from "./trust";
 
 export interface DiscoveredBox {
   name: string;
@@ -21,69 +22,232 @@ export interface DeviceIdentity {
   key_path: string;
 }
 
-let currentApiBase =
-  (import.meta.env.VITE_BASTION_API as string | undefined) || "http://127.0.0.1:8420";
+/** What went wrong with the box itself; the app says it in its own words, not in the box's. */
+export class BoxError extends Error {
+  constructor(readonly code: "unproven" | "refused" | "silent") {
+    super(code);
+  }
+}
+
+interface Connection {
+  base: string;
+  /** The key every answer must be signed with; null until the box proved it is ours. */
+  boxKey: string | null;
+}
+
+const clean = (url: string) => url.replace(/\/+$/, "");
+
+let current: Connection = {
+  base: clean((import.meta.env.VITE_BASTION_API as string | undefined) || "http://127.0.0.1:8420"),
+  boxKey: null,
+};
+// The browser demo has nowhere safe to keep them, so it forgets them with the page.
+const demoKeys: string[] = [];
+
+const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return await invoke<T>(command, args);
+}
 
 export function getApiBase(): string {
-  return currentApiBase;
+  return current.base;
 }
 
-export function setApiBase(url: string): void {
-  currentApiBase = url.replace(/\/+$/, "");
+/** Changes with every connection: what was asked over another one is no longer of interest. */
+export function getConnection(): Readonly<Connection> {
+  return current;
 }
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${currentApiBase}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-    ...init,
+interface Answer {
+  ok: boolean;
+  status: number;
+  body: Uint8Array<ArrayBuffer>;
+  type: string;
+  json: () => unknown;
+}
+
+/**
+ * The only way to the network. An answer from another computer is returned when `boxKey` signed it
+ * for this request and never otherwise, whatever the box says about itself.
+ */
+async function send(
+  path: string,
+  init: { method?: string; body?: string; signal?: AbortSignal } = {},
+  { base, boxKey }: Connection = current,
+  keyFrom?: (answer: unknown) => string
+): Promise<Answer> {
+  const trusted = isThisComputer(base) && !boxKey && !keyFrom;
+  if (!trusted && !boxKey && !keyFrom) throw new BoxError("unproven");
+  const nonce = newNonce();
+  const method = init.method ?? "GET";
+  const res = await fetch(`${base}${path}`, {
+    method,
+    body: init.body,
+    signal: init.signal,
+    redirect: "error",
+    headers: { "Content-Type": "application/json", "X-Bastion-Nonce": nonce },
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || res.statusText);
+  const body = new Uint8Array(await res.arrayBuffer());
+  const json = () => JSON.parse(new TextDecoder().decode(body)) as unknown;
+  if (!trusted) {
+    const key = boxKey ?? keyFrom?.(json()) ?? "";
+    const signature = res.headers.get("X-Bastion-Signature");
+    const said = { method, target: path, nonce, request: init.body ?? "", status: res.status, body };
+    if (!answerIsFrom(key, signature, said)) throw new BoxError("unproven");
   }
-  return (await res.json()) as T;
+  return { ok: res.ok, status: res.status, body, type: res.headers.get("Content-Type") ?? "", json };
+}
+
+function reasonIn(answer: Answer): string {
+  try {
+    const { detail } = answer.json() as { detail?: unknown };
+    if (typeof detail === "string") return detail;
+  } catch {
+    // not JSON: the status has to do
+  }
+  return `HTTP ${answer.status}`;
+}
+
+async function req<T>(path: string, init?: { method?: string; body?: string }): Promise<T> {
+  const answer = await send(path, init);
+  if (!answer.ok) throw new Error(reasonIn(answer));
+  return answer.json() as T;
+}
+
+/** The key that whoever answers at `base` holds. Anyone has one: it says nothing about whose. */
+async function identify(base: string): Promise<string> {
+  let key = "";
+  try {
+    const signal = AbortSignal.timeout(4000);
+    await send("/api/identity", { signal }, { base, boxKey: null }, (answer) => {
+      key = String((answer as { public_key?: unknown }).public_key);
+      return key;
+    });
+  } catch {
+    throw new BoxError("silent"); // off, or older than this check
+  }
+  return key;
+}
+
+export const loadBoxKeys = async (): Promise<string[]> =>
+  inTauri() ? await native<string[]>("load_box_keys") : demoKeys;
+
+async function keepBoxKey(publicKey: string): Promise<void> {
+  if (inTauri()) await native("keep_box_key", { publicKey });
+  else demoKeys.push(publicKey);
+}
+
+/** Point the app at `url`. Until this returns "trusted", nothing can be read from it. */
+export async function connect(url: string): Promise<"trusted" | "unknown"> {
+  const mine: Connection = { base: clean(url), boxKey: null };
+  current = mine;
+  if (isThisComputer(mine.base)) return "trusted";
+  const [boxKey, known] = await Promise.all([identify(mine.base), loadBoxKeys()]);
+  if (!known.includes(boxKey)) return "unknown";
+  if (current === mine) current = { ...mine, boxKey };
+  return "trusted";
+}
+
+/** The box to open first: ours, wherever it is, before any other that answers. */
+export async function chooseBox(found: DiscoveredBox[]): Promise<DiscoveredBox | undefined> {
+  const others = found.filter((box) => !isThisComputer(box.api_url));
+  const [known, keys] = await Promise.all([
+    loadBoxKeys(),
+    Promise.all(others.map((box) => identify(clean(box.api_url)).catch(() => ""))),
+  ]);
+  const ours = others.find((_, i) => known.includes(keys[i]));
+  return ours ?? others.find((_, i) => keys[i]) ?? others[0];
+}
+
+/**
+ * Pair with the box in use. The code is never sent: each side shows the other that it knows it,
+ * and only then is the key of the box kept.
+ */
+async function pairBox(
+  code: string,
+  mine: { device_name: string; device_public_key: string; box_name: string; language: Language }
+): Promise<PairedBox> {
+  const { base, boxKey } = current;
+  const key = boxKey ?? (await identify(base));
+  const request = { ...mine, nonce: newNonce() };
+  const secret = await pairingKey(code, key);
+  const about = { ...request, box_public_key: key };
+  const answer = await send(
+    "/api/wizard/pair",
+    {
+      method: "POST",
+      body: JSON.stringify({ ...request, proof: pairingProof(secret, "client", about) }),
+    },
+    { base, boxKey: key }
+  );
+  if (!answer.ok) {
+    // The words of a box that proved nothing are not shown.
+    if (boxKey || isThisComputer(base)) throw new Error(reasonIn(answer));
+    throw new BoxError("refused");
+  }
+  const paired = answer.json() as PairedBox;
+  if (paired.box_proof !== pairingProof(secret, "box", about)) throw new BoxError("unproven");
+  if (!isThisComputer(base)) {
+    await keepBoxKey(key);
+    if (current.base === base) current = { base, boxKey: key };
+  }
+  return paired;
+}
+
+interface PairedBox {
+  device: { device_id: string };
+  /** null when the setup is over: the code only confirmed the box. */
+  recovery_key: string | null;
+  box_proof: string;
+}
+
+type DeviceSignature = { device_public_key?: string; signature?: string };
+
+/** Signed by the key of this computer; the browser demo has none, and the sandbox asks for none. */
+async function sign(command: string, args: Record<string, unknown>): Promise<DeviceSignature> {
+  if (!inTauri()) return {};
+  const boxPublicKey = current.boxKey ?? (await identify(current.base));
+  return await native<DeviceSignature>(command, { boxPublicKey, ...args });
 }
 
 export const api = {
   getState: () => req<ApplianceState>("/api/state"),
   getAudit: () => req<AuditResponse>("/api/audit"),
   getAiStatus: () => req<OllamaStatus>("/api/ai/status"),
-  pairBox: (payload: {
-    pairing_code: string;
-    device_name: string;
-    device_public_key: string;
-    box_name: string;
-    language: Language;
-  }) =>
-    req<{ paired: boolean; box_fingerprint: string; recovery_key: string }>(
-      "/api/wizard/pair",
-      { method: "POST", body: JSON.stringify(payload) }
-    ),
-  completeWizard: (payload: {
-    enable_apps: string[];
-    backup_target: BackupTarget;
-    emergency_kit_printed: boolean;
-  }) =>
+  pairBox,
+  completeWizard: async (
+    deviceId: string,
+    choices: { enable_apps: string[]; backup_target: BackupTarget; emergency_kit_printed: boolean }
+  ) =>
     req<ApplianceState>("/api/wizard/complete", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...choices,
+        ...(await sign("sign_wizard", {
+          deviceId,
+          enableApps: choices.enable_apps,
+          backupTarget: choices.backup_target,
+          emergencyKitPrinted: choices.emergency_kit_printed,
+        })),
+      }),
     }),
   downloadEmergencyKitPdf: async (
     recoveryKey: string,
     language: Language,
     backupTarget?: BackupTarget
   ): Promise<Blob> => {
-    const res = await fetch(`${currentApiBase}/api/emergency-kit/pdf`, {
+    const answer = await send("/api/emergency-kit/pdf", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         recovery_key: recoveryKey,
         language,
         backup_target: backupTarget,
       }),
     });
-    if (!res.ok) throw new Error("Failed to generate Emergency Kit PDF");
-    return await res.blob();
+    if (!answer.ok) throw new Error("Failed to generate Emergency Kit PDF");
+    return new Blob([answer.body], { type: answer.type });
   },
   proposeAction: (action: string, params: Record<string, unknown> = {}) =>
     req<ActionProposal>("/api/actions/propose", {
@@ -97,9 +261,8 @@ export const api = {
     biometric_verified = false,
     double_confirmed = false
   ) => {
-    let authFields: { device_public_key?: string; signature?: string } = {};
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-      const { invoke } = await import("@tauri-apps/api/core");
+    let authFields: DeviceSignature = {};
+    if (inTauri()) {
       const sortObj = (v: unknown): unknown => {
         if (Array.isArray(v)) return v.map(sortObj);
         if (v && typeof v === "object") {
@@ -117,18 +280,18 @@ export const api = {
       const paramsSha256 = Array.from(new Uint8Array(digest))
         .map((b) => b.toString(16).padStart(2, "0"))
         .join("");
-      authFields = await invoke<{ device_public_key: string; signature: string }>(
-        "sign_approval",
-        { proposalId: id, action, paramsSha256 }
-      );
+      authFields = await native("sign_approval", { proposalId: id, action, paramsSha256 });
     }
     return req<ActionProposal>(`/api/actions/${id}/approve`, {
       method: "POST",
       body: JSON.stringify({ biometric_verified, double_confirmed, ...authFields }),
     });
   },
-  rejectAction: (id: string) =>
-    req<ActionProposal>(`/api/actions/${id}/reject`, { method: "POST" }),
+  rejectAction: async (id: string) =>
+    req<ActionProposal>(`/api/actions/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify(await sign("sign_rejection", { proposalId: id })),
+    }),
   chatAi: (message: string, language: Language, prefer_ollama: boolean) =>
     req<ChatResponse>("/api/ai/chat", {
       method: "POST",
@@ -144,24 +307,22 @@ export const api = {
 };
 
 export async function discoverAppliances(): Promise<DiscoveredBox[]> {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<DiscoveredBox[]>("discover_appliances");
+  if (inTauri()) {
+    return await native<DiscoveredBox[]>("discover_appliances");
   }
   return [
     {
       name: "Bastion Sandbox Local",
       host: "127.0.0.1",
-      api_url: currentApiBase,
+      api_url: current.base,
       mode: "sandbox",
     },
   ];
 }
 
 export async function getDeviceIdentity(): Promise<DeviceIdentity> {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<DeviceIdentity>("get_or_create_device_identity");
+  if (inTauri()) {
+    return await native<DeviceIdentity>("get_or_create_device_identity");
   }
   return {
     device_name: "PC-Pessoal",
@@ -171,9 +332,8 @@ export async function getDeviceIdentity(): Promise<DeviceIdentity> {
 }
 
 export async function openNativeExplorerFolder(pathHint: string): Promise<boolean> {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_explorer_folder", { pathHint });
+  if (inTauri()) {
+    await native("open_explorer_folder", { pathHint });
     return true;
   }
   return false;
@@ -183,10 +343,9 @@ export async function saveAndOpenEmergencyKitPdf(
   blob: Blob,
   filename = "BastionOS-Emergency-Kit.pdf"
 ): Promise<string | null> {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    const { invoke } = await import("@tauri-apps/api/core");
+  if (inTauri()) {
     const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-    return await invoke<string>("save_and_open_pdf", { bytes, filename });
+    return await native<string>("save_and_open_pdf", { bytes, filename });
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

@@ -17,7 +17,20 @@ import {
   Usb,
   XCircle,
 } from "lucide-react";
-import { api, discoverAppliances, getApiBase, getDeviceIdentity, openNativeExplorerFolder, saveAndOpenEmergencyKitPdf, setApiBase, type DiscoveredBox } from "./api";
+import {
+  api,
+  BoxError,
+  chooseBox,
+  connect,
+  discoverAppliances,
+  getApiBase,
+  getConnection,
+  getDeviceIdentity,
+  loadBoxKeys,
+  openNativeExplorerFolder,
+  saveAndOpenEmergencyKitPdf,
+  type DiscoveredBox,
+} from "./api";
 import { knownAction } from "./actions";
 import { copy } from "./i18n";
 import type {
@@ -52,6 +65,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [boxes, setBoxes] = useState<DiscoveredBox[]>([]);
   const [activeApi, setActiveApi] = useState<string>(getApiBase());
+  // "unknown": it answers, but has not proved to be a box this computer paired with.
+  const [link, setLink] = useState<"checking" | "trusted" | "unknown" | "silent">("checking");
+  const [hasOwnBox, setHasOwnBox] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Wizard state
@@ -59,6 +75,7 @@ export default function App() {
   const [boxName, setBoxName] = useState("Bastion Casa");
   const [pairingCode, setPairingCode] = useState("");
   const [recoveryKey, setRecoveryKey] = useState("");
+  const [deviceId, setDeviceId] = useState("");
   const [selectedApps, setSelectedApps] = useState<string[]>(["nextcloud", "adguard"]);
   const [backupTarget, setBackupTarget] = useState<BackupTarget>("usb");
   const [kitConfirmed, setKitConfirmed] = useState(false);
@@ -78,59 +95,99 @@ export default function App() {
     setTimeout(() => setToast(null), 4000);
   };
 
+  const problem = (err: unknown, fallback: string) =>
+    err instanceof BoxError ? t[err.code] : err instanceof Error ? err.message : fallback;
+
+  // Answers that arrive after the app moved to another box are dropped.
   const refresh = useCallback(async () => {
+    const asked = getConnection();
     try {
       const [s, a] = await Promise.all([api.getState(), api.getAudit()]);
+      if (asked !== getConnection()) return;
       setState(s);
       setAudit(a);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reach bastion-core");
+      if (asked !== getConnection()) return;
+      setError(problem(err, "Failed to reach bastion-core"));
     }
-  }, []);
+  }, [lang]);
 
   const refreshAiStatus = useCallback(async () => {
+    const asked = getConnection();
     try {
       const o = await api.getAiStatus();
-      setAiStatus(o);
+      if (asked === getConnection()) setAiStatus(o);
     } catch {
       // Non-blocking background check
     }
   }, []);
 
-  const scanLan = useCallback(async () => {
-    const found = await discoverAppliances();
-    setBoxes(found);
-    const liveBox = found.find((b) => b.mode === "live");
-    if (liveBox && activeApi === "http://127.0.0.1:8420") {
-      setApiBase(liveBox.api_url);
-      setActiveApi(liveBox.api_url);
+  const openBox = async (url: string) => {
+    setLink("checking");
+    setState(null);
+    setAudit(null);
+    setAiStatus(null);
+    setMessages([]);
+    setRedConfirm({});
+    setError(null);
+    setWizStep(1);
+    setRecoveryKey("");
+    const opening = connect(url);
+    const asked = getConnection();
+    setActiveApi(getApiBase());
+    try {
+      const found = await opening;
+      if (getApiBase() !== asked.base) return;
+      setHasOwnBox((await loadBoxKeys()).length > 0);
+      setLink(found);
+      if (found === "trusted") {
+        void refresh();
+        void refreshAiStatus();
+      }
+    } catch (err) {
+      if (getApiBase() !== asked.base) return;
+      setLink("silent");
+      setError(problem(err, "Failed to reach the box"));
     }
-  }, [activeApi]);
+  };
 
   useEffect(() => {
-    void scanLan().then(() => {
-      void refresh();
-      void refreshAiStatus();
-    });
-  }, [scanLan, refresh, refreshAiStatus]);
+    void (async () => {
+      let first: DiscoveredBox | undefined;
+      try {
+        const found = await discoverAppliances();
+        setBoxes(found);
+        first = await chooseBox(found);
+      } catch (err) {
+        setError(problem(err, "Discovery failed"));
+      }
+      // An address chosen when the app was built is not replaced by what the network announces.
+      const fixed = Boolean(import.meta.env.VITE_BASTION_API);
+      await openBox((!fixed && first?.api_url) || getApiBase());
+    })();
+    // Once: after this, only the owner changes box.
+  }, []);
 
   const handlePair = async () => {
     try {
       setError(null);
       const identity = await getDeviceIdentity();
-      const res = await api.pairBox({
-        pairing_code: pairingCode,
+      const res = await api.pairBox(pairingCode, {
         device_name: identity.device_name,
         device_public_key: identity.public_key,
         box_name: boxName,
         language: lang,
       });
-      setRecoveryKey(res.recovery_key);
+      setPairingCode("");
+      setDeviceId(res.device.device_id);
+      setRecoveryKey(res.recovery_key ?? "");
       setWizStep(2);
+      setLink("trusted");
       await refresh();
+      void refreshAiStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Pairing failed");
+      setError(problem(err, "Pairing failed"));
     }
   };
 
@@ -144,20 +201,20 @@ export default function App() {
           : (lang === "pt" ? "Kit de Emergência PDF descarregado!" : "Emergency Kit PDF downloaded!")
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PDF failed");
+      setError(problem(err, "PDF failed"));
     }
   };
 
   const handleFinishWizard = async () => {
     try {
-      await api.completeWizard({
+      await api.completeWizard(deviceId, {
         enable_apps: selectedApps,
         backup_target: backupTarget,
         emergency_kit_printed: kitConfirmed,
       });
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Setup failed");
+      setError(problem(err, "Setup failed"));
     }
   };
 
@@ -176,13 +233,17 @@ export default function App() {
       notify(lang === "pt" ? `Executado: ${known.pt}` : `Executed: ${known.en}`);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Approval failed");
+      setError(problem(err, "Approval failed"));
     }
   };
 
   const handleReject = async (id: string) => {
-    await api.rejectAction(id);
-    await refresh();
+    try {
+      await api.rejectAction(id);
+      await refresh();
+    } catch (err) {
+      setError(problem(err, "Rejection failed"));
+    }
   };
 
   const handleSendChat = async (overrideMsg?: string) => {
@@ -205,7 +266,7 @@ export default function App() {
       ]);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chat failed");
+      setError(problem(err, "Chat failed"));
     } finally {
       setChatBusy(false);
     }
@@ -219,30 +280,49 @@ export default function App() {
     }
   };
 
-  if (!state) {
+  const boxPicker = boxes.length > 1 && (
+    <select
+      value={activeApi}
+      onChange={(e) => void openBox(e.target.value)}
+      aria-label={t.boxPicker}
+      className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
+    >
+      {boxes.map((b) => (
+        <option key={b.api_url} value={b.api_url}>
+          {b.name} ({b.mode}) · {b.api_url}
+        </option>
+      ))}
+    </select>
+  );
+
+  const unknown = link === "unknown";
+  if (!state && !unknown) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
         <Shield className="w-12 h-12 text-emerald-400 animate-pulse" />
         <p className="text-lg font-medium">
           {error
             ? lang === "pt"
-              ? "A aguardar ligacao ao motor Bastion Core (127.0.0.1:8420)..."
-              : "Waiting for Bastion Core (127.0.0.1:8420)..."
+              ? `A aguardar ligação à caixa (${activeApi})...`
+              : `Waiting for the box (${activeApi})...`
             : "BastionOS..."}
         </p>
         {error && <p className="text-sm text-rose-400">{error}</p>}
         <button
-          onClick={() => void refresh()}
+          onClick={() => void (link === "trusted" ? refresh() : openBox(activeApi))}
           className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm"
         >
-          Tentar novamente
+          {t.retry}
         </button>
+        <div className="w-full max-w-sm">{boxPicker}</div>
       </div>
     );
   }
 
   // 3-Step First-Boot Wizard
-  if (!state.wizard_completed) {
+  // An unknown box only ever gets its first step: nothing it says about itself is used.
+  const step = unknown ? 1 : wizStep;
+  if (!state || !state.wizard_completed) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-xl bg-slate-900/90 border border-slate-800 rounded-3xl p-8 shadow-2xl">
@@ -253,7 +333,9 @@ export default function App() {
               </div>
               <div>
                 <h1 className="text-xl font-semibold">{t.wizardTitle}</h1>
-                <p className="text-xs text-slate-400">{t.sandboxBadge}</p>
+                <p className="text-xs text-slate-400">
+                  {unknown || state?.mode === "live" ? activeApi : t.sandboxBadge}
+                </p>
               </div>
             </div>
             <button
@@ -272,12 +354,21 @@ export default function App() {
             </div>
           )}
 
-          {wizStep === 1 && (
+          {step === 1 && (
             <div className="space-y-4">
               <h2 className="font-semibold text-emerald-400">{t.step1Title}</h2>
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300">
-                {t.boxFound}
+                {unknown ? t.unknownBox : t.boxFound}
               </div>
+              {unknown && hasOwnBox && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-200"
+                >
+                  {t.notYourBox}
+                </div>
+              )}
+              {boxPicker}
               <div>
                 <label className="block text-xs text-slate-400 mb-1">{t.boxNameLabel}</label>
                 <input
@@ -294,7 +385,7 @@ export default function App() {
                   placeholder="BSTN-XXXX-XXXX"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
                 />
-                {state.mode === "sandbox" && (
+                {state?.mode === "sandbox" && (
                   <button
                     type="button"
                     onClick={() => setPairingCode("BSTN-4829-K7Q2")}
@@ -314,7 +405,7 @@ export default function App() {
             </div>
           )}
 
-          {wizStep === 2 && (
+          {step === 2 && (
             <div className="space-y-4">
               <h2 className="font-semibold text-emerald-400">{t.step2Title}</h2>
               {(["nextcloud", "adguard"] as const).map((id) => {
@@ -378,7 +469,7 @@ export default function App() {
             </div>
           )}
 
-          {wizStep === 3 && (
+          {step === 3 && (
             <div className="space-y-4">
               <h2 className="font-semibold text-emerald-400">{t.step3Title}</h2>
               <div className="p-4 rounded-2xl bg-slate-950 border border-sky-500/40 text-center">
@@ -479,7 +570,7 @@ export default function App() {
 
         <div className="space-y-2 pt-4 border-t border-slate-800">
           <div className="text-[11px] text-slate-400">{state.mode === "live" ? `Live · ${activeApi}` : t.sandboxBadge}</div>
-          {boxes.length > 1 && (<select value={activeApi} onChange={(e) => { setApiBase(e.target.value); setActiveApi(e.target.value); void refresh(); void refreshAiStatus(); }} className="w-full px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200">{boxes.map((b) => (<option key={b.api_url} value={b.api_url}>{b.name} ({b.mode})</option>))}</select>)}
+          {boxPicker}
           <div className="flex items-center justify-between">
             <button
               onClick={() => setLang(lang === "pt" ? "en" : "pt")}

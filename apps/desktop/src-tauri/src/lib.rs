@@ -4,7 +4,8 @@ use rand::rngs::OsRng;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -29,13 +30,18 @@ struct SignedApproval {
     signature: String,
 }
 
-fn load_or_create_signing_key() -> Result<(SigningKey, PathBuf), String> {
+fn bastion_dir() -> Result<PathBuf, String> {
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
     let dir = base.join("Bastion");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn load_or_create_signing_key() -> Result<(SigningKey, PathBuf), String> {
+    let dir = bastion_dir()?;
     let key_file = dir.join("device_ed25519.key");
 
     let signing_key = if key_file.is_file() {
@@ -65,14 +71,106 @@ fn sign_approval(
     action: String,
     params_sha256: String,
 ) -> Result<SignedApproval, String> {
+    sign(&format!(
+        "approve:{}:{}:{}",
+        proposal_id, action, params_sha256
+    ))
+}
+
+fn sign(msg: &str) -> Result<SignedApproval, String> {
     let (signing_key, _) = load_or_create_signing_key()?;
-    let msg = format!("approve:{}:{}:{}", proposal_id, action, params_sha256);
     let sig = signing_key.sign(msg.as_bytes());
     let pub_hex = hex::encode(signing_key.verifying_key().to_bytes());
     Ok(SignedApproval {
         device_public_key: format!("ed25519:{}", pub_hex),
         signature: hex::encode(sig.to_bytes()),
     })
+}
+
+// Each purpose has its own prefix and its own command: the window never asks for a signature over
+// text of its choice. `protocol-vectors.json` keeps these equal to bastion-core's.
+fn rejection_message(box_public_key: &str, proposal_id: &str) -> String {
+    format!("reject:{}:{}", box_public_key, proposal_id)
+}
+
+fn wizard_message(
+    box_public_key: &str,
+    device_id: &str,
+    enable_apps: &[String],
+    backup_target: &str,
+    emergency_kit_printed: bool,
+) -> String {
+    format!(
+        "wizard.complete:{}:{}:{}:{}:{}",
+        box_public_key,
+        device_id,
+        enable_apps.join(","),
+        backup_target,
+        emergency_kit_printed
+    )
+}
+
+#[tauri::command]
+fn sign_rejection(box_public_key: String, proposal_id: String) -> Result<SignedApproval, String> {
+    sign(&rejection_message(&box_public_key, &proposal_id))
+}
+
+#[tauri::command]
+fn sign_wizard(
+    box_public_key: String,
+    device_id: String,
+    enable_apps: Vec<String>,
+    backup_target: String,
+    emergency_kit_printed: bool,
+) -> Result<SignedApproval, String> {
+    sign(&wizard_message(
+        &box_public_key,
+        &device_id,
+        &enable_apps,
+        &backup_target,
+        emergency_kit_printed,
+    ))
+}
+
+fn is_box_key(key: &str) -> bool {
+    key.strip_prefix("ed25519:").is_some_and(|raw| {
+        raw.len() == 64 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn read_box_keys(file: &Path) -> Result<Vec<String>, String> {
+    match fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {}", file.display(), e)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {}", file.display(), e)),
+    }
+}
+
+fn add_box_key(file: &Path, key: String) -> Result<(), String> {
+    if !is_box_key(&key) {
+        return Err("Invalid box key".to_string());
+    }
+    let mut keys = read_box_keys(file)?;
+    if keys.contains(&key) {
+        return Ok(());
+    }
+    keys.push(key);
+    let text = serde_json::to_string_pretty(&keys).map_err(|e| e.to_string())?;
+    // Written aside and renamed, so a crash never leaves half a file.
+    let draft = file.with_extension("json.new");
+    fs::write(&draft, text).map_err(|e| e.to_string())?;
+    fs::rename(&draft, file).map_err(|e| e.to_string())
+}
+
+/// The keys of the boxes this computer paired with.
+#[tauri::command]
+fn load_box_keys() -> Result<Vec<String>, String> {
+    read_box_keys(&bastion_dir()?.join("boxes.json"))
+}
+
+#[tauri::command]
+fn keep_box_key(public_key: String) -> Result<(), String> {
+    add_box_key(&bastion_dir()?.join("boxes.json"), public_key)
 }
 
 #[tauri::command]
@@ -86,7 +184,11 @@ fn discover_appliances() -> Vec<DiscoveredBox> {
             while Instant::now() < deadline {
                 match receiver.recv_timeout(Duration::from_millis(200)) {
                     Ok(ServiceEvent::ServiceResolved(info)) => {
-                        if let Some(ip) = info.get_addresses_v4().iter().next() {
+                        // This computer is trusted without a signature: nobody on the network
+                        // may announce it as their address.
+                        if let Some(ip) =
+                            info.get_addresses_v4().iter().find(|ip| !ip.is_loopback())
+                        {
                             let port = info.get_port();
                             let api_url = format!("http://{}:{}", ip, port);
                             if seen_urls.insert(api_url.clone()) {
@@ -155,10 +257,7 @@ fn open_explorer_folder(path_hint: String) -> Result<String, String> {
 
     let readme = sandbox_dir.join("LEIA-ME.txt");
     if !readme.exists() {
-        let _ = fs::write(
-            &readme,
-            "Pasta local da tua Cloud Pessoal BastionOS.\r\n",
-        );
+        let _ = fs::write(&readme, "Pasta local da tua Cloud Pessoal BastionOS.\r\n");
     }
 
     #[cfg(target_os = "windows")]
@@ -208,9 +307,70 @@ pub fn run() {
             discover_appliances,
             get_or_create_device_identity,
             sign_approval,
+            sign_rejection,
+            sign_wizard,
+            load_box_keys,
+            keep_box_key,
             open_explorer_folder,
             save_and_open_pdf
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bastion desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_the_ones_bastion_core_checks() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/protocol-vectors.json")).unwrap();
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+
+        let reject = &vectors["reject"];
+        assert_eq!(
+            rejection_message(
+                &text(&reject["box_public_key"]),
+                &text(&reject["proposal_id"])
+            ),
+            text(&reject["message"])
+        );
+        let asked = &vectors["wizard"]["request"];
+        let apps: Vec<String> = asked["enable_apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect();
+        assert_eq!(
+            wizard_message(
+                &text(&asked["box_public_key"]),
+                &text(&asked["device_id"]),
+                &apps,
+                &text(&asked["backup_target"]),
+                asked["emergency_kit_printed"].as_bool().unwrap(),
+            ),
+            text(&vectors["wizard"]["message"])
+        );
+    }
+
+    #[test]
+    fn box_keys_are_kept_once_and_a_damaged_file_is_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("bastion-keys-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("boxes.json");
+        let key = format!("ed25519:{}", "ab".repeat(32));
+
+        assert_eq!(read_box_keys(&file).unwrap(), Vec::<String>::new());
+        add_box_key(&file, key.clone()).unwrap();
+        add_box_key(&file, key.clone()).unwrap();
+        assert_eq!(read_box_keys(&file).unwrap(), vec![key.clone()]);
+        assert!(add_box_key(&file, "ed25519:zz".to_string()).is_err());
+
+        fs::write(&file, "[").unwrap();
+        assert!(add_box_key(&file, key).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

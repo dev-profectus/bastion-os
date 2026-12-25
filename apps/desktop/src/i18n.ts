@@ -59,6 +59,18 @@ export const copy: Record<Language, Record<string, string>> = {
     simUsb: "Ligar/Desligar Disco USB",
     simDisk: "Simular Disco 90%",
     explorerToast: "Pasta privada pronta no Explorador:",
+    unknownBox:
+      "Este computador ainda não confirmou esta caixa. Escreve o código dela: serve para emparelhar e, num computador já emparelhado, para confirmar que é a tua. O código não é enviado.",
+    notYourBox:
+      "Atenção: não é nenhuma das caixas que este computador conhece. Se não estás a instalar outra, desliga e verifica a tua rede.",
+    unproven:
+      "Quem respondeu não provou ser a tua caixa. Nada do que disse foi usado. Verifica a rede e tenta de novo.",
+    refused:
+      "A caixa recusou: o código está errado, já está emparelhada com outro computador, ou houve demasiadas tentativas (espera 5 minutos).",
+    silent:
+      "Esta caixa não respondeu, ou tem uma versão que ainda não prova a sua identidade. Atualiza a caixa primeiro.",
+    boxPicker: "Escolher caixa",
+    retry: "Tentar novamente",
   },
   en: {
     brandSub: "Your Personal Cloud",
@@ -117,5 +129,17 @@ export const copy: Record<Language, Record<string, string>> = {
     simUsb: "Plug/Unplug USB Drive",
     simDisk: "Simulate 90% Disk",
     explorerToast: "Private folder ready in Explorer:",
+    unknownBox:
+      "This computer has not confirmed this box yet. Type its code: it pairs the box or, on a computer that is already paired, confirms that the box is yours. The code is not sent.",
+    notYourBox:
+      "Careful: this is none of the boxes this computer knows. If you are not setting up another one, stop and check your network.",
+    unproven:
+      "Whoever answered did not prove to be your box. Nothing it said was used. Check your network and try again.",
+    refused:
+      "The box refused: the code is wrong, it is already paired with another computer, or there were too many attempts (wait 5 minutes).",
+    silent:
+      "This box did not answer, or its version cannot prove its identity yet. Update the box first.",
+    boxPicker: "Choose box",
+    retry: "Try again",
   },
 };
