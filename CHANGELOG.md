@@ -4,6 +4,9 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The certified-stacks CI gate and the provisioner use `compose-guard` 1.6.1 (34 rules); catalog scores are unchanged (92). An appliance gets it when the provisioner runs again.
+
 ## [1.6.1] - 2026-12-24
 
 ### Security

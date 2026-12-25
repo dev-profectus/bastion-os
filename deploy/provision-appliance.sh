@@ -10,7 +10,7 @@ REPO_DIR="${BASTION_REPO_DIR:-/opt/bastion-os}"
 STATE_DIR="/var/lib/bastion"
 ETC_DIR="/etc/bastion"
 APPS_DIR="/srv/bastion/apps"
-COMPOSE_GUARD_VERSION="1.6.0"
+COMPOSE_GUARD_VERSION="1.6.1"
 
 echo "[1/6] Installing base packages (Python, Avahi mDNS, Docker, Restic, UFW)..."
 export DEBIAN_FRONTEND=noninteractive

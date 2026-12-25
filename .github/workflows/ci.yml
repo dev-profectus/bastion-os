@@ -61,7 +61,7 @@ jobs:
           python -c "from bastion_core.catalog import load_catalog; c = load_catalog(); print('Certified:', list(c.keys()))"
 
   certified-stacks:
-    name: Certified Stacks (compose-guard 1.6.0 & boot test)
+    name: Certified Stacks (compose-guard 1.6.1 & boot test)
     runs-on: ubuntu-latest
     env:
       APPS: ${{ github.workspace }}/.ci-apps
@@ -75,13 +75,13 @@ jobs:
           pip install -e services/agent
           # As root, like the agent: data dirs get handed to the container users.
           sudo APPS="$APPS" "$(which python)" -c "import os; from pathlib import Path; from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose; [render_certified_compose(a, Path(os.environ['APPS'])) for a in CERTIFIED_TEMPLATES]"
-      - name: compose-guard gate (33 CIS/CWE rules)
+      - name: compose-guard gate (34 CIS/CWE rules)
         run: |
-          docker run --rm -v "$APPS:/scan:ro" ghcr.io/dev-profectus/compose-guard:1.6.0 \
+          docker run --rm -v "$APPS:/scan:ro" ghcr.io/dev-profectus/compose-guard:1.6.1 \
             /scan --min-score 90 --fail-on high
       - name: Manifest scores match the scanner
         run: |
-          docker run --rm -v "$APPS:/scan:ro" ghcr.io/dev-profectus/compose-guard:1.6.0 \
+          docker run --rm -v "$APPS:/scan:ro" ghcr.io/dev-profectus/compose-guard:1.6.1 \
             /scan --format json --fail-on none > report.json
           python - <<'PY'
           import json
