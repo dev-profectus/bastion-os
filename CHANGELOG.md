@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-26
+
 ### Security
 - **Newest audit entries removed or rewritten on a running box** left a shorter chain that still verified. The core now holds the stored chain against the last entry it wrote, in `GET /api/audit/verify`, `chain_valid`, the export and `bastion_audit_chain_valid`. What was cut while the core was stopped still shows only in `head_hash` and the count.
 
@@ -13,6 +15,9 @@ All notable changes to BastionOS will be documented in this file.
 
 ### Fixed
 - The desktop showed the chain failure banner in English whatever the language.
+
+### Changed
+- Certified stacks are checked with `compose-guard` 1.7.0 (CG001–CG035), in CI and on the box.
 
 ## [1.7.0] - 2026-12-25
 
