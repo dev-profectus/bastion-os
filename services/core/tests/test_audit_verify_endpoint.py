@@ -127,12 +127,38 @@ def test_deleted_row_breaks_the_link_of_the_next(
     assert body["broken_at"] == broken_at
 
 
-def test_truncated_tail_is_only_visible_through_head_and_count(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("first_removed", "broken_at"), [(5, 5), (3, 3), (1, 1)])
+def test_a_running_core_sees_its_newest_entries_removed(
+    tmp_path: Path, first_removed: int, broken_at: int
+) -> None:
+    db = tmp_path / "audit.db"
+    api, client = _app_with_events(db)
+    _sql(db, "DELETE FROM audit_log WHERE seq >= ?", (first_removed,))
+    after = _verify(client)
+    assert (after["valid"], after["broken_at"]) == (False, broken_at)
+    assert client.get("/api/audit").json()["chain_valid"] is False
+    # Recording more does not paper over the hole.
+    _record(api.state.engine.audit, 1)
+    assert _verify(client)["valid"] is False
+
+
+def test_a_tail_rewritten_into_a_consistent_chain_is_seen(tmp_path: Path) -> None:
+    db = tmp_path / "audit.db"
+    _, client = _app_with_events(db)
+    _sql(db, "DELETE FROM audit_log WHERE seq = 5")
+    other = AuditLog(store=BastionStore(db_path=db))  # continues the chain from entry 4
+    _record(other, 1)
+    after = _verify(client)
+    assert (after["valid"], after["broken_at"]) == (False, 5)
+
+
+def test_what_was_removed_before_the_start_only_shows_in_head_and_count(tmp_path: Path) -> None:
     """A hash chain cannot prove that newer entries never existed: pin that limit down."""
     db = tmp_path / "audit.db"
     _, client = _app_with_events(db)
     before = _verify(client)
     _sql(db, "DELETE FROM audit_log WHERE seq = 5")
+    client = TestClient(create_app(db_path=db, agent_secret="test-only"))
     after = _verify(client)
     assert after["valid"] is True
     assert after["entries_checked"] == 4

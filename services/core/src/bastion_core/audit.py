@@ -34,15 +34,31 @@ class AuditLog:
         """Walk the whole stored chain and report the first entry that does not verify.
 
         Reads SQLite directly (not the in-memory cache), so edits made to the database
-        after startup are detected. Removing the newest entries leaves a valid shorter
-        chain: compare ``head_hash`` / ``entries_checked`` with an earlier reading.
+        after startup are detected. See ``export_persisted`` for the newest entries.
         """
-        return self._verify_rows(self._read_rows())
+        return self.export_persisted()[0]
 
     def export_persisted(self) -> tuple[AuditVerification, list[dict[str, Any]]]:
-        """The stored rows and their verification, both from the same database snapshot."""
+        """The stored rows and their verification, both from the same database snapshot.
+
+        A chain that lost or rewrote its newest entries still links up, so it is also held
+        against the last entry this process knows. What was removed while the core was
+        stopped cannot be seen: compare ``head_hash`` with an earlier reading.
+        """
+        with self._lock:
+            seq, entry_hash = self._tail  # read first: the rows can only be as new or newer
         rows = self._read_rows()
-        return self._verify_rows(rows), rows
+        report = self._verify_rows(rows)
+        if report.valid and seq and not self._holds(rows, seq, entry_hash):
+            last = int(rows[-1]["seq"]) if rows else 0
+            report = AuditVerification(
+                valid=False, entries_checked=len(rows), broken_at=min(last + 1, seq)
+            )
+        return report, rows
+
+    @staticmethod
+    def _holds(rows: list[dict[str, Any]], seq: int, entry_hash: str) -> bool:
+        return any(r["seq"] == seq and r["entry_hash"] == entry_hash for r in reversed(rows))
 
     def _read_rows(self) -> list[dict[str, Any]]:
         if self._store is None:
