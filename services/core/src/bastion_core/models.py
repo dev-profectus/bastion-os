@@ -148,6 +148,8 @@ class AuditVerification(BaseModel):
     entries_checked: int
     broken_at: int | None = None
     head_hash: str | None = None
+    # Every stored entry; 'entries_checked' stops at the first one that does not verify.
+    total_entries: int = 0
 
 
 class AuditEvent(BaseModel):

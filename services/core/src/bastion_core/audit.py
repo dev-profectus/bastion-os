@@ -54,6 +54,7 @@ class AuditLog:
             report = AuditVerification(
                 valid=False, entries_checked=len(rows), broken_at=min(last + 1, seq)
             )
+        report.total_entries = len(rows)
         return report, rows
 
     @staticmethod

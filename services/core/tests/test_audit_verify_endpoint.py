@@ -56,6 +56,7 @@ def test_empty_chain_is_valid_without_head(tmp_path: Path) -> None:
         "entries_checked": 0,
         "broken_at": None,
         "head_hash": None,
+        "total_entries": 0,
     }
 
 
@@ -66,6 +67,7 @@ def test_intact_chain_reports_head_hash(tmp_path: Path) -> None:
         "entries_checked": 5,
         "broken_at": None,
         "head_hash": api.state.engine.audit.list_events(limit=1)[0].entry_hash,
+        "total_entries": 5,
     }
 
 
@@ -105,6 +107,7 @@ def test_single_row_tampering_is_located(tmp_path: Path, column: str, value: obj
         "entries_checked": 3,
         "broken_at": 3,
         "head_hash": None,
+        "total_entries": 5,
     }
 
 
@@ -223,3 +226,11 @@ def test_audit_list_and_verify_endpoints_agree_after_sqlite_tampering(tmp_path: 
     assert verify_after["broken_at"] == 2
     assert audit_after.json()["chain_valid"] is False
     assert audit_after.json()["chain_valid"] == verify_after["valid"]
+
+
+def test_total_counts_entries_past_the_first_broken_one(tmp_path: Path) -> None:
+    db = tmp_path / "audit.db"
+    _, client = _app_with_events(db)
+    _sql(db, "UPDATE audit_log SET actor = 'x' WHERE seq = 2")
+    after = _verify(client)
+    assert (after["broken_at"], after["entries_checked"], after["total_entries"]) == (2, 2, 5)

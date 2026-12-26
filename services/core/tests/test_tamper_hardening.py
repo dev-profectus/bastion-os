@@ -76,6 +76,7 @@ def test_a_damaged_row_is_reported_and_does_not_stop_the_core(
         "entries_checked": 3,
         "broken_at": 3,
         "head_hash": None,
+        "total_entries": 3,
     }
     assert client.get("/api/audit").json()["chain_valid"] is False
     app.state.engine.propose_action(action="system.diagnose")
