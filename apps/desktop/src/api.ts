@@ -2,6 +2,7 @@ import type {
   ActionProposal,
   ApplianceState,
   AuditResponse,
+  AuditVerification,
   BackupTarget,
   ChatResponse,
   Language,
@@ -215,6 +216,7 @@ async function sign(command: string, args: Record<string, unknown>): Promise<Dev
 export const api = {
   getState: () => req<ApplianceState>("/api/state"),
   getAudit: () => req<AuditResponse>("/api/audit"),
+  verifyAudit: () => req<AuditVerification>("/api/audit/verify"),
   getAiStatus: () => req<OllamaStatus>("/api/ai/status"),
   pairBox,
   completeWizard: async (

@@ -124,6 +124,14 @@ export interface AuditEvent {
   entry_hash: string;
 }
 
+export interface AuditVerification {
+  valid: boolean;
+  entries_checked: number;
+  broken_at: number | null;
+  head_hash: string | null;
+  total_entries?: number;
+}
+
 export interface AuditResponse {
   chain_valid: boolean;
   count: number;

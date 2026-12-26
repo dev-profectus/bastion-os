@@ -32,6 +32,7 @@ import {
   type DiscoveredBox,
 } from "./api";
 import { knownAction } from "./actions";
+import { AuditCheck } from "./AuditCheck";
 import { copy } from "./i18n";
 import type {
   ActionProposal,
@@ -1130,7 +1131,7 @@ export default function App() {
                 ) : (
                   <ShieldAlert className="w-5 h-5" />
                 )}
-                <span>{audit.chain_valid ? t.auditValid : "Audit chain integrity failed!"}</span>
+                <span>{audit.chain_valid ? t.auditValid : t.auditBroken}</span>
               </div>
               <span
                 className={`text-xs font-mono ${
@@ -1140,6 +1141,7 @@ export default function App() {
                 {audit.chain_valid ? "CHAIN_OK" : "TAMPERED"} · {audit.count}
               </span>
             </div>
+            <AuditCheck t={t} />
             <div className="space-y-2">
               {audit.events.map((ev) => (
                 <div
