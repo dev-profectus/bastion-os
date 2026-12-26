@@ -4,6 +4,16 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Newest audit entries removed or rewritten on a running box** left a shorter chain that still verified. The core now holds the stored chain against the last entry it wrote, in `GET /api/audit/verify`, `chain_valid`, the export and `bastion_audit_chain_valid`. What was cut while the core was stopped still shows only in `head_hash` and the count.
+
+### Added
+- A **Verify chain** button on the desktop's security page: it shows the number of events and the latest hash, or the first broken event.
+- `total_entries` in `GET /api/audit/verify`.
+
+### Fixed
+- The desktop showed the chain failure banner in English whatever the language.
+
 ## [1.7.0] - 2026-12-25
 
 **Update the box first, then the desktop app on every computer.** Each paired computer then asks for the factory code once, to confirm its box. Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
