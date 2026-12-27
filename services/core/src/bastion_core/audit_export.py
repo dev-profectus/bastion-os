@@ -47,15 +47,15 @@ def safe_details(details: Any) -> Any:
 
 def json_entry(row: dict[str, Any]) -> dict[str, Any]:
     """One entry with ``details`` parsed; unreadable details stay as the stored text."""
-    entry = {column: _plain(row[column]) for column in COLUMNS if column != "details_json"}
+    entry = {column: _plain(row.get(column)) for column in COLUMNS if column != "details_json"}
     try:
         # Rejects 1e999, lone surrogates and nesting too deep to emit.
         entry["details"] = safe_details(
             json.loads(row["details_json"], parse_constant=_reject_constant)
         )
-    except (TypeError, ValueError, RecursionError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         entry["details"] = None
-        entry["details_json"] = _plain(row["details_json"])
+        entry["details_json"] = _plain(row.get("details_json"))
     return entry
 
 
@@ -71,5 +71,5 @@ def to_csv(rows: list[dict[str, Any]]) -> str:
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(COLUMNS)
-    writer.writerows([csv_cell(row[column]) for column in COLUMNS] for row in rows)
+    writer.writerows([csv_cell(row.get(column)) for column in COLUMNS] for row in rows)
     return buffer.getvalue()

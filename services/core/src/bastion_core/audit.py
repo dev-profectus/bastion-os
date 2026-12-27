@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import threading
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -47,7 +48,13 @@ class AuditLog:
         """
         with self._lock:
             seq, entry_hash = self._tail  # read first: the rows can only be as new or newer
-        rows = self._read_rows()
+        try:
+            rows = self._read_rows()
+        except sqlite3.DatabaseError as exc:
+            if "locked" in str(exc) or "busy" in str(exc):
+                raise  # try again later: nothing says the chain was touched
+            # A dropped table or a damaged file: there is no chain left that verifies.
+            return AuditVerification(valid=False, entries_checked=0, broken_at=1), []
         report = self._verify_rows(rows)
         if report.valid and seq and not self._holds(rows, seq, entry_hash):
             last = int(rows[-1]["seq"]) if rows else 0
@@ -90,9 +97,9 @@ class AuditLog:
         return row
 
     def _row_is_intact(self, row: dict[str, Any], expected_prev: str) -> bool:
-        if row["prev_hash"] != expected_prev:
-            return False
         try:
+            if row["prev_hash"] != expected_prev:
+                return False
             payload = {
                 key: row[key]
                 for key in (
@@ -109,8 +116,8 @@ class AuditLog:
             }
             payload["details"] = json.loads(row["details_json"])
             return self._compute_hash(payload) == row["entry_hash"]
-        except (TypeError, ValueError, RecursionError):
-            # A value that can no longer be parsed or serialised is a tampered value.
+        except (KeyError, TypeError, ValueError, RecursionError):
+            # A missing column or a value that cannot be parsed or serialised: tampered with.
             return False
 
     def record(

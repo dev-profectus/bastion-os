@@ -3,6 +3,8 @@
 All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
+### Security
+- The audit check answers `valid: false` for a dropped or altered audit table instead of failing with 500, which also silenced `bastion_audit_chain_valid`.
 
 ## [1.8.0] - 2026-12-26
 
