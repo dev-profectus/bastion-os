@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-27
+
 Update the box before the desktop app, and run the provisioner again: it installs the script that checks the backups.
 
 ### Added
