@@ -4,15 +4,21 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
-**Breaking: update the box first, then the desktop app on every computer.** A box now only speaks TLS, so an older app does not open it, and this app does not open an older box. Computers that confirmed their box since 1.7.0 need no code. Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
+**Breaking: update the box first, then the desktop app on every computer.** A box now only speaks TLS, so an older app does not open it, and this app does not open an older box. Computers that confirmed their box since 1.7.0 need no code. **Then make a new Emergency Kit in the app: the ones printed before do not recover the box.** Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 
 ### Security
 - **The traffic between the desktop and the box is encrypted (P2):** TLS 1.3 with the key the box already had, checked by the desktop before anything is sent, the recovery key and the Emergency Kit included. No certificate authority, no warning to accept and no fallback to plain HTTP.
+- **The Emergency Kit now recovers the box (P2):** the sheet promised it, but the app had no such option and the box never checked the key. The key is not sent and the new computer replaces the earlier ones. Details in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#how-the-emergency-kit-works).
 - A live core that is started without TLS refuses every request from another computer.
 - The audit check answers `valid: false` for a dropped or altered audit table instead of failing with 500, which also silenced `bastion_audit_chain_valid`.
 - `GET /api/audit/verify` and `/api/audit/export`, which hash the whole chain without authentication, are limited to 30 requests a minute per client.
 
+### Added
+- **Recuperar com Kit de Emergência** on the desktop, for a box this computer does not know or no longer controls.
+- **Criar novo Kit** on the security page, and a notice while no Kit is saved. The Kit before works until the new one is confirmed.
+
 ### Changed
+- The Emergency Kit PDF describes what the app really does. It no longer says that its key decrypts the data: the backups have their own.
 - The service runs `python -m bastion_core.serve`, and the provisioner restarts it and checks that it answers over TLS only.
 - From another computer, `/api/metrics` and the rest of the API need `https`, with the certificate in `/var/lib/bastion/box_tls.crt`.
 

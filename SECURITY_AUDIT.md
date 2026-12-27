@@ -5,8 +5,8 @@ version 1.6.0. It looked for authentication and authorization bypasses, injectio
 denial of service, leaks in errors and logs, and flaws in the signed queue and the audit chain.
 
 **Versions up to and including 1.6.0 are affected by every finding below.** B1 to B8 are fixed in 1.6.1. B9 to B11 needed a
-change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. B12 was a known limit until 1.8.0; its fix is in
-`main` and will be in 1.9.0. Each fix has a test that fails without it.
+change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. B12 was a known limit until 1.8.0, and B13 was found
+while fixing it; both fixes are in `main` and will be in 1.9.0. Each fix has a test that fails without it.
 B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
 
 | Id | Severity | Finding | Fix |
@@ -23,6 +23,7 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
 | B10 | P2 | Anyone on the network could finish the setup | It needs the signature of the paired computer |
 | B11 | P2 | Anyone on the network could reject pending proposals | It needs the signature of a paired computer |
 | B12 | P2 | The traffic could be read on the network, recovery key included | TLS 1.3 with the key of the box, and nothing else |
+| B13 | P2 | The Emergency Kit promised a recovery that did not exist | The Kit signs for a new computer, without being sent |
 
 ## Findings
 
@@ -108,6 +109,13 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
   (`src-tauri/src/tls.rs`) compares that key before it sends anything. The window itself can no longer reach the network. A live core
   started without TLS refuses every other computer. See [below](#how-the-desktop-knows-its-box).
 
+### B13 · P2 · The Emergency Kit could not recover the box
+- **Where:** `emergency_kit.py`, `simulator.py`, `pair_device`; `apps/desktop/src/App.tsx`.
+- **Effect:** the printed Kit told the owner to recover the box from a new computer with its key. The app had no such option, and the
+  box kept a hash of the key that nothing read. Whoever lost their only computer lost control of the box, except through SSH.
+- **Fix:** see [How the Emergency Kit works](#how-the-emergency-kit-works). The old hash is deleted, because those keys crossed the
+  network in the clear (B12): **Kits printed before 1.9.0 do not recover the box**, and the app asks for a new one.
+
 ## How the desktop knows its box
 
 1. On its first start the box makes an Ed25519 key, in a file that only the core can read (`box_ed25519.key`, beside the database). If the
@@ -126,10 +134,28 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
 
 A computer that is already paired types the code once more to confirm its box. Nothing changes on the box.
 
+## How the Emergency Kit works
+
+1. The key on paper has 100 random bits. From it and the key of the box, both sides derive an Ed25519 key and a proof key. The box keeps
+   the public half and the proof key, so reading its database is not enough to recover it. The paper only works for that box.
+2. A new computer signs its own public key, its name and a random value with the Kit. The key itself is not sent. Someone in the middle
+   shows another box key, and what was signed for it is refused by the real box. Each signature is accepted once.
+3. The box answers with a proof made with the Kit, and only then does the computer keep its key, as when pairing.
+4. The new computer takes the place of all the earlier ones, which may have been stolen: their signatures are refused from then on.
+5. A new Kit comes with the answer. The one that was used stops working when the owner confirms that the new one is saved, so an
+   interruption in between does not lock the owner out. Until then both work.
+6. A paired computer makes a new Kit at any time, under **Segurança**. Making and confirming one take its signature over the box and
+   the last Kit, so neither can be repeated.
+7. Five attempts a minute for each address, counted apart from the pairing. The box audits each one it checks, never with the key.
+
 ## Known limits
 
 - TLS hides what is said, not that it is said: addresses, times and sizes can still be seen on the network.
 - A recording made before the update still shows what it showed, such as the recovery key of a pairing done over plain HTTP.
+- Whoever holds the paper and is on the network can take the box over, and whoever controls a paired computer can replace the Kit. The
+  other computers are told that they lost the box, but only when their app is opened.
+- The Kit does not recover a setup that was never finished, or a computer lost before a new Kit was made. Both still need SSH.
+- The Kit does not decrypt the backups: their key is `/etc/bastion/restic.key`, and a copy of it belongs outside the box.
 - The key exchange only resists future quantum computers when the box has OpenSSL 3.5 or later.
 - Reading the state, proposing an action and asking the assistant need no signature. They are limited per minute.
 - A device on the network can still get in the way: block traffic, or use up the five pairing attempts of each five minutes.
@@ -144,7 +170,9 @@ A computer that is already paired types the code once more to confirm its box. N
    app does not open it at all**, and a newer app does not open an older box. It says so, and sends nothing.
 4. A computer that has not confirmed its box since 1.7.0 asks for the factory code once. The provisioner prints it, and it is kept in
    `/etc/bastion/core.env`. The others open the box as before.
-5. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`. A proxy that
+5. Make a new Emergency Kit: the app asks for it on its first page. **Until then, losing the paired computer still locks you out.**
+   Destroy the old sheet.
+6. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`. A proxy that
    ends the TLS itself does not work with the desktop.
-6. Whatever else reads the API over the network, such as the monitoring, has to use `https` with the certificate of the box, which the
+7. Whatever else reads the API over the network, such as the monitoring, has to use `https` with the certificate of the box, which the
    core writes to `/var/lib/bastion/box_tls.crt`. The name in it is `bastion.local`.
