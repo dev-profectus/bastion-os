@@ -6,7 +6,7 @@ denial of service, leaks in errors and logs, and flaws in the signed queue and t
 
 **Versions up to and including 1.6.0 are affected by every finding below.** B1 to B8 are fixed in 1.6.1. B9 to B11 needed a
 change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. B12 was a known limit until 1.8.0, and B13 was found
-while fixing it; both fixes are in `main` and will be in 1.9.0. Each fix has a test that fails without it.
+while fixing it; both are fixed in 1.9.0. Each fix has a test that fails without it.
 B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
 
 | Id | Severity | Finding | Fix |

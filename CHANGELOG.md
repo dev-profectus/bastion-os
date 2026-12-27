@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27
+
 **Breaking: update the box first, then the desktop app on every computer.** A box now only speaks TLS, so an older app does not open it, and this app does not open an older box. Computers that confirmed their box since 1.7.0 need no code. **Then make a new Emergency Kit in the app: the ones printed before do not recover the box.** Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 
 ### Security

@@ -98,6 +98,7 @@ To update an installed appliance, follow the steps at the end of [`SECURITY_AUDI
 - [x] **`v1.6.1`** — Security release: no restart, approval or pairing without the owner's own key or code, approval cards that do not depend on the box, bounded requests, and no root writes through paths the core controls (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md)).
 - [x] **`v1.7.0`** — The desktop knows its box: signed answers, pairing that never sends the factory code, and the owner's signature to finish the setup or reject a proposal (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#how-the-desktop-knows-its-box)).
 - [x] **`v1.8.0`** — The audit check sees the newest entries removed from a running box, a **Verify chain** button in the desktop, and certified stacks checked with `compose-guard` 1.7.0 (CG001–CG035).
+- [x] **`v1.9.0`** — TLS 1.3 between the desktop and the box, pinned to the box's own key, and an Emergency Kit that really recovers the box. **Apps up to `1.8.0` do not open an updated box, and Kits printed before do not recover it** (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box)).
 
 ## License
 
