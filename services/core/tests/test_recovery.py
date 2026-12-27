@@ -449,7 +449,8 @@ def test_the_sandbox_shows_the_whole_flow_without_a_device_key() -> None:
 def printed(client: TestClient, language: str) -> str:
     kit = {"recovery_key": "BSTN-ABCD-EFGH-JKLM-NPQR-STUV", "language": language}
     pdf = client.post("/api/emergency-kit/pdf", json=kit).content
-    streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL)
+    # Only the newline is the separator: a "\r" before it is the last byte of the data.
+    streams = re.findall(rb"stream\r?\n(.*?)\nendstream", pdf, re.DOTALL)
     page = b"".join(zlib.decompress(s) for s in streams if s[:1] == b"x").decode("latin-1")
     return " ".join(re.findall(r"\((.*?)\) Tj", page))
 
