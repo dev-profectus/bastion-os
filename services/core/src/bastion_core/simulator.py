@@ -264,6 +264,12 @@ class BastionSimulator:
                     "allowed_domains": [],
                 },
             ),
+            "vaultwarden": AppRuntimeState(
+                id="vaultwarden",
+                enabled=False,
+                status=AppStatus.STOPPED,
+                version=self.manifests["vaultwarden"].version,
+            ),
         }
         if self.mode == "live":
             for runtime in self.apps.values():

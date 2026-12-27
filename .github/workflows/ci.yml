@@ -95,13 +95,46 @@ jobs:
         run: |
           # The runner's resolver already owns :53.
           sudo sed -i 's/"53:53/"15353:53/' "$APPS/adguard/docker-compose.yml"
-          for app in adguard nextcloud; do
+          for app in adguard nextcloud vaultwarden; do
             cd "$APPS/$app"
             docker compose up -d --wait --wait-timeout 300
             docker compose down
             docker compose up -d --wait --wait-timeout 300
             docker compose down
           done
+      - name: The vault takes no sign-ups except as the README says, and copies itself
+        run: |
+          COMPOSE="docker compose -f $APPS/vaultwarden/docker-compose.yml"
+          sign_up() {
+            curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+              -d '{"email":"owner@example.org","name":"owner"}' \
+              http://127.0.0.1:8083/identity/accounts/register/send-verification-email
+          }
+          alive() {
+            curl -s -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors --fail \
+              http://127.0.0.1:8083/alive
+          }
+          $COMPOSE up -d --wait --wait-timeout 120
+          test "$(sign_up)" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8083/admin)" = 404
+
+          docker exec bastion-vaultwarden sh -c 'rm -f /data/db_*.sqlite3 && exec /vaultwarden backup'
+          sudo python3 - "$APPS/vaultwarden/data" <<'PY'
+          import pathlib, sqlite3, sys
+          [copy] = pathlib.Path(sys.argv[1]).glob("db_*.sqlite3")
+          db = sqlite3.connect(copy)
+          assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+          assert db.execute("SELECT count(*) FROM users").fetchone() == (0,)
+          PY
+
+          $COMPOSE stop
+          first="$($COMPOSE run -d --rm --service-ports -e SIGNUPS_ALLOWED=true vaultwarden | tail -n 1)"
+          alive
+          test "$(sign_up)" = 200
+          docker stop "$first"
+          $COMPOSE up -d --wait --wait-timeout 120
+          test "$(sign_up)" = 400
+          $COMPOSE down
       - name: Container logs on failure
         if: failure()
         run: |

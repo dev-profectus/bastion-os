@@ -121,11 +121,56 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       timeout: 5s
       retries: 3
 """,
+    "vaultwarden": """services:
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    container_name: bastion-vaultwarden
+    restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 128
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # An ID that no user of the box has, so nothing else there shares its files.
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8083:8080"
+    environment:
+      ROCKET_PORT: "8080"
+      DOMAIN: http://localhost:8083
+      SIGNUPS_ALLOWED: "false"
+      INVITATIONS_ALLOWED: "false"
+      SHOW_PASSWORD_HINT: "false"
+      # Fetching them would tell each site's server that somebody here has an account.
+      DISABLE_ICON_DOWNLOAD: "true"
+      # No ADMIN_TOKEN on purpose: without it Vaultwarden does not serve /admin at all.
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/alive"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+""",
 }
 
 
 # Bind-mounted data dirs that must belong to the non-root user of their container.
-DATA_OWNERS: dict[str, dict[str, int]] = {"nextcloud": {"db": 999, "data": 33}}
+DATA_OWNERS: dict[str, dict[str, int]] = {
+    "nextcloud": {"db": 999, "data": 33},
+    "vaultwarden": {"data": 10001},
+}
 
 
 def _chown_if_needed(path: Path, uid: int, gid: int) -> None:

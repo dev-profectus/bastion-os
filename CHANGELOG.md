@@ -4,6 +4,14 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+Update the box before the desktop app.
+
+### Added
+- **Password vault:** Vaultwarden 1.38.0 joins the certified catalogue, off unless it is chosen in the setup or turned on in the app. It scores 100/100 on `compose-guard` 1.7.0: read-only, no capabilities, its own user, limited resources, no sign-ups and no `/admin`. It only answers on the box itself; [`README.md`](README.md#3-use-the-password-vault) explains how to create the first account and reach it from a computer.
+
+### Changed
+- `bastion-backup.sh` asks a running vault for a whole copy of its database and saves that one instead of the live file. If the copy fails, so does the backup.
+
 ## [1.9.0] - 2026-12-27
 
 **Breaking: update the box first, then the desktop app on every computer.** A box now only speaks TLS, so an older app does not open it, and this app does not open an older box. Computers that confirmed their box since 1.7.0 need no code. **Then make a new Emergency Kit in the app: the ones printed before do not recover the box.** Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).

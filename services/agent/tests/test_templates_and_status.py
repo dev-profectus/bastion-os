@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bastion_agent.collector import collect_backup_status
+from bastion_agent.collector import collect_backup_status, collect_host_snapshot
 from bastion_agent.templates import (
     CERTIFIED_TEMPLATES,
     _chown_if_needed,
@@ -67,6 +67,30 @@ def test_render_creates_data_dirs_for_non_root_containers(tmp_path: Path) -> Non
     assert 'user: "999:999"' in body and 'user: "33:33"' in body
     assert (tmp_path / "nextcloud" / "db").is_dir()
     assert (tmp_path / "nextcloud" / "data").is_dir()
+
+
+def test_the_vault_takes_no_sign_ups_and_has_no_admin_page(tmp_path: Path) -> None:
+    body = render_certified_compose("vaultwarden", tmp_path).read_text(encoding="utf-8")
+    assert 'SIGNUPS_ALLOWED: "false"' in body and 'INVITATIONS_ALLOWED: "false"' in body
+    assert "ADMIN_TOKEN:" not in body
+    assert 'user: "10001:10001"' in body and "    read_only: true\n" in body
+    assert "    security_opt:\n      - no-new-privileges:true\n" in body
+    assert "mem_limit: 256m" in body
+    # Only reachable from the box itself.
+    assert body.count("    ports:\n") == 1 and '      - "127.0.0.1:8083:8080"\n' in body
+    assert (tmp_path / "vaultwarden" / "data").is_dir()
+
+
+CATALOG = Path(__file__).resolve().parents[3] / "catalog"
+
+
+@pytest.mark.parametrize("app_id", sorted(CERTIFIED_TEMPLATES))
+def test_the_catalogue_the_template_and_the_telemetry_agree(tmp_path: Path, app_id: str) -> None:
+    manifest = json.loads((CATALOG / f"{app_id}.json").read_text(encoding="utf-8"))
+    assert manifest["version"] in CERTIFIED_TEMPLATES[app_id]
+    apps = collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
+    assert apps[app_id]["version"] == manifest["version"]
+    assert {p.stem for p in CATALOG.glob("*.json")} == set(CERTIFIED_TEMPLATES) == set(apps)
 
 
 @pytest.mark.parametrize(

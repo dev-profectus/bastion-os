@@ -71,6 +71,40 @@ def test_a_failed_dump_keeps_the_last_good_one(tmp_path: Path) -> None:
     assert [p.name for p in dumps.iterdir()] == ["nextcloud-db.sql.gz"]
 
 
+def test_a_running_vault_is_copied_whole(tmp_path: Path) -> None:
+    script = _box(tmp_path)
+    log = tmp_path / "log"
+    docker = f"""#!/bin/sh
+if [ "$1" = ps ]; then [ -z "$VAULT_OFF" ] && echo bastion-vaultwarden; exit 0; fi
+echo "docker $*" >> "{log}"
+exit "$DUMP_EXIT"
+"""
+    (tmp_path / "bin" / "docker").write_text(docker, encoding="utf-8")
+    restic = f'#!/bin/sh\necho "restic $*" >> "{log}"\ncase "$*" in *--json*) echo "[1]";; esac\n'
+    (tmp_path / "bin" / "restic").write_text(restic, encoding="utf-8")
+    live = f"--exclude {tmp_path}/apps/vaultwarden/data/db.sqlite3*"
+
+    assert _run(tmp_path, script, "", 0) == 0
+    calls = log.read_text(encoding="utf-8").splitlines()
+    copied = next(i for i, c in enumerate(calls) if c.startswith("docker exec bastion-vaultwarden"))
+    saved = next(i for i, c in enumerate(calls) if c.startswith("restic backup"))
+    assert calls[copied].endswith("/vaultwarden backup") and copied < saved
+    assert live in calls[saved]
+
+    # Without that copy there is no backup worth calling healthy.
+    log.unlink()
+    assert _run(tmp_path, script, "", 1) != 0
+    assert "restic backup" not in log.read_text(encoding="utf-8")
+
+    # Stopped, the file itself is whole, so it is the one that goes in.
+    log.unlink()
+    script.write_text("export VAULT_OFF=1\n" + script.read_text(encoding="utf-8"), "utf-8")
+    assert _run(tmp_path, script, "", 0) == 0
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert not any(c.startswith("docker exec") for c in calls)
+    assert live not in next(c for c in calls if c.startswith("restic backup"))
+
+
 def test_the_status_never_follows_a_link_left_by_the_core(tmp_path: Path) -> None:
     script = _box(tmp_path)
     victim = tmp_path / "victim"

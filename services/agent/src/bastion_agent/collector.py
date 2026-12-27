@@ -181,6 +181,7 @@ def collect_host_snapshot(
 
     nc_running = docker_map.get("bastion-nextcloud", "stopped") == "running"
     ag_running = docker_map.get("bastion-adguard", "stopped") == "running"
+    vw_running = docker_map.get("bastion-vaultwarden", "stopped") == "running"
 
     snap: dict[str, Any] = {
         "collected_at": datetime.now(UTC).isoformat(),
@@ -229,6 +230,16 @@ def collect_host_snapshot(
                 "auto_heal_attempts": 0,
                 "needs_attention": False,
                 "extra": collect_adguard_metrics() if ag_running else {},
+            },
+            "vaultwarden": {
+                "id": "vaultwarden",
+                "enabled": vw_running,
+                "status": "running" if vw_running else "stopped",
+                "version": "1.38.0",
+                "ram_mb": 0,
+                "auto_heal_attempts": 0,
+                "needs_attention": False,
+                "extra": {},
             },
         },
     }

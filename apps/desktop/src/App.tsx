@@ -272,6 +272,15 @@ export default function App() {
     }
   };
 
+  const propose = async (action: string, params: Record<string, unknown> = {}) => {
+    try {
+      await api.proposeAction(action, params);
+      await refresh();
+    } catch (err) {
+      setError(problem(err, "Proposal failed"));
+    }
+  };
+
   const handleApprove = async (p: ActionProposal) => {
     try {
       const known = knownAction(p.action);
@@ -510,7 +519,13 @@ export default function App() {
           {step === 2 && (
             <div className="space-y-4">
               <h2 className="font-semibold text-emerald-400">{t.step2Title}</h2>
-              {(["nextcloud", "adguard"] as const).map((id) => {
+              {(
+                [
+                  ["nextcloud", t.filesTitle, t.filesDesc],
+                  ["adguard", t.shieldTitle, t.shieldDesc],
+                  ["vaultwarden", t.vaultTitle, t.vaultDesc],
+                ] as const
+              ).filter(([id]) => !state || id in state.apps).map(([id, title, desc]) => {
                 const checked = selectedApps.includes(id);
                 return (
                   <label
@@ -532,12 +547,11 @@ export default function App() {
                       className="mt-1 accent-emerald-500"
                     />
                     <div>
-                      <div className="font-medium text-sm">
-                        {id === "nextcloud" ? t.filesTitle : t.shieldTitle}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        {id === "nextcloud" ? t.filesDesc : t.shieldDesc}
-                      </div>
+                      <div className="font-medium text-sm">{title}</div>
+                      <div className="text-xs text-slate-400">{desc}</div>
+                      {id === "vaultwarden" && checked && (
+                        <div className="mt-1.5 text-xs text-amber-200">{t.vaultHint}</div>
+                      )}
                     </div>
                   </label>
                 );
@@ -600,6 +614,7 @@ export default function App() {
   const ramPct = ramKnown ? Math.round((ramUsed / ramTotal) * 100) : 0;
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
+  const vault = state.apps.vaultwarden;
   const shieldPaused = Boolean(ag?.extra.paused_until);
   // Another computer took over with the Kit, or this one was revoked: whatever it signs is refused.
   const replaced =
@@ -836,7 +851,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* 2 Certified Apps */}
+            {/* Certified Apps */}
             <div className="grid md:grid-cols-2 gap-5">
               {/* Nextcloud Card */}
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
@@ -960,6 +975,59 @@ export default function App() {
                     {t.allowSiteBtn}
                   </button>
                 </div>
+              </div>
+
+              {/* Password Vault Card */}
+              <div className="md:col-span-2 p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-emerald-400" />
+                    <h2 className="font-semibold">{t.vaultTitle}</h2>
+                    {vault && (
+                      <span
+                        className={`text-xs px-2.5 py-1 rounded-full font-medium ${
+                          vault.status === "running"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : vault.status === "unhealthy"
+                              ? "bg-rose-500/20 text-rose-300"
+                              : "bg-slate-800 text-slate-400"
+                        }`}
+                      >
+                        {vault.status}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-400">{t.vaultDesc}</p>
+                  {(!vault || vault.enabled) && (
+                    <p className="text-xs text-slate-400">{vault ? t.vaultHint : t.vaultMissing}</p>
+                  )}
+                </div>
+                {vault && (
+                  <div className="flex gap-2 shrink-0">
+                    {vault.enabled && (
+                      <button
+                        onClick={() => void propose("app.restart", { app_id: "vaultwarden" })}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+                      >
+                        {t.vaultRestart}
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        void propose(vault.enabled ? "app.disable" : "app.enable", {
+                          app_id: "vaultwarden",
+                        })
+                      }
+                      className={`px-4 py-2 rounded-xl text-xs font-semibold ${
+                        vault.enabled
+                          ? "bg-slate-800 hover:bg-slate-700"
+                          : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
+                      }`}
+                    >
+                      {vault.enabled ? t.vaultDisable : t.vaultEnable}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

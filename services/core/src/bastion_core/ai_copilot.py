@@ -208,9 +208,10 @@ class LocalAICopilot:
 
         if any(k in low for k in ("reiniciar", "restart", "bloquear", "lento")):
             is_shield = any(w in low for w in ("escudo", "shield", "anuncio"))
-            app_id = "adguard" if is_shield else "nextcloud"
-            name_pt = "Escudo da Rede" if app_id == "adguard" else "Os Meus Ficheiros & Fotos"
-            name_en = "Home Shield" if app_id == "adguard" else "My Files & Photos"
+            is_vault = any(w in low for w in ("cofre", "vault", "palavras-passe", "password"))
+            app_id = "adguard" if is_shield else "vaultwarden" if is_vault else "nextcloud"
+            ui = self.engine.manifests[app_id].ui
+            name_pt, name_en = ui["pt"].name, ui["en"].name
             return (
                 f"Posso reiniciar '{name_pt}' de forma segura sem perder dados. Confirma abaixo.",
                 f"I can safely restart '{name_en}' without data loss. Please confirm below.",

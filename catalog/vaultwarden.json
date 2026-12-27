@@ -1,0 +1,27 @@
+{
+  "id": "vaultwarden",
+  "category": "passwords",
+  "certified": true,
+  "compose_guard_score": 100,
+  "version": "1.38.0",
+  "ram_idle_mb": 60,
+  "ram_peak_mb": 256,
+  "ports_internal": [8083],
+  "ui": {
+    "pt": {
+      "name": "Cofre de Palavras-passe",
+      "short_description": "Guarda as palavras-passe da familia num cofre encriptado que fica em tua casa.",
+      "primary_action": "Ativar Cofre",
+      "secondary_action": "Desativar Cofre"
+    },
+    "en": {
+      "name": "Password Vault",
+      "short_description": "Keeps your family's passwords in an encrypted vault that stays in your home.",
+      "primary_action": "Turn On Vault",
+      "secondary_action": "Turn Off Vault"
+    }
+  },
+  "health_endpoint": "/alive",
+  "backup_paths": ["/data/vaultwarden/data"],
+  "allowed_actions": ["app.enable", "app.disable", "app.restart", "app.update"]
+}

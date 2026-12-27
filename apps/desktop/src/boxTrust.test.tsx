@@ -395,6 +395,42 @@ test("pairing keeps the box and the setup is signed for that pairing", async () 
   });
 });
 
+test("the vault is off in the setup until it is chosen, and then it is signed for", async () => {
+  const app = (id: string) => ({
+    id,
+    enabled: false,
+    status: "stopped" as const,
+    version: "1",
+    ram_mb: 0,
+    auto_heal_attempts: 0,
+    needs_attention: false,
+    extra: {},
+  });
+  const apps = Object.fromEntries(
+    ["nextcloud", "adguard", "vaultwarden"].map((id) => [id, app(id)])
+  );
+  const box = new Box(CODE, stateOf({ wizard_completed: false, paired: false, apps }));
+  network({ [REAL]: box });
+  render(<App />);
+  await askForCode();
+  typeCode(CODE);
+
+  const vault = await screen.findByRole("checkbox", { name: /Cofre de Palavras-passe/ });
+  expect((vault as HTMLInputElement).checked).toBe(false);
+  expect(screen.queryByText(/não aceita registos novos/)).toBeNull();
+  fireEvent.click(vault);
+  expect(screen.getByText(/não aceita registos novos/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Entrar na Minha Cloud" }));
+
+  await waitFor(() =>
+    expect(invoked.find((i) => i.command === "sign_wizard")?.args).toMatchObject({
+      enableApps: ["nextcloud", "adguard", "vaultwarden"],
+    })
+  );
+});
+
 test("a computer paired before this check confirms its box with the code, once", async () => {
   const box = new Box(CODE, stateOf({}));
   network({ [REAL]: box });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-umask 077  # the dump holds the whole Nextcloud database
+umask 077  # the dumps hold whole databases
 
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-/etc/bastion/restic.key}"
 USB_REPO="/media/bastion-usb/bastion-restic"
@@ -32,12 +32,14 @@ if ! restic snapshots >/dev/null 2>&1; then
   restic init
 fi
 
+RUNNING="$(docker ps --format '{{.Names}}' 2>/dev/null || true)"
+
 # Atomic MariaDB dump before snapshot if bastion-nextcloud-db is running
 mkdir -p dumps
 DUMP="dumps/nextcloud-db.sql.gz"
 # The dump is written aside and renamed once whole: a failed one keeps the last good copy.
 trap 'rm -f "$DUMP.tmp"' EXIT
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "bastion-nextcloud-db"; then
+if grep -qx "bastion-nextcloud-db" <<<"$RUNNING"; then
   DB_PASS="$(cat "$APPS_DIR/nextcloud/secrets/nc_db_pass" 2>/dev/null || true)"
   if [[ -n "$DB_PASS" ]]; then
     docker exec -e MYSQL_PWD="$DB_PASS" bastion-nextcloud-db mariadb-dump -unextcloud nextcloud \
@@ -46,7 +48,17 @@ if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "bastion-nextcloud-db"
   fi
 fi
 
-restic backup "$APPS_DIR" "$BACKUPS_DIR/dumps" --exclude "$APPS_DIR/nextcloud/db" --quiet
+EXCLUDES=(--exclude "$APPS_DIR/nextcloud/db")
+
+# Copying the database of a running vault can catch it half written. Vaultwarden makes a whole copy
+# beside it (data/db_<date>.sqlite3), and only that one is kept. Everything runs in the container,
+# as its own user: nothing here follows what it put in its folder. Stopped, the file is whole.
+if grep -qx "bastion-vaultwarden" <<<"$RUNNING"; then
+  docker exec bastion-vaultwarden sh -c 'rm -f /data/db_*.sqlite3 && exec /vaultwarden backup' >/dev/null
+  EXCLUDES+=(--exclude "$APPS_DIR/vaultwarden/data/db.sqlite3*")
+fi
+
+restic backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" --quiet
 restic forget --keep-daily 7 --keep-weekly 4 --prune --quiet
 
 SNAP_COUNT="$(restic snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
