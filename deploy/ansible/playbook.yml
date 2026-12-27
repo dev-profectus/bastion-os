@@ -38,6 +38,7 @@
       loop:
         - bastion-core.service
         - bastion-agent.service
+      notify: Restart the core
 
     - name: Enable core appliance services
       ansible.builtin.systemd:
@@ -50,3 +51,11 @@
         - docker
         - bastion-agent
         - bastion-core
+
+  handlers:
+    # A running core would keep the old unit, and with it plain HTTP.
+    - name: Restart the core
+      ansible.builtin.systemd:
+        name: bastion-core
+        state: restarted
+        daemon_reload: true

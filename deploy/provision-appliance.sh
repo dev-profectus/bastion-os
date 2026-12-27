@@ -84,7 +84,10 @@ systemctl restart systemd-resolved || true
 ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
 
 systemctl daemon-reload
-systemctl enable --now avahi-daemon docker bastion-agent bastion-core
+systemctl enable --now avahi-daemon docker bastion-agent
+systemctl enable bastion-core
+# Not just started: one that is already running would go on answering in the clear.
+systemctl restart bastion-core
 
 ufw default deny incoming >/dev/null || true
 ufw default allow outgoing >/dev/null || true
@@ -95,6 +98,23 @@ for subnet in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12 100.64.0.0/10; do
 done
 ufw --force enable >/dev/null || true
 
+core_answers() {
+  curl -fsS --noproxy '*' --max-time 3 "$@" >/dev/null 2>&1
+}
+TLS_READY=0
+for _ in $(seq 30); do
+  if core_answers --tlsv1.3 --cacert "$STATE_DIR/box_tls.crt" \
+    --resolve bastion.local:8420:127.0.0.1 https://bastion.local:8420/api/health; then
+    TLS_READY=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$TLS_READY" != "1" ]] || core_answers http://127.0.0.1:8420/api/health; then
+  echo "bastion-core is not answering over TLS only. See: journalctl -u bastion-core" >&2
+  exit 1
+fi
+
 echo "[6/6] Optional local Ollama check..."
 if [[ "${SKIP_OLLAMA:-0}" != "1" ]] && ! command -v ollama >/dev/null 2>&1; then
   echo "  Tip: install Ollama later with 'curl -fsSL https://ollama.com/install.sh | sh && ollama pull llama3.2:3b'"
@@ -104,6 +124,6 @@ DISPLAY_CODE="$(grep '^BASTION_PAIRING_CODE=' "$ETC_DIR/core.env" | cut -d= -f2)
 echo ""
 echo "============================================================"
 echo " BastionOS Appliance Provisioned Successfully!"
-echo " mDNS Service : _bastion._tcp.local. (port 8420)"
+echo " mDNS Service : _bastion._tcp.local. (port 8420, TLS 1.3)"
 echo " Factory Code : $DISPLAY_CODE"
 echo "============================================================"
