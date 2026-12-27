@@ -5,7 +5,8 @@ version 1.6.0. It looked for authentication and authorization bypasses, injectio
 denial of service, leaks in errors and logs, and flaws in the signed queue and the audit chain.
 
 **Versions up to and including 1.6.0 are affected by every finding below.** B1 to B8 are fixed in 1.6.1. B9 to B11 needed a
-change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. Each fix has a test that fails without it.
+change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. B12 was a known limit until 1.8.0; its fix is in
+`main` and will be in 1.9.0. Each fix has a test that fails without it.
 B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
 
 | Id | Severity | Finding | Fix |
@@ -21,6 +22,7 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
 | B9 | P1 | A fake box could pass for the real one and collect the pairing code | The box signs its answers; the code is never sent |
 | B10 | P2 | Anyone on the network could finish the setup | It needs the signature of the paired computer |
 | B11 | P2 | Anyone on the network could reject pending proposals | It needs the signature of a paired computer |
+| B12 | P2 | The traffic could be read on the network, recovery key included | TLS 1.3 with the key of the box, and nothing else |
 
 ## Findings
 
@@ -98,6 +100,14 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
   named a person as the author.
 - **Fix:** a live box needs the signature of a paired computer over the box and the proposal.
 
+### B12 · P2 · The traffic could be read on the network
+- **Where:** `deploy/systemd/bastion-core.service`, `apps/desktop/src/api.ts`.
+- **Effect:** answers were signed but travelled in plain HTTP. Whoever could record the home network read the state of the box, and also
+  the recovery key at the end of the pairing and when the PDF was made.
+- **Fix:** a box only speaks TLS 1.3, with a certificate that holds its own key and that no authority signs. The desktop's native side
+  (`src-tauri/src/tls.rs`) compares that key before it sends anything. The window itself can no longer reach the network. A live core
+  started without TLS refuses every other computer. See [below](#how-the-desktop-knows-its-box).
+
 ## How the desktop knows its box
 
 1. On its first start the box makes an Ed25519 key, in a file that only the core can read (`box_ed25519.key`, beside the database). If the
@@ -107,15 +117,20 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
    Trying every code against a recorded pairing costs about 0.1 s for each of 2^40, and a code pairs once.
 3. The desktop then keeps the key of the box. The box signs every answer together with the request it answers and a random value from the
    desktop. An answer that was changed, repeated or signed by another key is not used.
-4. The rule depends on the address and not on what the box says: only this computer itself, where the sandbox runs, is exempt. Among
+4. All of it travels over TLS 1.3 with that same key. Names, dates and authorities are ignored: only the key counts, and every
+   connection proves it again, because none is resumed. Nothing is sent to whoever does not hold it. A computer that kept the key
+   before there was TLS needs no code. To learn the key of a new box the desktop only makes the handshake, and the pairing is then
+   bound to that key: someone in the middle has to show another one, and the box refuses what was made for it.
+5. The rule depends on the address and not on what the box says: only this computer itself, where the sandbox runs, is exempt. Among
    several boxes the desktop opens the one it knows. For an unknown box it only shows the pairing step, with a warning if it has another.
 
 A computer that is already paired types the code once more to confirm its box. Nothing changes on the box.
 
 ## Known limits
 
-- The traffic is authentic but not secret. Whoever can record the home network reads the state of the box, and also the recovery key when
-  it is shown at the end of the pairing and when the PDF is made. Secrecy needs TLS.
+- TLS hides what is said, not that it is said: addresses, times and sizes can still be seen on the network.
+- A recording made before the update still shows what it showed, such as the recovery key of a pairing done over plain HTTP.
+- The key exchange only resists future quantum computers when the box has OpenSSL 3.5 or later.
 - Reading the state, proposing an action and asking the assistant need no signature. They are limited per minute.
 - A device on the network can still get in the way: block traffic, or use up the five pairing attempts of each five minutes.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
@@ -125,8 +140,11 @@ A computer that is already paired types the code once more to confirm its box. N
 
 1. Update the checkout and run the provisioner again: it installs the new backup scripts and closes the applications folder.
 2. Restart `bastion-agent` and `bastion-core`, then run one backup, which closes the folder of the earlier dumps.
-3. Install the desktop app of the same version on every paired computer, after the box: it does not open a box that cannot prove its
-   identity. An older app can still approve on an updated box, but it can no longer pair, finish the setup or reject.
-4. On each of those computers, type the factory code once to confirm the box. The provisioner prints it, and it is kept in
-   `/etc/bastion/core.env`.
-5. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`.
+3. Install the desktop app of the same version on every paired computer, after the box. From 1.9.0 on the box only speaks TLS: **an older
+   app does not open it at all**, and a newer app does not open an older box. It says so, and sends nothing.
+4. A computer that has not confirmed its box since 1.7.0 asks for the factory code once. The provisioner prints it, and it is kept in
+   `/etc/bastion/core.env`. The others open the box as before.
+5. If the box is reached by a domain name of your own, add it to `BASTION_ALLOWED_HOSTS` in `/etc/bastion/core.env`. A proxy that
+   ends the TLS itself does not work with the desktop.
+6. Whatever else reads the API over the network, such as the monitoring, has to use `https` with the certificate of the box, which the
+   core writes to `/var/lib/bastion/box_tls.crt`. The name in it is `bastion.local`.

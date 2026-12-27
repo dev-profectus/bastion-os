@@ -3,9 +3,18 @@
 All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
+
+**Breaking: update the box first, then the desktop app on every computer.** A box now only speaks TLS, so an older app does not open it, and this app does not open an older box. Computers that confirmed their box since 1.7.0 need no code. Steps in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
+
 ### Security
+- **The traffic between the desktop and the box is encrypted (P2):** TLS 1.3 with the key the box already had, checked by the desktop before anything is sent, the recovery key and the Emergency Kit included. No certificate authority, no warning to accept and no fallback to plain HTTP.
+- A live core that is started without TLS refuses every request from another computer.
 - The audit check answers `valid: false` for a dropped or altered audit table instead of failing with 500, which also silenced `bastion_audit_chain_valid`.
 - `GET /api/audit/verify` and `/api/audit/export`, which hash the whole chain without authentication, are limited to 30 requests a minute per client.
+
+### Changed
+- The service runs `python -m bastion_core.serve`, and the provisioner restarts it and checks that it answers over TLS only.
+- From another computer, `/api/metrics` and the rest of the API need `https`, with the certificate in `/var/lib/bastion/box_tls.crt`.
 
 ## [1.8.0] - 2026-12-26
 

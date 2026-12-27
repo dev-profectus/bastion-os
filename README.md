@@ -36,7 +36,7 @@ flowchart LR
     AGENT["bastion-agent (systemd)\nVerifies HMAC · compose-guard\nAuto-Rollback · Restic · Telemetry"]
     APPS["Certified Closed Catalog\nNextcloud + AdGuard Home"]
 
-    APP <-->|"LAN mDNS (_bastion._tcp)"| CORE
+    APP <-->|"LAN · TLS 1.3 pinned to the box key"| CORE
     CORE <--> DB
     AGENT <--> DB
     AGENT --> APPS
@@ -53,8 +53,9 @@ flowchart LR
 - **Tamper-Evident Audit Log:** Every action, rejection, and blocked prompt-injection attempt is recorded in a SHA-256 hash-chained audit trail (`GET /api/audit`), whose `chain_valid` flag verifies directly against SQLite in read-only mode (matching `GET /api/audit/verify`).
 - **Audit Chain Verification:** `GET /api/audit/verify` re-reads the whole chain from SQLite over a read-only connection and returns `{"valid", "entries_checked", "total_entries", "broken_at", "head_hash"}`, pinpointing the first edited or deleted entry. The desktop shows it under **Segurança → Verificar cadeia**. While the core runs it also notices its newest entries being removed or rewritten. The chain is unkeyed: what was cut before the core started, or a full rewrite followed by a restart, is not detectable from the database alone — record `head_hash` and `total_entries` off the box and compare.
 - **Audit Export:** `GET /api/audit/export?format=json|csv` (default `json`, `Cache-Control: no-store`) downloads the whole persisted chain for safekeeping off the box. JSON adds `valid`, `entries_checked` and `head_hash`; CSV is RFC 4180 with cells defused against spreadsheet formulas (a leading `'`), so keep the JSON copy when the hashes must be recomputed.
-- **Prometheus Metrics:** `GET /api/metrics` exposes read-only, zero-PII operational gauges (`bastion_audit_chain_valid`, `bastion_audit_entries_total`, running apps, pending approvals, paired devices, backup snapshots, CPU/RAM) in Prometheus text format (`Cache-Control: no-store`).
+- **Prometheus Metrics:** `GET /api/metrics` exposes read-only, zero-PII operational gauges (`bastion_audit_chain_valid`, `bastion_audit_entries_total`, running apps, pending approvals, paired devices, backup snapshots, CPU/RAM) in Prometheus text format (`Cache-Control: no-store`). From another computer it needs the certificate of the box, copied from `/var/lib/bastion/box_tls.crt`: `curl --cacert box_tls.crt --resolve bastion.local:8420:<address> https://bastion.local:8420/api/metrics`.
 - **Hardened Certified Stacks:** every container drops all capabilities and has a `pids_limit`, a `cpus: 1.0` limit, `noexec,nosuid` `tmpfs` mounts and rotated logs (3 × 10 MB); Nextcloud (`33:33`) and MariaDB (`999:999`) run as non-root users (with safe symlink-free data-directory ownership migration on upgrades from `1.1.0`) and only AdGuard Home re-adds `NET_BIND_SERVICE`. `provision-appliance.sh` installs pinned [`compose-guard`](https://github.com/dev-profectus/compose-guard) `1.6.0` on the appliance, `bastion-agent` surfaces gate availability via `compose_guard_available` in telemetry (warning explicitly if missing in `live` mode), and CI scores each stack (33 CIS/CWE rules, 92/100) and boots it.
+- **Encrypted LAN, no certificate warnings:** the desktop talks to a real box only over TLS 1.3, with the Ed25519 key it kept when it paired. No authority or internet is involved, and there is no fallback to plain HTTP, which remains only inside one computer, for the sandbox. Details in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#how-the-desktop-knows-its-box).
 - **Bounded LAN API:** requests are answered only when addressed to an IP address, a name without a dot or a `.local` name; to use a domain of your own, list it in `BASTION_ALLOWED_HOSTS` (comma-separated, in `/etc/bastion/core.env`). Bodies stop at 64 KiB, and each address gets 30 proposals or chats and 30 decisions a minute.
 - **Printable Emergency Kit PDF:** Generated strictly in memory during the 3-step Wizard and opened natively on desktop.
 
@@ -79,7 +80,7 @@ npm run tauri dev
 sudo git clone https://github.com/dev-profectus/bastion-os.git /opt/bastion-os
 sudo bash /opt/bastion-os/deploy/provision-appliance.sh
 ```
-Open the `Bastion` desktop app on any PC in the same LAN — it automatically discovers `_bastion._tcp.local.` via mDNS and prompts for the printed factory pairing code. The code is never sent: both sides prove that they know it, and from then on the app only uses answers signed by that box.
+Open the `Bastion` desktop app on any PC in the same LAN — it automatically discovers `_bastion._tcp.local.` via mDNS and prompts for the printed factory pairing code. The code is never sent: both sides prove that they know it, and from then on the app only talks to that box, over TLS.
 
 To update an installed appliance, follow the steps at the end of [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 
