@@ -27,7 +27,10 @@ from bastion_core.models import (
     DeviceSignature,
     EmergencyKitRequest,
     FaultInjectionRequest,
+    NewKit,
     ProposeActionRequest,
+    RecoveryClaimRequest,
+    RecoveryClaimResponse,
     WizardCompleteRequest,
     WizardPairRequest,
     WizardPairResponse,
@@ -118,6 +121,8 @@ def create_app(
     deciding = [Depends(RequestLimiter())]
     # These hash the whole chain on every call. The metrics stay open to the monitoring.
     walking = [Depends(RequestLimiter())]
+    # Apart from the pairing, so that nobody can use up the attempts of the owner.
+    recovering = [Depends(RequestLimiter(limit=5))]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -212,6 +217,29 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post(
+        "/api/recovery/claim", response_model=RecoveryClaimResponse, dependencies=recovering
+    )
+    def recovery_claim(req: RecoveryClaimRequest) -> RecoveryClaimResponse:
+        try:
+            return engine.claim_with_kit(req)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.post("/api/recovery/renew", response_model=NewKit, dependencies=deciding)
+    def recovery_renew(req: DeviceSignature) -> NewKit:
+        try:
+            return engine.renew_kit(req)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.post("/api/recovery/confirm", response_model=ApplianceState, dependencies=deciding)
+    def recovery_confirm(req: DeviceSignature) -> ApplianceState:
+        try:
+            return engine.confirm_kit(req)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @api.post("/api/emergency-kit/pdf")
     def emergency_kit_pdf(req: EmergencyKitRequest) -> Response:

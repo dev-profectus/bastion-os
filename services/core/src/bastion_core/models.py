@@ -186,6 +186,9 @@ class ApplianceState(BaseModel):
     paired: bool = False
     wizard_completed: bool = False
     emergency_kit_printed: bool = False
+    # Names the last Emergency Kit; None when no Kit opens this box.
+    recovery_kit: str | None = None
+    recovery_kit_saved: bool = False
     paired_devices: list[PairedDevice] = Field(default_factory=list)
     hardware: HardwareSnapshot
     apps: dict[str, AppRuntimeState]
@@ -226,6 +229,25 @@ class WizardCompleteRequest(DeviceSignature):
     enable_apps: list[str] = Field(default_factory=lambda: ["nextcloud", "adguard"])
     backup_target: BackupTarget = BackupTarget.USB
     emergency_kit_printed: bool = True
+
+
+class RecoveryClaimRequest(BaseModel):
+    """Signed by the key of the Emergency Kit, which itself is never sent."""
+
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_name: str = Field(min_length=1, max_length=64)
+    device_public_key: str = Field(min_length=16, max_length=256)
+    signature: str = Field(pattern=r"^[0-9a-f]{128}$")
+
+
+class NewKit(BaseModel):
+    recovery_key: str
+    recovery_kit: str
+
+
+class RecoveryClaimResponse(NewKit):
+    device: PairedDevice
+    box_proof: str
 
 
 class EmergencyKitRequest(BaseModel):

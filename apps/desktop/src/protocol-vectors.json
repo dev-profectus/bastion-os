@@ -40,5 +40,21 @@
     "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
     "proposal_id": "act-0123456789",
     "message": "reject:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:act-0123456789"
+  },
+  "recovery": {
+    "recovery_key": " bstn-test-only-abcd-2345-wxyz ",
+    "request": {
+      "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "device_public_key": "ed25519:abababababababababababababababababababababababababababababababab",
+      "device_name": "PC da Sala – ação"
+    },
+    "claim": "recovery.claim:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:0123456789abcdef0123456789abcdef:c1bea61f60a0abcc491e8d215f0b807d303932dc2cbb4222b5088a1e9608dac4:d7a672f11458e08d0b01ad1727758f3f3de4688115f7f299a36898a9b09ffaea",
+    "signer": "ed25519:5726cd679a65d933eb4789854db929db8b48805088337a97987b5ffc21de5528",
+    "signature": "ba46c1d1a9dc9fa18b404b5da311b330f705eeb9387aad58db940ccedc0c03b8118ad1ec21b205b5876e7f04cd4423376c4cd9410faa4888b9a7560640c7ea09",
+    "box_proof": "e7156983119e7754ed244cd03f25ba9a441ffa2e53ff98a5c79645e778700f88",
+    "kit": "2a4d8cff8456bfe1",
+    "renew": "recovery.renew:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:none",
+    "confirm": "recovery.confirm:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:2a4d8cff8456bfe1"
   }
 }

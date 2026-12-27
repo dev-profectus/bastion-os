@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -78,6 +79,35 @@ def pairing_proof(
     ]
     message = "\n".join(["bastion-pair-v1", role, box_public_key, nonce, language, *free_text])
     return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+
+
+def recovery_secrets(recovery_key: str, box_public_key: str) -> tuple[bytes, bytes]:
+    """The seed that signs for the Emergency Kit, and the key the box proves itself with.
+
+    Both only mean something to one box. Nothing is stretched: the key has 100 random bits.
+    """
+    written = re.sub(r"[^A-Z0-9]", "", recovery_key.upper())  # however it was copied from paper
+    both = hashlib.sha512(f"bastion-recovery-v1:{box_public_key}:{written}".encode()).digest()
+    return both[:32], both[32:]
+
+
+def recovery_claim_message(
+    *, box_public_key: str, nonce: str, device_public_key: str, device_name: str
+) -> bytes:
+    device, name = (
+        hashlib.sha256(text.encode()).hexdigest() for text in (device_public_key, device_name)
+    )
+    return f"recovery.claim:{box_public_key}:{nonce}:{device}:{name}".encode()
+
+
+def recovery_box_proof(proof_key: bytes, claim: bytes) -> str:
+    """Shows that the box knows the Kit which signed `claim`."""
+    return hmac.new(proof_key, b"box:" + claim, hashlib.sha256).hexdigest()
+
+
+def recovery_step_message(box_public_key: str, step: str, kit_id: str | None) -> bytes:
+    """`step` is "renew" or "confirm". It names the last Kit: once that changes, it is worthless."""
+    return f"recovery.{step}:{box_public_key}:{kit_id or 'none'}".encode()
 
 
 def verify_ed25519(public_key_str: str | None, message: bytes, signature_hex: str | None) -> bool:

@@ -21,6 +21,9 @@ from bastion_core.crypto import (
     approval_signing_message,
     pairing_key,
     pairing_proof,
+    recovery_box_proof,
+    recovery_claim_message,
+    recovery_step_message,
     rejection_signing_message,
     verify_ed25519,
     wizard_signing_message,
@@ -36,15 +39,20 @@ from bastion_core.models import (
     AppStatus,
     BackupState,
     BackupTarget,
+    DeviceSignature,
     DiskHealth,
     HardwareSnapshot,
     Language,
+    NewKit,
     PairedDevice,
+    RecoveryClaimRequest,
+    RecoveryClaimResponse,
     WizardCompleteRequest,
     WizardPairRequest,
     WizardPairResponse,
     params_problem,
 )
+from bastion_core.recovery import Kits
 from bastion_core.store import BastionStore
 
 ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
@@ -198,7 +206,7 @@ class BastionSimulator:
         self._load_persisted_state()
 
     def _init_defaults(self) -> None:
-        self._recovery_key_hash: str | None = None
+        self._kits = Kits(self.identity.public_key)
         self._box_fingerprint = self.identity.fingerprint
         self.box_name = "Bastion Casa"
         self.language = Language.PT
@@ -281,7 +289,7 @@ class BastionSimulator:
     def _persist_state(self) -> None:
         payload = {
             "box_fingerprint": self._box_fingerprint,
-            "recovery_key_hash": self._recovery_key_hash,
+            "recovery_kits": self._kits.dump(),
             "box_name": self.box_name,
             "language": self.language.value,
             "paired": self.paired,
@@ -298,7 +306,7 @@ class BastionSimulator:
         if not saved:
             return
         self._box_fingerprint = str(saved.get("box_fingerprint", self._box_fingerprint))
-        self._recovery_key_hash = saved.get("recovery_key_hash")
+        self._kits = Kits(self.identity.public_key, saved.get("recovery_kits"))
         self.box_name = str(saved.get("box_name", self.box_name))
         self.language = Language(str(saved.get("language", self.language.value)))
         self.paired = bool(saved.get("paired", False))
@@ -313,6 +321,8 @@ class BastionSimulator:
         if "backup" in saved:
             self.backup = BackupState.model_validate(saved["backup"])
         self._recalculate_resources()
+        if "recovery_key_hash" in saved:
+            self._persist_state()  # without it: that key crossed the network in the clear
 
     def reset_sandbox(self) -> ApplianceState:
         if self.mode != "sandbox":
@@ -377,12 +387,6 @@ class BastionSimulator:
         self.hardware.ram_used_mb = ram if total is None else min(ram, total)
         self.hardware.cpu_percent = round(min(cpu, 99.0), 1)
 
-    @staticmethod
-    def _generate_recovery_key() -> str:
-        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        groups = ["".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(5)]
-        return "BSTN-" + "-".join(groups)
-
     def get_state(self) -> ApplianceState:
         received = self._overlay_live_snapshot()
         self._recalculate_resources()
@@ -414,6 +418,8 @@ class BastionSimulator:
             paired=self.paired,
             wizard_completed=self.wizard_completed,
             emergency_kit_printed=self.emergency_kit_printed,
+            recovery_kit=self._last_kit_id(),
+            recovery_kit_saved=bool(self._kits.last and self._kits.last.saved),
             paired_devices=list(self.paired_devices),
             hardware=hardware,
             apps=apps,
@@ -484,23 +490,15 @@ class BastionSimulator:
                 recovery_key=None,
                 box_proof=self._proof("box", req),
             )
-        pub_fp = hashlib.sha256(req.device_public_key.encode("utf-8")).hexdigest()[:16].upper()
-        device = known or PairedDevice(
-            device_id=f"dev-{secrets.token_hex(4)}",
-            device_name=req.device_name,
-            public_key_fingerprint=pub_fp,
-            public_key=req.device_public_key,
-            biometric_bound=True,
-            paired_at=datetime.now(UTC),
-        )
+        device = known or self._new_device(req.device_name, req.device_public_key)
         if not known:
             self.paired_devices.append(device)
         self.box_name = req.box_name
         self.language = req.language
         self.paired = True
 
-        recovery_key = self._generate_recovery_key()
-        self._recovery_key_hash = hashlib.sha256(recovery_key.encode("utf-8")).hexdigest()
+        self._kits.clear()
+        recovery_key = self._kits.issue()
         self._persist_state()
 
         self.audit.record(
@@ -510,7 +508,7 @@ class BastionSimulator:
             status="executed",
             summary_pt=f"Computador '{device.device_name}' emparelhado com biometria.",
             summary_en=f"Computer '{device.device_name}' paired with OS biometrics.",
-            details={"device_id": device.device_id, "key_fp": pub_fp},
+            details={"device_id": device.device_id, "key_fp": device.public_key_fingerprint},
         )
         return WizardPairResponse(
             paired=True,
@@ -519,6 +517,123 @@ class BastionSimulator:
             recovery_key=recovery_key,
             box_proof=self._proof("box", req),
         )
+
+    @staticmethod
+    def _new_device(name: str, public_key: str) -> PairedDevice:
+        return PairedDevice(
+            device_id=f"dev-{secrets.token_hex(4)}",
+            device_name=name,
+            public_key_fingerprint=hashlib.sha256(public_key.encode()).hexdigest()[:16].upper(),
+            public_key=public_key,
+            biometric_bound=True,
+            paired_at=datetime.now(UTC),
+        )
+
+    @_one_at_a_time
+    def claim_with_kit(self, req: RecoveryClaimRequest) -> RecoveryClaimResponse:
+        """Hand the box over to the computer that the Emergency Kit signs for.
+
+        It takes the place of the ones before, which may have been stolen. The Kit works until
+        the new one is saved, so an interruption here does not lock the owner out.
+        """
+        claim = recovery_claim_message(
+            box_public_key=self.identity.public_key,
+            nonce=req.nonce,
+            device_public_key=req.device_public_key,
+            device_name=req.device_name,
+        )
+        usable = self.wizard_completed and (
+            self.mode != "live" or ED25519_PUB_RE.match(req.device_public_key)
+        )
+        kit = self._kits.used(claim, req.nonce, req.signature) if usable else None
+        if kit is None:
+            self.audit.record(
+                actor="unauthenticated",
+                action="recovery.claim",
+                tier=ActionTier.RED,
+                status="blocked",
+                summary_pt="Recuperacao bloqueada: o Kit de Emergencia nao abre esta caixa.",
+                summary_en="Recovery blocked: the Emergency Kit does not open this box.",
+            )
+            raise GuardrailError("This Emergency Kit does not open the box")
+
+        replaced = [device.device_id for device in self.paired_devices]
+        device = self._new_device(req.device_name, req.device_public_key)
+        self.paired_devices = [device]
+        self.paired = True
+        recovery_key = self._kits.issue()
+        self._persist_state()
+        self.audit.record(
+            actor=device.device_name,
+            action="recovery.claim",
+            tier=ActionTier.RED,
+            status="executed",
+            summary_pt=f"Caixa recuperada com o Kit de Emergencia por '{device.device_name}'.",
+            summary_en=f"Box recovered with the Emergency Kit by '{device.device_name}'.",
+            details={
+                "device_id": device.device_id,
+                "key_fp": device.public_key_fingerprint,
+                "replaced": replaced,
+            },
+        )
+        return RecoveryClaimResponse(
+            device=device,
+            recovery_key=recovery_key,
+            recovery_kit=self._last_kit_id() or "",
+            box_proof=recovery_box_proof(bytes.fromhex(kit.proof_key), claim),
+        )
+
+    def _last_kit_id(self) -> str | None:
+        kit = self._kits.last
+        return kit.id if kit else None
+
+    def _require_kit_step(self, step: str, req: DeviceSignature) -> None:
+        if not self.wizard_completed:
+            raise GuardrailError("The initial setup is not completed")
+        self._require_device_signature(
+            recovery_step_message(self.identity.public_key, step, self._last_kit_id()),
+            device_public_key=req.device_public_key,
+            signature=req.signature,
+            action=f"recovery.{step}",
+            what_pt="Kit de Emergencia bloqueado",
+            what_en="Emergency Kit blocked",
+            details={},
+        )
+
+    def _record_kit(self, step: str, summary_pt: str, summary_en: str) -> None:
+        self._persist_state()
+        self.audit.record(
+            actor="human",
+            action=f"recovery.{step}",
+            tier=ActionTier.RED,
+            status="executed",
+            summary_pt=summary_pt,
+            summary_en=summary_en,
+            details={"kit": self._last_kit_id()},
+        )
+
+    @_one_at_a_time
+    def renew_kit(self, req: DeviceSignature) -> NewKit:
+        self._require_kit_step("renew", req)
+        recovery_key = self._kits.issue()
+        self._record_kit(
+            "renew", "Novo Kit de Emergencia criado.", "New Emergency Kit made."
+        )
+        return NewKit(recovery_key=recovery_key, recovery_kit=self._last_kit_id() or "")
+
+    @_one_at_a_time
+    def confirm_kit(self, req: DeviceSignature) -> ApplianceState:
+        self._require_kit_step("confirm", req)
+        if not self._kits.last:
+            raise GuardrailError("There is no Emergency Kit to confirm")
+        self._kits.save()
+        self.emergency_kit_printed = True
+        self._record_kit(
+            "confirm",
+            "Kit de Emergencia guardado: os anteriores deixaram de servir.",
+            "Emergency Kit saved: the ones before stopped working.",
+        )
+        return self.get_state()
 
     def _require_device_signature(
         self,
@@ -597,6 +712,8 @@ class BastionSimulator:
             self.hardware.usb_backup_connected = True
             self.hardware.usb_backup_label = "Bastion_Backup_USB (1 TB)"
         self.emergency_kit_printed = req.emergency_kit_printed
+        if req.emergency_kit_printed:
+            self._kits.save()
         self.wizard_completed = True
         self._recalculate_resources()
         self._persist_state()
@@ -787,6 +904,7 @@ class BastionSimulator:
                 self.paired = False
                 self.wizard_completed = False
                 self.paired_devices.clear()
+                self._kits.clear()
                 self.backup = BackupState()
                 self._persist_state()
             proposal.status = ActionStatus.APPROVED
@@ -886,6 +1004,7 @@ class BastionSimulator:
             self.paired = False
             self.wizard_completed = False
             self.paired_devices.clear()
+            self._kits.clear()
             self.backup = BackupState()
             for app in self.apps.values():
                 app.enabled = False

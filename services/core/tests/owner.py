@@ -11,6 +11,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from bastion_core.crypto import (
     pairing_key,
     pairing_proof,
+    recovery_claim_message,
+    recovery_secrets,
+    recovery_step_message,
     rejection_signing_message,
     wizard_signing_message,
 )
@@ -65,3 +68,21 @@ def complete_body(client, key, public: str, device_id: str, **over) -> dict:
 
 def reject_body(client, key, public: str, proposal_id: str) -> dict:
     return signed(key, public, rejection_signing_message(box_key(client), proposal_id))
+
+
+def claim_body(client, public: str, recovery_key: str, *, box: str | None = None, **over) -> dict:
+    """What a new computer sends to take over; `box` is the key it believes the box has."""
+    box = box or box_key(client)
+    said = {
+        "nonce": secrets.token_hex(16),
+        "device_public_key": public,
+        "device_name": "PC novo",
+        **over,
+    }
+    seed, _ = recovery_secrets(recovery_key, box)
+    claim = recovery_claim_message(box_public_key=box, **said)
+    return {**said, "signature": Ed25519PrivateKey.from_private_bytes(seed).sign(claim).hex()}
+
+
+def kit_body(client, key, public: str, step: str, kit: str | None) -> dict:
+    return signed(key, public, recovery_step_message(box_key(client), step, kit))
