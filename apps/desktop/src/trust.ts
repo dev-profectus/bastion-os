@@ -1,7 +1,7 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { scryptAsync } from "@noble/hashes/scrypt.js";
-import { sha256 } from "@noble/hashes/sha2.js";
+import { sha256, sha512 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 
 /**
@@ -48,6 +48,31 @@ export function pairingProof(key: Uint8Array, role: "client" | "box", r: Pairing
   const freeText = [r.device_public_key, r.device_name, r.box_name].map(digest);
   const lines = ["bastion-pair-v1", role, r.box_public_key, r.nonce, r.language, ...freeText];
   return bytesToHex(hmac(sha256, key, utf8ToBytes(lines.join("\n"))));
+}
+
+export interface RecoveryRequest {
+  box_public_key: string;
+  nonce: string;
+  device_public_key: string;
+  device_name: string;
+}
+
+/**
+ * What the key of the Emergency Kit signs to hand the box over to a computer, and the proof that
+ * only a box knowing that Kit can answer with. The key itself is never sent.
+ */
+export function recoveryClaim(
+  recoveryKey: string,
+  r: RecoveryRequest
+): { signature: string; boxProof: string } {
+  const written = recoveryKey.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const both = sha512(utf8ToBytes(`bastion-recovery-v1:${r.box_public_key}:${written}`));
+  const freeText = [r.device_public_key, r.device_name].map(digest);
+  const claim = ["recovery.claim", r.box_public_key, r.nonce, ...freeText].join(":");
+  return {
+    signature: bytesToHex(ed25519.sign(utf8ToBytes(claim), both.slice(0, 32))),
+    boxProof: bytesToHex(hmac(sha256, both.slice(32), utf8ToBytes(`box:${claim}`))),
+  };
 }
 
 /** Whether `publicKey` signed this answer to this very request. */

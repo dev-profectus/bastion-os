@@ -9,7 +9,14 @@ import type {
   OllamaStatus,
 } from "./types";
 import { hexToBytes } from "@noble/hashes/utils.js";
-import { answerIsFrom, isThisComputer, newNonce, pairingKey, pairingProof } from "./trust";
+import {
+  answerIsFrom,
+  isThisComputer,
+  newNonce,
+  pairingKey,
+  pairingProof,
+  recoveryClaim,
+} from "./trust";
 
 export interface DiscoveredBox {
   name: string;
@@ -26,7 +33,7 @@ export interface DeviceIdentity {
 
 /** What went wrong with the box itself; the app says it in its own words, not in the box's. */
 export class BoxError extends Error {
-  constructor(readonly code: "unproven" | "refused" | "silent" | "outdated") {
+  constructor(readonly code: "unproven" | "refused" | "kitRefused" | "silent" | "outdated") {
     super(code);
   }
 }
@@ -203,38 +210,72 @@ export async function chooseBox(found: DiscoveredBox[]): Promise<DiscoveredBox |
 }
 
 /**
- * Pair with the box in use. The code is never sent: each side shows the other that it knows it,
- * and only then is the key of the box kept.
+ * Sends the box with this key something only its owner can make. The key is kept once the box
+ * answers with `boxProof`, which takes knowing the same secret.
  */
-async function pairBox(
-  code: string,
-  mine: { device_name: string; device_public_key: string; box_name: string; language: Language }
-): Promise<PairedBox> {
-  const { base, boxKey } = current;
-  const key = boxKey ?? (await identify(base));
-  const request = { ...mine, nonce: newNonce() };
-  const secret = await pairingKey(code, key);
-  const about = { ...request, box_public_key: key };
-  const answer = await send(
-    "/api/wizard/pair",
-    {
-      method: "POST",
-      body: JSON.stringify({ ...request, proof: pairingProof(secret, "client", about) }),
-    },
-    { base, boxKey: key }
-  );
+async function prove<T extends { box_proof: string }>(
+  { base, boxKey }: Connection,
+  path: string,
+  key: string,
+  body: object,
+  boxProof: string,
+  refusal: "refused" | "kitRefused"
+): Promise<T> {
+  const init = { method: "POST", body: JSON.stringify(body) };
+  const answer = await send(path, init, { base, boxKey: key });
   if (!answer.ok) {
     // The words of a box that proved nothing are not shown.
-    if (boxKey || isThisComputer(base)) throw new Error(reasonIn(answer));
-    throw new BoxError("refused");
+    if (refusal === "refused" && (boxKey || isThisComputer(base))) throw new Error(reasonIn(answer));
+    throw new BoxError(refusal);
   }
-  const paired = answer.json() as PairedBox;
-  if (paired.box_proof !== pairingProof(secret, "box", about)) throw new BoxError("unproven");
+  const proven = answer.json() as T;
+  if (proven.box_proof !== boxProof) throw new BoxError("unproven");
   if (!isThisComputer(base)) {
     await keepBoxKey(key);
     if (current.base === base) current = { base, boxKey: key };
   }
-  return paired;
+  return proven;
+}
+
+/** Pair with the box in use. The code is never sent: each side shows the other that it knows it. */
+async function pairBox(
+  code: string,
+  mine: { device_name: string; device_public_key: string; box_name: string; language: Language }
+): Promise<PairedBox> {
+  const box = current;
+  const key = box.boxKey ?? (await identify(box.base));
+  const request = { ...mine, nonce: newNonce() };
+  const secret = await pairingKey(code, key);
+  const about = { ...request, box_public_key: key };
+  const body = { ...request, proof: pairingProof(secret, "client", about) };
+  const boxProof = pairingProof(secret, "box", about);
+  return await prove<PairedBox>(box, "/api/wizard/pair", key, body, boxProof, "refused");
+}
+
+/** Take over the box in use with the key on paper, which is not sent either. */
+async function recoverBox(
+  recoveryKey: string,
+  mine: { device_name: string; device_public_key: string }
+): Promise<NewKit> {
+  const box = current;
+  const key = box.boxKey ?? (await identify(box.base));
+  const request = { ...mine, nonce: newNonce() };
+  const { signature, boxProof } = recoveryClaim(recoveryKey, { ...request, box_public_key: key });
+  const body = { ...request, signature };
+  return await prove<NewKit & { box_proof: string }>(
+    box,
+    "/api/recovery/claim",
+    key,
+    body,
+    boxProof,
+    "kitRefused"
+  );
+}
+
+/** Shown once, to be printed. */
+export interface NewKit {
+  recovery_key: string;
+  recovery_kit: string;
 }
 
 interface PairedBox {
@@ -253,12 +294,26 @@ async function sign(command: string, args: Record<string, unknown>): Promise<Dev
   return await native<DeviceSignature>(command, { boxPublicKey, ...args });
 }
 
+/** `kit` names the last Kit of the box, so that neither step can be repeated later. */
+const kitStep = async <T>(step: "renew" | "confirm", kit: string | null): Promise<T> =>
+  req<T>(`/api/recovery/${step}`, {
+    method: "POST",
+    body: JSON.stringify(await sign("sign_kit", { step, kit })),
+  });
+
 export const api = {
   getState: () => req<ApplianceState>("/api/state"),
   getAudit: () => req<AuditResponse>("/api/audit"),
   verifyAudit: () => req<AuditVerification>("/api/audit/verify"),
   getAiStatus: () => req<OllamaStatus>("/api/ai/status"),
   pairBox,
+  recoverBox,
+  /** A new Kit. The one before opens the box until this one is confirmed. */
+  renewKit: async () => {
+    const { recovery_kit } = await req<ApplianceState>("/api/state");
+    return await kitStep<NewKit>("renew", recovery_kit);
+  },
+  confirmKit: (kit: string) => kitStep<ApplianceState>("confirm", kit),
   completeWizard: async (
     deviceId: string,
     choices: { enable_apps: string[]; backup_target: BackupTarget; emergency_kit_printed: boolean }

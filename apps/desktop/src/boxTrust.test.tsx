@@ -5,9 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
 import vectors from "./protocol-vectors.json";
-import { answerIsFrom, isThisComputer, pairingKey, pairingProof } from "./trust";
+import { answerIsFrom, isThisComputer, pairingKey, pairingProof, recoveryClaim } from "./trust";
 
 const CODE = "BSTN-TEST-CODE";
+const PAPER = "BSTN-TEST-ONLY-ABCD-2345-WXYZ";
+const NEXT = "BSTN-TEST-ONLY-NEXT-2345-WXYZ";
 const REAL = "https://192.168.1.10:8420";
 const FAKE = "https://192.168.1.66:8420";
 const hash = (data: string | Uint8Array) =>
@@ -39,7 +41,9 @@ const stateOf = (over: object) => ({
   paired: true,
   wizard_completed: true,
   emergency_kit_printed: true,
-  paired_devices: [],
+  recovery_kit: "0123456789abcdef" as string | null,
+  recovery_kit_saved: true,
+  paired_devices: [{ device_id: "dev-1", device_name: "PC", public_key: devicePublic }],
   hardware: {
     profile: "",
     cpu_percent: null,
@@ -78,7 +82,7 @@ interface Reply {
   signature: string | null;
 }
 
-/** A box on the network. `code` is null for one that does not know the factory code. */
+/** A box on the network. `code` is null for one that knows neither the code nor the Kit. */
 class Box {
   readonly secret = ed25519.utils.randomSecretKey();
   readonly publicKey = `ed25519:${bytesToHex(ed25519.getPublicKey(this.secret))}`;
@@ -86,6 +90,7 @@ class Box {
   seen: Seen[] = [];
   /** A box from before TLS. */
   outdated = false;
+  private kits = 0;
   /** Lets a test change an answer after it was signed. */
   tamper: (reply: Reply, asked: Seen) => Reply = (reply) => reply;
 
@@ -129,11 +134,34 @@ class Box {
       this.state = { ...this.state, paired: true };
       return [200, { device, recovery_key, box_proof: pairingProof(key, "box", about) }];
     }
+    if (path === "/api/recovery/claim") {
+      const asked = JSON.parse(body);
+      const { signature, boxProof } = recoveryClaim(PAPER, {
+        ...asked,
+        box_public_key: this.publicKey,
+      });
+      if (this.code === null) return [200, { ...this.newKit(), box_proof: asked.signature }];
+      if (asked.signature !== signature) return [403, { detail: "Words of the box" }];
+      const taken = [{ device_id: "dev-2", device_name: "PC", public_key: asked.device_public_key }];
+      this.state = { ...this.state, paired_devices: taken };
+      return [200, { ...this.newKit(), box_proof: boxProof }];
+    }
+    if (path === "/api/recovery/renew") return [200, this.newKit()];
+    if (path === "/api/recovery/confirm") {
+      this.state = { ...this.state, recovery_kit_saved: true };
+      return [200, this.state];
+    }
     if (path === "/api/wizard/complete") {
       this.state = { ...this.state, wizard_completed: true };
       return [200, this.state];
     }
     return [200, proposal];
+  }
+
+  private newKit() {
+    const recovery_kit = `${++this.kits}`.repeat(16);
+    this.state = { ...this.state, recovery_kit, recovery_kit_saved: false };
+    return { recovery_key: NEXT, recovery_kit };
   }
 
   body = (path: string) => JSON.parse(this.seen.find((s) => s.path === path)?.body ?? "null");
@@ -178,6 +206,7 @@ function network(boxes: Record<string, Box>, announced = Object.keys(boxes)) {
       sign_approval: () => ({ device_public_key: devicePublic, signature: "approval" }),
       sign_rejection: () => ({ device_public_key: devicePublic, signature: "rejection" }),
       sign_wizard: () => ({ device_public_key: devicePublic, signature: "wizard" }),
+      sign_kit: () => ({ device_public_key: devicePublic, signature: "kit" }),
     };
     return await known[command]();
   };
@@ -403,6 +432,132 @@ test("a rejection is signed for this box and this proposal", async () => {
   });
 });
 
+// --- the Emergency Kit ---------------------------------------------------------------------------
+
+const lostControl = () => screen.queryAllByText(/já não controla esta caixa/);
+const kitToSave = () => screen.queryAllByText(/Falta guardares um Kit de Emergência novo/);
+const signedSteps = () => invoked.filter((i) => i.command === "sign_kit").map((i) => i.args);
+const stranger = [{ device_id: "dev-9", device_name: "PC", public_key: "ed25519:other" }];
+
+function typeKit(key = PAPER) {
+  fireEvent.change(screen.getByLabelText("Chave de Recuperação"), { target: { value: key } });
+  fireEvent.click(screen.getByRole("button", { name: "Recuperar a caixa" }));
+}
+
+function saveKit() {
+  const done = screen.getByRole("button", { name: "Já guardei este Kit" }) as HTMLButtonElement;
+  expect(done.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(done);
+}
+
+test("a new computer takes the box over with the Kit and saves the next one", async () => {
+  const box = new Box(CODE, stateOf({ paired_devices: stranger }));
+  network({ [REAL]: box });
+  render(<App />);
+  await askForCode();
+  fireEvent.click(screen.getByRole("button", { name: "Recuperar com Kit de Emergência" }));
+  typeKit(` ${PAPER.toLowerCase().replace(/-/g, " ")} `);
+
+  await screen.findByText(NEXT);
+  expect(kept).toEqual([box.publicKey]);
+  expect(JSON.stringify(box.seen)).not.toMatch(/TEST.?ONLY/i);
+  saveKit();
+
+  await screen.findByText("Bastion Casa");
+  expect(signedSteps()).toEqual([
+    { boxPublicKey: box.publicKey, step: "confirm", kit: "1".repeat(16) },
+  ]);
+  expect(box.body("/api/recovery/confirm")).toEqual({
+    device_public_key: devicePublic,
+    signature: "kit",
+  });
+  expect(screen.queryByText(NEXT)).toBeNull();
+  expect([lostControl(), kitToSave()]).toEqual([[], []]);
+});
+
+test("a fake box learns nothing from the Kit and cannot hand out one of its own", async () => {
+  const fake = new Box(null, stateOf({}));
+  network({ [FAKE]: fake });
+  render(<App />);
+  await askForCode();
+  fireEvent.click(screen.getByRole("button", { name: "Recuperar com Kit de Emergência" }));
+  typeKit();
+
+  await unproven();
+  expect(kept).toEqual([]);
+  expect(screen.queryByText(NEXT)).toBeNull();
+  expect(JSON.stringify(fake.seen)).not.toMatch(/TEST.?ONLY/i);
+  const real = new Box(CODE, stateOf({}));
+  const relayed = { method: "POST", path: "/api/recovery/claim", nonce: "", body: fake.seen.at(-1)!.body };
+  expect((await real.answer(relayed)).status).toBe(403);
+});
+
+test("a Kit that does not open the box says so in the words of the app", async () => {
+  const box = new Box(CODE, stateOf({}));
+  network({ [REAL]: box });
+  render(<App />);
+  await askForCode();
+  fireEvent.click(screen.getByRole("button", { name: "Recuperar com Kit de Emergência" }));
+  fireEvent.change(screen.getByLabelText("Chave de Recuperação"), { target: { value: CODE } });
+  const recover = screen.getByRole("button", { name: "Recuperar a caixa" }) as HTMLButtonElement;
+  expect(recover.disabled).toBe(true); // the code on the label is not a Kit
+  typeKit(NEXT);
+
+  await screen.findByText(/A caixa recusou este Kit/);
+  expect(screen.queryByText(/Words of the box/)).toBeNull();
+  expect(kept).toEqual([]);
+  expect(recover.disabled).toBe(false);
+});
+
+test("a box without a saved Kit asks for one until it is saved", async () => {
+  const box = new Box(CODE, stateOf({ recovery_kit: null, recovery_kit_saved: false }));
+  kept = [box.publicKey];
+  network({ [REAL]: box });
+  render(<App />);
+  await waitFor(() => expect(kitToSave()).toHaveLength(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Resolver" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Criar novo Kit" }));
+  await screen.findByText(NEXT);
+  fireEvent.click(screen.getByRole("button", { name: "Mais tarde" }));
+  expect(kitToSave()).toHaveLength(1);
+
+  // The next one is asked for with the name of the last, even one made after the page was read.
+  fireEvent.click(screen.getByRole("button", { name: "Criar novo Kit" }));
+  await screen.findByText(NEXT);
+  saveKit();
+  await waitFor(() => expect(kitToSave()).toHaveLength(0));
+  await screen.findByText(/recuperas a caixa com o Kit que guardaste/);
+  const steps = signedSteps().map(({ step, kit }) => [step, kit]);
+  expect(steps).toEqual([
+    ["renew", null],
+    ["renew", "1".repeat(16)],
+    ["confirm", "2".repeat(16)],
+  ]);
+});
+
+test("a computer that lost the box is told, and can only recover it", async () => {
+  const box = new Box(CODE, stateOf({ paired_devices: stranger, recovery_kit_saved: false }));
+  kept = [box.publicKey];
+  network({ [REAL]: box });
+  render(<App />);
+  await waitFor(() => expect(lostControl()).toHaveLength(1));
+  expect(kitToSave()).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Resolver" }));
+  await screen.findByLabelText("Chave de Recuperação");
+  expect(screen.queryByRole("button", { name: "Criar novo Kit" })).toBeNull();
+  typeKit(NEXT);
+  await screen.findByText(/A caixa recusou este Kit/);
+  typeKit();
+  await screen.findByText(NEXT);
+  saveKit();
+
+  await waitFor(() => expect(lostControl()).toHaveLength(0));
+  expect(kept).toContain(box.publicKey);
+});
+
 // --- the same bytes as bastion-core --------------------------------------------------------------
 
 test("proofs and signatures are the ones bastion-core makes", async () => {
@@ -411,6 +566,12 @@ test("proofs and signatures are the ones bastion-core makes", async () => {
   expect(bytesToHex(key)).toBe(pairing.stretched);
   expect(pairingProof(key, "client", pairing.request)).toBe(pairing.client_proof);
   expect(pairingProof(key, "box", pairing.request)).toBe(pairing.box_proof);
+
+  const { recovery } = vectors;
+  expect(recoveryClaim(recovery.recovery_key, recovery.request)).toEqual({
+    signature: recovery.signature,
+    boxProof: recovery.box_proof,
+  });
 
   const said = { ...response, request: "{}", body: utf8ToBytes(response.body) };
   expect(answerIsFrom(response.public_key, response.signature, said)).toBe(true);

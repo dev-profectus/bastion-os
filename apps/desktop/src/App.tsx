@@ -3,10 +3,10 @@ import {
   Bot,
   CheckCircle2,
   Cpu,
-  Download,
   FolderOpen,
   HardDrive,
   Home,
+  KeyRound,
   Lock,
   RefreshCw,
   Send,
@@ -30,9 +30,11 @@ import {
   openNativeExplorerFolder,
   saveAndOpenEmergencyKitPdf,
   type DiscoveredBox,
+  type NewKit,
 } from "./api";
 import { knownAction } from "./actions";
 import { AuditCheck } from "./AuditCheck";
+import { KitSheet, RecoverForm } from "./EmergencyKit";
 import { copy } from "./i18n";
 import type {
   ActionProposal,
@@ -79,7 +81,12 @@ export default function App() {
   const [deviceId, setDeviceId] = useState("");
   const [selectedApps, setSelectedApps] = useState<string[]>(["nextcloud", "adguard"]);
   const [backupTarget, setBackupTarget] = useState<BackupTarget>("usb");
-  const [kitConfirmed, setKitConfirmed] = useState(false);
+
+  // Recovery with the Emergency Kit
+  const [recovering, setRecovering] = useState(false);
+  const [newKit, setNewKit] = useState<NewKit | null>(null);
+  const [kitBusy, setKitBusy] = useState(false);
+  const [myKey, setMyKey] = useState<string | null>(null);
 
   // Dashboard & AI state
   const [allowDomain, setAllowDomain] = useState("");
@@ -134,6 +141,8 @@ export default function App() {
     setError(null);
     setWizStep(1);
     setRecoveryKey("");
+    setRecovering(false);
+    setNewKit(null);
     const opening = connect(url);
     const asked = getConnection();
     setActiveApi(getApiBase());
@@ -143,6 +152,7 @@ export default function App() {
       setHasOwnBox((await loadBoxKeys()).length > 0);
       setLink(found);
       if (found === "trusted") {
+        void getDeviceIdentity().then((me) => setMyKey(me.public_key), () => {});
         void refresh();
         void refreshAiStatus();
       }
@@ -184,6 +194,7 @@ export default function App() {
       setDeviceId(res.device.device_id);
       setRecoveryKey(res.recovery_key ?? "");
       setWizStep(2);
+      setMyKey(identity.public_key);
       setLink("trusted");
       await refresh();
       void refreshAiStatus();
@@ -192,9 +203,51 @@ export default function App() {
     }
   };
 
-  const handleDownloadPdf = async () => {
+  const handleRecover = async (key: string) => {
+    const box = getApiBase();
     try {
-      const blob = await api.downloadEmergencyKitPdf(recoveryKey, lang, backupTarget);
+      setError(null);
+      const identity = await getDeviceIdentity();
+      const kit = await api.recoverBox(key, {
+        device_name: identity.device_name,
+        device_public_key: identity.public_key,
+      });
+      if (getApiBase() !== box) return;
+      setMyKey(identity.public_key);
+      setNewKit(kit);
+      setRecovering(false);
+      setLink("trusted");
+      await refresh();
+      void refreshAiStatus();
+    } catch (err) {
+      if (getApiBase() === box) setError(problem(err, "Recovery failed"));
+    }
+  };
+
+  const handleKit = async (step: () => Promise<void>) => {
+    setKitBusy(true);
+    try {
+      setError(null);
+      await step();
+    } catch (err) {
+      setError(problem(err, "Emergency Kit failed"));
+    }
+    setKitBusy(false);
+  };
+
+  const handleRenewKit = () => handleKit(async () => setNewKit(await api.renewKit()));
+
+  const handleConfirmKit = (kit: NewKit) =>
+    handleKit(async () => {
+      await api.confirmKit(kit.recovery_kit);
+      setNewKit(null);
+      notify(t.kitDone);
+      await refresh();
+    });
+
+  const handleDownloadPdf = async (key: string, target?: BackupTarget) => {
+    try {
+      const blob = await api.downloadEmergencyKitPdf(key, lang, target);
       const savedPath = await saveAndOpenEmergencyKitPdf(blob, "BastionOS-Emergency-Kit.pdf");
       notify(
         savedPath
@@ -211,7 +264,7 @@ export default function App() {
       await api.completeWizard(deviceId, {
         enable_apps: selectedApps,
         backup_target: backupTarget,
-        emergency_kit_printed: kitConfirmed,
+        emergency_kit_printed: true,
       });
       await refresh();
     } catch (err) {
@@ -296,6 +349,44 @@ export default function App() {
     </select>
   );
 
+  const notices = (
+    <>
+      {toast && (<div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm text-emerald-200">{toast}</div>)}
+      {error && (
+        <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300">
+          {error}
+        </div>
+      )}
+    </>
+  );
+
+  // Before anything else: this key is not shown again.
+  if (newKit) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-xl bg-slate-900/90 border border-slate-800 rounded-3xl p-8 shadow-2xl space-y-4">
+          <h1 className="text-xl font-semibold">{t.newKitTitle}</h1>
+          <p className="text-sm text-slate-300">{t.newKitSub}</p>
+          {notices}
+          <KitSheet
+            key={newKit.recovery_key}
+            t={t}
+            recoveryKey={newKit.recovery_key}
+            doneLabel={t.kitDoneBtn}
+            onPdf={() => void handleDownloadPdf(newKit.recovery_key)}
+            onDone={() => void handleConfirmKit(newKit)}
+          />
+          <button
+            onClick={() => setNewKit(null)}
+            className="w-full text-xs text-slate-400 hover:underline"
+          >
+            {t.kitLater}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const unknown = link === "unknown";
   if (!state && !unknown) {
     return (
@@ -348,19 +439,18 @@ export default function App() {
           </div>
 
           <p className="text-sm text-slate-300 mb-6">{t.wizardSub}</p>
-          {toast && (<div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm text-emerald-200">{toast}</div>)}
-          {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-300">
-              {error}
-            </div>
-          )}
+          {notices}
 
           {step === 1 && (
             <div className="space-y-4">
-              <h2 className="font-semibold text-emerald-400">{t.step1Title}</h2>
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300">
-                {unknown ? t.unknownBox : t.boxFound}
-              </div>
+              <h2 className="font-semibold text-emerald-400">
+                {unknown && recovering ? t.recoverWithKit : t.step1Title}
+              </h2>
+              {!(unknown && recovering) && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300">
+                  {unknown ? t.unknownBox : t.boxFound}
+                </div>
+              )}
               {unknown && hasOwnBox && (
                 <div
                   role="alert"
@@ -370,6 +460,8 @@ export default function App() {
                 </div>
               )}
               {boxPicker}
+              {unknown && recovering && <RecoverForm t={t} onRecover={handleRecover} />}
+              {!(unknown && recovering) && (<>
               <div>
                 <label className="block text-xs text-slate-400 mb-1">{t.boxNameLabel}</label>
                 <input
@@ -403,6 +495,15 @@ export default function App() {
               >
                 <Lock className="w-4 h-4" /> {t.pairBtn}
               </button>
+              </>)}
+              {unknown && (
+                <button
+                  onClick={() => { setError(null); setRecovering(!recovering); }}
+                  className="w-full py-2.5 rounded-xl border border-slate-700 hover:border-emerald-500/50 text-xs font-medium text-slate-300 flex items-center justify-center gap-2"
+                >
+                  {recovering ? t.recoverBack : (<><KeyRound className="w-4 h-4" /> {t.recoverWithKit}</>)}
+                </button>
+              )}
             </div>
           )}
 
@@ -473,34 +574,14 @@ export default function App() {
           {step === 3 && (
             <div className="space-y-4">
               <h2 className="font-semibold text-emerald-400">{t.step3Title}</h2>
-              <div className="p-4 rounded-2xl bg-slate-950 border border-sky-500/40 text-center">
-                <div className="text-xs text-sky-400 mb-1">RECOVERY KEY</div>
-                <div className="font-mono text-lg font-bold tracking-wider text-white">
-                  {recoveryKey}
-                </div>
-              </div>
-              <button
-                onClick={() => void handleDownloadPdf()}
-                className="w-full py-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-medium text-sm flex items-center justify-center gap-2"
-              >
-                <Download className="w-4 h-4" /> {t.downloadPdf}
-              </button>
-              <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={kitConfirmed}
-                  onChange={(e) => setKitConfirmed(e.target.checked)}
-                  className="mt-0.5 accent-emerald-500"
-                />
-                <span>{t.kitPrintedCheck}</span>
-              </label>
-              <button
-                onClick={() => void handleFinishWizard()}
-                disabled={!kitConfirmed}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm"
-              >
-                {t.finishWizard}
-              </button>
+              <KitSheet
+                key={recoveryKey}
+                t={t}
+                recoveryKey={recoveryKey}
+                doneLabel={t.finishWizard}
+                onPdf={() => void handleDownloadPdf(recoveryKey, backupTarget)}
+                onDone={() => void handleFinishWizard()}
+              />
             </div>
           )}
         </div>
@@ -520,6 +601,12 @@ export default function App() {
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
   const shieldPaused = Boolean(ag?.extra.paused_until);
+  // Another computer took over with the Kit, or this one was revoked: whatever it signs is refused.
+  const replaced =
+    state.mode === "live" &&
+    myKey !== null &&
+    !state.paired_devices.some((device) => device.public_key === myKey);
+  const kitMissing = state.recovery_kit_saved === false && !replaced;
   const needsAttention = Object.values(state.apps).some(
     (a) => a.status === "unhealthy" || a.needs_attention
   );
@@ -601,6 +688,21 @@ export default function App() {
           <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-sm text-rose-200">
             {error}
           </div>
+        )}
+
+        {(replaced || kitMissing) && tab !== "audit" && (
+          <section
+            role="alert"
+            className="p-4 rounded-2xl border bg-amber-950/25 border-amber-500/40 flex items-center justify-between gap-4"
+          >
+            <p className="text-sm text-amber-200">{replaced ? t.replaced : t.kitMissing}</p>
+            <button
+              onClick={() => setTab("audit")}
+              className="shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950"
+            >
+              {t.kitSolve}
+            </button>
+          </section>
         )}
 
         {/* Pending Human Confirmations Banner (Yellow / Red Guardrails) */}
@@ -1142,6 +1244,26 @@ export default function App() {
               </span>
             </div>
             <AuditCheck t={t} />
+            <section className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+              <h2 className="font-semibold flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                {replaced ? t.recoverWithKit : t.kitTitle}
+              </h2>
+              <p className={`text-xs ${replaced || kitMissing ? "text-amber-200" : "text-slate-400"}`}>
+                {replaced ? t.replaced : kitMissing ? t.kitMissing : t.kitSaved}
+              </p>
+              {replaced ? (
+                <RecoverForm t={t} onRecover={handleRecover} />
+              ) : (
+                <button
+                  onClick={() => void handleRenewKit()}
+                  disabled={kitBusy}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium"
+                >
+                  {t.kitRenew}
+                </button>
+              )}
+            </section>
             <div className="space-y-2">
               {audit.events.map((ev) => (
                 <div

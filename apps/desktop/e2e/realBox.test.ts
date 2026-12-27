@@ -6,7 +6,7 @@
  *   BASTION_E2E=<python> npx vitest run e2e
  */
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,12 +17,28 @@ const python = process.env.BASTION_E2E;
 const CODE = "BSTN-4829-K7Q2";
 /** What the app believes to be the address of the box. Where it leads is up to the network. */
 const BOX = "https://192.168.1.10:8420";
-const owner = {
-  device_name: "PC",
-  device_public_key: `ed25519:${bytesToHex(ed25519.getPublicKey(ed25519.utils.randomSecretKey()))}`,
-  box_name: "Bastion Casa",
-  language: "pt" as const,
-};
+
+/** What `lib.rs` keeps and signs with on one computer; `protocol-vectors.json` ties the messages. */
+class Computer {
+  private readonly secret = ed25519.utils.randomSecretKey();
+  readonly device_public_key = `ed25519:${bytesToHex(ed25519.getPublicKey(this.secret))}`;
+  readonly boxes: string[] = [];
+
+  constructor(readonly device_name: string) {}
+
+  sign(command: string, a: Record<string, unknown>) {
+    const message =
+      command === "sign_kit"
+        ? `recovery.${a.step}:${a.boxPublicKey}:${a.kit ?? "none"}`
+        : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
+    const signature = bytesToHex(ed25519.sign(utf8ToBytes(message), this.secret));
+    return { device_public_key: this.device_public_key, signature };
+  }
+}
+const first = new Computer("PC");
+const second = new Computer("PC novo");
+const { device_name, device_public_key } = first;
+const owner = { device_name, device_public_key, box_name: "Bastion Casa", language: "pt" as const };
 
 /** A program that answers each line with one line. */
 class Lines {
@@ -56,7 +72,11 @@ describe.skipIf(!python)("a real box", () => {
   let bridge: Lines;
   let ports: { box: number; middle: number };
   let leadsTo: number;
-  const kept: string[] = [];
+  /** The computer the app runs on. */
+  let me = first;
+  let paper: string;
+  let deviceId: string;
+  const kept = first.boxes;
   const seenInTheMiddle = async () => JSON.parse(await network.ask("")) as string[];
 
   beforeAll(async () => {
@@ -67,8 +87,9 @@ describe.skipIf(!python)("a real box", () => {
     vi.stubGlobal("fetch", () => Promise.reject(new Error("in the clear")));
     vi.stubGlobal("__TAURI_INTERNALS__", {
       invoke: async (command: string, args: Record<string, unknown>) => {
-        if (command === "load_box_keys") return [...kept];
-        if (command === "keep_box_key") return void kept.push(String(args.publicKey));
+        if (command === "load_box_keys") return [...me.boxes];
+        if (command === "keep_box_key") return void me.boxes.push(String(args.publicKey));
+        if (command.startsWith("sign_")) return me.sign(command, args);
         expect(args.url).toBe(BOX);
         const routed = { ...args, url: `https://127.0.0.1:${leadsTo}` };
         const answer = JSON.parse(await bridge.ask(JSON.stringify({ command, args: routed })));
@@ -101,6 +122,8 @@ describe.skipIf(!python)("a real box", () => {
     expect(await connect(BOX)).toBe("unknown");
     const paired = await api.pairBox(CODE, owner);
     expect(paired.recovery_key).toMatch(/^\S{12,}$/);
+    paper = paired.recovery_key!;
+    deviceId = paired.device.device_id;
     expect(kept).toHaveLength(1);
     expect((await api.getState()).box_name).toBe("Bastion Casa");
     const kit = await api.downloadEmergencyKitPdf(paired.recovery_key!, "pt", "usb");
@@ -121,5 +144,46 @@ describe.skipIf(!python)("a real box", () => {
 
     expect(await seenInTheMiddle()).toEqual(before);
     expect(kept).toHaveLength(1);
+  });
+
+  test("the Kit typed in front of someone in the middle is worthless to them", async () => {
+    leadsTo = ports.box;
+    expect(await connect(BOX)).toBe("trusted");
+    const choices = { enable_apps: [], backup_target: "usb" as const, emergency_kit_printed: true };
+    expect((await api.completeWizard(deviceId, choices)).recovery_kit_saved).toBe(true);
+    const before = await seenInTheMiddle();
+
+    me = second;
+    leadsTo = ports.middle;
+    expect(await connect(BOX)).toBe("unknown");
+    await expect(api.recoverBox(paper, second)).rejects.toThrow("kitRefused");
+
+    const [claim, ...more] = (await seenInTheMiddle()).slice(before.length);
+    expect(more).toEqual([]);
+    expect(claim).toMatch(/^POST \/api\/recovery\/claim .*does not open the box/);
+    for (const part of [paper, paper.replace(/-/g, ""), paper.slice(5)])
+      expect(claim).not.toContain(part);
+    expect(second.boxes).toEqual([]);
+  });
+
+  test("a new computer takes over with the Kit, and the lost one with its Kit are out", async () => {
+    const before = await seenInTheMiddle();
+    leadsTo = ports.box;
+    expect(await connect(BOX)).toBe("unknown");
+    const kit = await api.recoverBox(paper, second);
+    expect(second.boxes).toEqual(first.boxes);
+    expect(kit.recovery_key).not.toBe(paper);
+    const saved = await api.confirmKit(kit.recovery_kit);
+    expect(saved.recovery_kit_saved).toBe(true);
+    expect(saved.paired_devices.map((d) => d.public_key)).toEqual([second.device_public_key]);
+
+    await expect(api.recoverBox(paper, second)).rejects.toThrow("kitRefused");
+    me = first;
+    expect(await connect(BOX)).toBe("trusted");
+    await expect(api.renewKit()).rejects.toThrow(/signature/);
+    me = second;
+    const next = await api.renewKit();
+    expect((await api.confirmKit(next.recovery_kit)).recovery_kit).toBe(next.recovery_kit);
+    expect(await seenInTheMiddle()).toEqual(before);
   });
 });

@@ -73,6 +73,28 @@ export const copy: Record<Language, Record<string, string>> = {
       "Quem respondeu não provou ser a tua caixa. Nada do que disse foi usado. Verifica a rede e tenta de novo.",
     refused:
       "A caixa recusou: o código está errado, já está emparelhada com outro computador, ou houve demasiadas tentativas (espera 5 minutos).",
+    recoverWithKit: "Recuperar com Kit de Emergência",
+    recoverHint:
+      "Escreve a chave do teu Kit. Este computador passa a controlar a caixa e os anteriores deixam de o fazer. A chave não é enviada.",
+    recoverKeyLabel: "Chave de Recuperação",
+    recoverBtn: "Recuperar a caixa",
+    recoverBack: "Usar antes o código da etiqueta",
+    kitRefused:
+      "A caixa recusou este Kit: a chave está mal escrita, o Kit já não serve (foi substituído ou é de uma versão antiga), ou houve demasiadas tentativas (espera 1 minuto).",
+    kitTitle: "Kit de Emergência",
+    kitSaved: "Se perderes este computador, recuperas a caixa com o Kit que guardaste.",
+    kitMissing:
+      "Falta guardares um Kit de Emergência novo: sem ele, se perderes este computador ficas sem acesso à caixa pela app. Os Kits de versões anteriores não servem para recuperar.",
+    kitSolve: "Resolver",
+    kitRenew: "Criar novo Kit",
+    newKitTitle: "Guarda o teu novo Kit de Emergência",
+    newKitSub:
+      "Esta chave só aparece agora. O Kit que tinhas só deixa de servir quando confirmares que guardaste este.",
+    kitDoneBtn: "Já guardei este Kit",
+    kitDone: "Kit de Emergência guardado. Destrói os anteriores: já não servem.",
+    kitLater: "Mais tarde",
+    replaced:
+      "Este computador já não controla esta caixa: outro recuperou-a com o Kit de Emergência, ou foi-lhe retirado o acesso. Se não foste tu, desliga a caixa da rede.",
     silent:
       "Esta caixa não respondeu. Confirma que está ligada e na mesma rede.",
     outdated:
@@ -151,6 +173,28 @@ export const copy: Record<Language, Record<string, string>> = {
       "Whoever answered did not prove to be your box. Nothing it said was used. Check your network and try again.",
     refused:
       "The box refused: the code is wrong, it is already paired with another computer, or there were too many attempts (wait 5 minutes).",
+    recoverWithKit: "Recover with Emergency Kit",
+    recoverHint:
+      "Type the key of your Kit. This computer takes control of the box, and the ones before lose it. The key is not sent.",
+    recoverKeyLabel: "Recovery Key",
+    recoverBtn: "Recover the box",
+    recoverBack: "Use the code on the label instead",
+    kitRefused:
+      "The box refused this Kit: the key is mistyped, the Kit no longer works (it was replaced or comes from an old version), or there were too many attempts (wait 1 minute).",
+    kitTitle: "Emergency Kit",
+    kitSaved: "If you lose this computer, you recover the box with the Kit you saved.",
+    kitMissing:
+      "You still have to save a new Emergency Kit: without one, losing this computer means losing access to the box through the app. Kits from earlier versions cannot recover it.",
+    kitSolve: "Fix it",
+    kitRenew: "Make a new Kit",
+    newKitTitle: "Save your new Emergency Kit",
+    newKitSub:
+      "This key is only shown now. The Kit you had only stops working once you confirm that you saved this one.",
+    kitDoneBtn: "I saved this Kit",
+    kitDone: "Emergency Kit saved. Destroy the ones before: they no longer work.",
+    kitLater: "Later",
+    replaced:
+      "This computer no longer controls this box: another one recovered it with the Emergency Kit, or its access was revoked. If it was not you, disconnect the box from the network.",
     silent:
       "This box did not answer. Check that it is on and in the same network.",
     outdated:

@@ -112,6 +112,25 @@ fn wizard_message(
     )
 }
 
+/// `kit` names the last Emergency Kit of the box; None when it has none.
+fn kit_message(box_public_key: &str, step: &str, kit: Option<&str>) -> Result<String, String> {
+    let kit = kit.unwrap_or("none");
+    let named = kit.len() == 16 && kit.bytes().all(|b| b.is_ascii_hexdigit());
+    if !matches!(step, "renew" | "confirm") || !(named || kit == "none") {
+        return Err("Invalid Emergency Kit step".to_string());
+    }
+    Ok(format!("recovery.{}:{}:{}", step, box_public_key, kit))
+}
+
+#[tauri::command]
+fn sign_kit(
+    box_public_key: String,
+    step: String,
+    kit: Option<String>,
+) -> Result<SignedApproval, String> {
+    sign(&kit_message(&box_public_key, &step, kit.as_deref())?)
+}
+
 #[tauri::command]
 fn sign_rejection(box_public_key: String, proposal_id: String) -> Result<SignedApproval, String> {
     sign(&rejection_message(&box_public_key, &proposal_id))
@@ -311,6 +330,7 @@ pub fn run() {
             sign_approval,
             sign_rejection,
             sign_wizard,
+            sign_kit,
             load_box_keys,
             keep_box_key,
             tls::box_key,
@@ -357,6 +377,25 @@ mod tests {
             ),
             text(&vectors["wizard"]["message"])
         );
+        let kit = &vectors["recovery"];
+        let box_key = text(&kit["request"]["box_public_key"]);
+        assert_eq!(
+            kit_message(&box_key, "renew", None).unwrap(),
+            text(&kit["renew"])
+        );
+        assert_eq!(
+            kit_message(&box_key, "confirm", kit["kit"].as_str()).unwrap(),
+            text(&kit["confirm"])
+        );
+        for (step, name) in [
+            ("claim", None),
+            ("", None),
+            ("renew:x", None),
+            ("renew", Some("")),
+            ("renew", Some("0123456789abcde:")),
+        ] {
+            assert!(kit_message(&box_key, step, name).is_err());
+        }
     }
 
     #[test]

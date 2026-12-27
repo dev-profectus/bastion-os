@@ -72,6 +72,7 @@ export interface PairedDevice {
   device_id: string;
   device_name: string;
   public_key_fingerprint: string;
+  public_key: string;
   biometric_bound: boolean;
   paired_at: string;
 }
@@ -87,6 +88,9 @@ export interface ApplianceState {
   paired: boolean;
   wizard_completed: boolean;
   emergency_kit_printed: boolean;
+  /** Names the last Emergency Kit; null when no Kit opens this box. */
+  recovery_kit: string | null;
+  recovery_kit_saved: boolean;
   paired_devices: PairedDevice[];
   hardware: HardwareSnapshot;
   apps: Record<string, AppRuntimeState>;

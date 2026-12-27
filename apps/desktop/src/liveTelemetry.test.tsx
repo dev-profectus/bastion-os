@@ -24,6 +24,8 @@ const waitingState: ApplianceState = {
   paired: true,
   wizard_completed: true,
   emergency_kit_printed: true,
+  recovery_kit: "0123456789abcdef",
+  recovery_kit_saved: true,
   paired_devices: [],
   hardware: {
     profile: "Waiting for the first agent snapshot",
