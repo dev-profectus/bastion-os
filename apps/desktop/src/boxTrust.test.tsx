@@ -8,8 +8,8 @@ import vectors from "./protocol-vectors.json";
 import { answerIsFrom, isThisComputer, pairingKey, pairingProof } from "./trust";
 
 const CODE = "BSTN-TEST-CODE";
-const REAL = "http://192.168.1.10:8420";
-const FAKE = "http://192.168.1.66:8420";
+const REAL = "https://192.168.1.10:8420";
+const FAKE = "https://192.168.1.66:8420";
 const hash = (data: string | Uint8Array) =>
   bytesToHex(sha256(typeof data === "string" ? utf8ToBytes(data) : data));
 
@@ -82,7 +82,10 @@ interface Reply {
 class Box {
   readonly secret = ed25519.utils.randomSecretKey();
   readonly publicKey = `ed25519:${bytesToHex(ed25519.getPublicKey(this.secret))}`;
+  /** What it could read: only the requests made for its own key. */
   seen: Seen[] = [];
+  /** A box from before TLS. */
+  outdated = false;
   /** Lets a test change an answer after it was signed. */
   tamper: (reply: Reply, asked: Seen) => Reply = (reply) => reply;
 
@@ -109,7 +112,6 @@ class Box {
   }
 
   private async content({ path, body }: Seen): Promise<[number, unknown]> {
-    if (path === "/api/identity") return [200, { public_key: this.publicKey }];
     if (path === "/api/state") return [200, this.state];
     if (path === "/api/audit") return [200, { chain_valid: true, count: 0, events: [] }];
     if (path === "/api/ai/status")
@@ -142,12 +144,28 @@ const devicePublic = `ed25519:${bytesToHex(ed25519.getPublicKey(deviceKey))}`;
 let kept: string[];
 let invoked: { command: string; args: Record<string, unknown> }[];
 
-function network(boxes: Record<string, Box>) {
-  const invoke = (command: string, args: Record<string, unknown>) => {
+/** Like `tls.rs`: a request reaches whoever holds the key it was made for, and nobody else. */
+function network(boxes: Record<string, Box>, announced = Object.keys(boxes)) {
+  const at = (url: unknown) => {
+    const box = boxes[String(url)];
+    if (!box) throw "silent";
+    if (box.outdated) throw "outdated";
+    return box;
+  };
+  const invoke = async (command: string, args: Record<string, unknown>) => {
     invoked.push({ command, args });
     const known: Record<string, () => unknown> = {
+      box_key: () => at(args.url).publicKey,
+      box_request: async () => {
+        const box = at(args.url);
+        if (args.boxKey !== box.publicKey) throw "unproven";
+        const { method, path, nonce } = args as unknown as Seen;
+        const reply = await box.answer({ method, path, nonce, body: String(args.body ?? "") });
+        const body = bytesToHex(utf8ToBytes(reply.body));
+        return { ...reply, body, content_type: "application/json" };
+      },
       discover_appliances: () => [
-        ...Object.keys(boxes).map((url) => ({ name: "Bastion", host: "b", api_url: url, mode: "live" })),
+        ...announced.map((url) => ({ name: "Bastion", host: "b", api_url: url, mode: "live" })),
         { name: "Sandbox", host: "127.0.0.1", api_url: "http://127.0.0.1:8420", mode: "sandbox" },
       ],
       get_or_create_device_identity: () => ({
@@ -161,25 +179,12 @@ function network(boxes: Record<string, Box>) {
       sign_rejection: () => ({ device_public_key: devicePublic, signature: "rejection" }),
       sign_wizard: () => ({ device_public_key: devicePublic, signature: "wizard" }),
     };
-    return Promise.resolve(known[command]());
+    return await known[command]();
   };
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit) => {
-      const base = Object.keys(boxes).find((b) => url.startsWith(b));
-      if (!base) throw new TypeError("Failed to fetch");
-      const reply = await boxes[base].answer({
-        method: init.method ?? "GET",
-        path: url.slice(base.length),
-        body: String(init.body ?? ""),
-        nonce: new Headers(init.headers).get("X-Bastion-Nonce") ?? "",
-      });
-      const headers = reply.signature ? { "X-Bastion-Signature": reply.signature } : undefined;
-      return new Response(reply.body, { status: reply.status, headers });
-    })
-  );
+  vi.stubGlobal("fetch", inTheClear);
 }
+const inTheClear = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
 
 const pending = "Ações a Aguardar a Tua Confirmação";
 const askForCode = () => screen.findByText(/ainda não confirmou esta caixa/);
@@ -197,6 +202,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  expect(inTheClear).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
 });
 
@@ -216,7 +222,7 @@ test.each(["live", "sandbox"])(
     expect(screen.queryByText("Falsa")).toBeNull();
     expect(screen.queryByText(pending)).toBeNull();
     expect(screen.queryByText(/Usar código Sandbox/)).toBeNull();
-    expect(fake.seen.map((s) => s.path)).not.toContain("/api/state");
+    expect(fake.seen).toEqual([]);
   }
 );
 
@@ -255,17 +261,45 @@ test.each([[[FAKE, REAL]], [[REAL, FAKE]]])("among %s the known box is opened", 
   render(<App />);
 
   await screen.findByText("A Verdadeira");
-  expect(fake.seen.map((s) => s.path)).toEqual(["/api/identity"]);
+  expect(fake.seen).toEqual([]);
 });
 
-test("a box that cannot prove its identity is not opened", async () => {
+test("a box that does not encrypt is not opened, even if this computer knows it", async () => {
   const old = new Box(CODE, stateOf({ box_name: "Antiga" }));
-  old.tamper = (reply) => ({ ...reply, signature: null });
+  old.outdated = true;
+  kept = [old.publicKey];
   network({ [REAL]: old });
   render(<App />);
 
-  await screen.findByText(/Atualiza a caixa primeiro/);
-  expect(old.seen.every((s) => s.path === "/api/identity")).toBe(true);
+  await screen.findByText(/ainda não cifra a ligação/);
+  expect(screen.queryByText("Antiga")).toBeNull();
+  expect(old.seen).toEqual([]);
+});
+
+test("an announcement cannot take the app out of TLS", async () => {
+  const box = new Box(CODE, stateOf({}));
+  kept = [box.publicKey];
+  network({ [REAL]: box }, [REAL.replace("https:", "http:")]);
+  render(<App />);
+
+  await screen.findByText("Bastion Casa");
+  expect(invoked.filter((i) => i.args?.url).every((i) => i.args.url === REAL)).toBe(true);
+});
+
+test("a box that takes the place of the real one reads nothing", async () => {
+  const real = new Box(CODE, stateOf({}));
+  const fake = new Box(null, stateOf({ box_name: "Falsa" }));
+  kept = [real.publicKey];
+  const boxes = { [REAL]: real };
+  network(boxes);
+  render(<App />);
+  await screen.findByText("Bastion Casa");
+  boxes[REAL] = fake;
+
+  fireEvent.click(screen.getByTitle("Refresh"));
+
+  await unproven();
+  expect(fake.seen).toEqual([]);
 });
 
 // --- answers changed on the way ------------------------------------------------------------------

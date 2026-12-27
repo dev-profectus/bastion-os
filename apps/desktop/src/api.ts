@@ -8,6 +8,7 @@ import type {
   Language,
   OllamaStatus,
 } from "./types";
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { answerIsFrom, isThisComputer, newNonce, pairingKey, pairingProof } from "./trust";
 
 export interface DiscoveredBox {
@@ -25,7 +26,7 @@ export interface DeviceIdentity {
 
 /** What went wrong with the box itself; the app says it in its own words, not in the box's. */
 export class BoxError extends Error {
-  constructor(readonly code: "unproven" | "refused" | "silent") {
+  constructor(readonly code: "unproven" | "refused" | "silent" | "outdated") {
     super(code);
   }
 }
@@ -36,7 +37,11 @@ interface Connection {
   boxKey: string | null;
 }
 
-const clean = (url: string) => url.replace(/\/+$/, "");
+/** A box is only ever asked over TLS, whatever its announcement or a setting says. */
+function clean(url: string): string {
+  const address = url.replace(/\/+$/, "");
+  return isThisComputer(address) ? address : address.replace(/^http:/i, "https:");
+}
 
 let current: Connection = {
   base: clean((import.meta.env.VITE_BASTION_API as string | undefined) || "http://127.0.0.1:8420"),
@@ -50,6 +55,23 @@ const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in 
 async function native<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return await invoke<T>(command, args);
+}
+
+/** Asks the native side, which checks the key of the box before it sends anything (`tls.rs`). */
+async function overTls<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  if (!inTauri()) throw new BoxError("unproven"); // a browser cannot check the key of a box
+  try {
+    return await native<T>(command, args);
+  } catch (reason) {
+    throw new BoxError(reason === "unproven" || reason === "outdated" ? reason : "silent");
+  }
+}
+
+interface NativeAnswer {
+  status: number;
+  content_type: string;
+  signature: string | null;
+  body: string;
 }
 
 export function getApiBase(): string {
@@ -69,9 +91,26 @@ interface Answer {
   json: () => unknown;
 }
 
+type Received = Omit<Answer, "ok" | "json"> & { signature: string | null };
+
+/** In the clear, and the security policy of the window lets it reach this computer only. */
+async function askThisComputer(url: string, init: RequestInit, nonce: string): Promise<Received> {
+  const res = await fetch(url, {
+    ...init,
+    redirect: "error",
+    headers: { "Content-Type": "application/json", "X-Bastion-Nonce": nonce },
+  });
+  return {
+    status: res.status,
+    body: new Uint8Array(await res.arrayBuffer()),
+    type: res.headers.get("Content-Type") ?? "",
+    signature: res.headers.get("X-Bastion-Signature"),
+  };
+}
+
 /**
- * The only way to the network. An answer from another computer is returned when `boxKey` signed it
- * for this request and never otherwise, whatever the box says about itself.
+ * The only way to the network. A request to another computer leaves only for whoever holds `boxKey`,
+ * and its answer is returned when that key signed it for this request and never otherwise.
  */
 async function send(
   path: string,
@@ -83,22 +122,22 @@ async function send(
   if (!trusted && !boxKey && !keyFrom) throw new BoxError("unproven");
   const nonce = newNonce();
   const method = init.method ?? "GET";
-  const res = await fetch(`${base}${path}`, {
-    method,
-    body: init.body,
-    signal: init.signal,
-    redirect: "error",
-    headers: { "Content-Type": "application/json", "X-Bastion-Nonce": nonce },
-  });
-  const body = new Uint8Array(await res.arrayBuffer());
+  let answer: Received;
+  if (isThisComputer(base)) {
+    answer = await askThisComputer(`${base}${path}`, { ...init, method }, nonce);
+  } else {
+    const request = { url: base, boxKey, method, path, body: init.body ?? null, nonce };
+    const { content_type, body, ...rest } = await overTls<NativeAnswer>("box_request", request);
+    answer = { ...rest, type: content_type, body: hexToBytes(body) };
+  }
+  const { status, body, type, signature } = answer;
   const json = () => JSON.parse(new TextDecoder().decode(body)) as unknown;
   if (!trusted) {
     const key = boxKey ?? keyFrom?.(json()) ?? "";
-    const signature = res.headers.get("X-Bastion-Signature");
-    const said = { method, target: path, nonce, request: init.body ?? "", status: res.status, body };
+    const said = { method, target: path, nonce, request: init.body ?? "", status, body };
     if (!answerIsFrom(key, signature, said)) throw new BoxError("unproven");
   }
-  return { ok: res.ok, status: res.status, body, type: res.headers.get("Content-Type") ?? "", json };
+  return { ok: status >= 200 && status < 300, status, body, type, json };
 }
 
 function reasonIn(answer: Answer): string {
@@ -119,6 +158,7 @@ async function req<T>(path: string, init?: { method?: string; body?: string }): 
 
 /** The key that whoever answers at `base` holds. Anyone has one: it says nothing about whose. */
 async function identify(base: string): Promise<string> {
+  if (!isThisComputer(base)) return await overTls<string>("box_key", { url: base });
   let key = "";
   try {
     const signal = AbortSignal.timeout(4000);
@@ -127,7 +167,7 @@ async function identify(base: string): Promise<string> {
       return key;
     });
   } catch {
-    throw new BoxError("silent"); // off, or older than this check
+    throw new BoxError("silent");
   }
   return key;
 }

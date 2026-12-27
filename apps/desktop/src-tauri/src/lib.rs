@@ -1,3 +1,5 @@
+pub mod tls;
+
 use ed25519_dalek::{Signer, SigningKey};
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use rand::rngs::OsRng;
@@ -190,7 +192,7 @@ fn discover_appliances() -> Vec<DiscoveredBox> {
                             info.get_addresses_v4().iter().find(|ip| !ip.is_loopback())
                         {
                             let port = info.get_port();
-                            let api_url = format!("http://{}:{}", ip, port);
+                            let api_url = format!("https://{}:{}", ip, port);
                             if seen_urls.insert(api_url.clone()) {
                                 let host = info.get_hostname().trim_end_matches('.').to_string();
                                 let label = info
@@ -311,6 +313,8 @@ pub fn run() {
             sign_wizard,
             load_box_keys,
             keep_box_key,
+            tls::box_key,
+            tls::box_request,
             open_explorer_folder,
             save_and_open_pdf
         ])

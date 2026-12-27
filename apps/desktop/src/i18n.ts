@@ -74,7 +74,9 @@ export const copy: Record<Language, Record<string, string>> = {
     refused:
       "A caixa recusou: o código está errado, já está emparelhada com outro computador, ou houve demasiadas tentativas (espera 5 minutos).",
     silent:
-      "Esta caixa não respondeu, ou tem uma versão que ainda não prova a sua identidade. Atualiza a caixa primeiro.",
+      "Esta caixa não respondeu. Confirma que está ligada e na mesma rede.",
+    outdated:
+      "Esta caixa tem uma versão que ainda não cifra a ligação, por isso nada lhe foi enviado. Atualiza a caixa primeiro.",
     boxPicker: "Escolher caixa",
     retry: "Tentar novamente",
   },
@@ -150,7 +152,9 @@ export const copy: Record<Language, Record<string, string>> = {
     refused:
       "The box refused: the code is wrong, it is already paired with another computer, or there were too many attempts (wait 5 minutes).",
     silent:
-      "This box did not answer, or its version cannot prove its identity yet. Update the box first.",
+      "This box did not answer. Check that it is on and in the same network.",
+    outdated:
+      "This box has a version that does not encrypt the connection yet, so nothing was sent to it. Update the box first.",
     boxPicker: "Choose box",
     retry: "Try again",
   },

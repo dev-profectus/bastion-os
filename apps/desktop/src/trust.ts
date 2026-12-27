@@ -5,8 +5,9 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 
 /**
- * How this app knows that it is talking to its own box. The home network is plain HTTP and anyone
- * on it can answer mDNS, so nothing a box says counts before one of these checks.
+ * How this app knows that it is talking to its own box. Anyone on the home network can answer mDNS,
+ * so nothing a box says counts before one of these checks. They are made besides the one in
+ * `src-tauri/src/tls.rs`, which sends nothing to whoever does not hold the key of the box.
  * The same bytes as `bastion_core/crypto.py`; `protocol-vectors.json` keeps them equal.
  */
 
