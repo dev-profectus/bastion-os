@@ -8,7 +8,7 @@ export type ActionStatus =
   | "rejected"
   | "failed";
 export type AppStatus = "running" | "stopped" | "unhealthy";
-export type BackupTarget = "none" | "usb" | "cloud";
+export type BackupTarget = "none" | "usb" | "local" | "cloud";
 
 export interface DiskHealth {
   slot: string;
@@ -50,6 +50,10 @@ export interface BackupState {
   last_status: string;
   encrypted_aes256: boolean;
   snapshots_count: number;
+  /** Boxes up to 1.9.0 omit these. "error": the check could not be completed. */
+  last_verify_status?: "never" | "ok" | "damaged" | "error";
+  last_verified_at?: string | null;
+  verify_running?: boolean;
 }
 
 export interface ActionProposal {

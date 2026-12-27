@@ -106,6 +106,11 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
         "Executar copia de seguranca encriptada agora",
         "Run encrypted backup now",
     ),
+    "backup.verify": (
+        ActionTier.YELLOW,
+        "Verificar integridade das copias de seguranca",
+        "Check the integrity of the backups",
+    ),
     "backup.change_target": (
         ActionTier.RED,
         "Alterar destino das copias de seguranca",
@@ -146,6 +151,14 @@ OLLAMA_ACTIVE_RAM_MB = 2800
 # App ``extra`` keys that are core configuration, not measurements: they are shown before
 # the agent reports. Everything else in ``extra`` is a reading and needs a snapshot.
 CONFIG_EXTRA_KEYS = frozenset({"explorer_path", "paused_until", "allowed_domains"})
+# What bastion-agent says before the colon when a check fails; anything else is an "error".
+VERIFY_OUTCOMES = {
+    "ok": ("sem problemas na estrutura e em 5% dos dados", "no problem found (5% of data read)"),
+    "damaged": ("foram encontrados problemas nas copias", "problems were found in the backups"),
+    "unavailable": ("as copias nao abriram ou ainda nao existem", "no backup could be opened"),
+    "timeout": ("excedeu o tempo limite", "it took too long"),
+    "error": ("nao foi possivel concluir", "it could not be completed"),
+}
 MAX_AUTO_HEAL_PER_WINDOW = 3
 AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
@@ -275,7 +288,73 @@ class BastionSimulator:
             for runtime in self.apps.values():
                 runtime.extra = self._config_extra(runtime.extra)
         self.backup = BackupState()
+        self._sandbox_backup_damaged = False
+        self._load_verifications()
         self._recalculate_resources()
+
+    def _load_verifications(self) -> None:
+        """The checks already in the audit log, which is where their results are kept."""
+        self._verifications: dict[str, tuple[datetime, str]] = {}
+        for event in self.audit.events_for("backup.verify"):
+            outcome = str(event.details.get("outcome"))
+            if outcome in VERIFY_OUTCOMES:
+                try:
+                    finished_at = datetime.fromisoformat(str(event.details.get("finished_at")))
+                except ValueError:
+                    continue  # an edited entry: the verifier reports it, the core still starts
+                self._verifications[str(event.details.get("proposal_id"))] = (
+                    self._aware(finished_at),
+                    outcome,
+                )
+
+    @staticmethod
+    def _aware(moment: datetime) -> datetime:
+        """The dates in the database are not signed: one without a zone must still compare."""
+        return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+    def _record_verification(self, proposal: ActionProposal, outcome: str, *, actor: str) -> None:
+        finished_at = self._aware(proposal.resolved_at or datetime.now(UTC))
+        pt, en = VERIFY_OUTCOMES[outcome]
+        self.audit.record(
+            actor=actor,
+            action=proposal.action,
+            tier=proposal.tier,
+            status=proposal.status.value,
+            summary_pt=f"{proposal.title_pt}: {pt}",
+            summary_en=f"{proposal.title_en}: {en}",
+            details={
+                "proposal_id": proposal.id,
+                "outcome": outcome,
+                "finished_at": finished_at.isoformat(),
+            },
+        )
+        self._verifications[proposal.id] = (finished_at, outcome)
+
+    @_one_at_a_time
+    def sync_verifications(self) -> None:
+        """Audit the checks that bastion-agent finished, once each, and show the last one."""
+        running = False
+        for queued in self.store.load_proposals().values():
+            if queued.action != "backup.verify" or queued.id in self._verifications:
+                continue
+            running = running or queued.status in (ActionStatus.APPROVED, ActionStatus.RUNNING)
+            if queued.status not in (ActionStatus.EXECUTED, ActionStatus.FAILED):
+                continue
+            proposal, signed = self.store.load_signed_proposal(queued.id)
+            if proposal is None or not signed:
+                continue  # not what the agent wrote
+            outcome = "ok"
+            if proposal.status == ActionStatus.FAILED:
+                outcome = str(proposal.result_message).partition(":")[0]
+                if outcome not in VERIFY_OUTCOMES or outcome == "ok":
+                    outcome = "error"
+            self._record_verification(proposal, outcome, actor="bastion-agent")
+        self.backup.verify_running = running
+        # A factory reset of the sandbox leaves no backups that an old check could speak for.
+        if self._verifications and (self.mode == "live" or self.backup.snapshots_count):
+            at, outcome = max(self._verifications.values())
+            self.backup.last_verified_at = at
+            self.backup.last_verify_status = outcome if outcome in ("ok", "damaged") else "error"
 
     @staticmethod
     def _waiting_hardware() -> HardwareSnapshot:
@@ -395,6 +474,7 @@ class BastionSimulator:
 
     def get_state(self) -> ApplianceState:
         received = self._overlay_live_snapshot()
+        self.sync_verifications()
         self._recalculate_resources()
         # Reload latest proposal statuses in case bastion-agent resolved live jobs
         self._proposals = self.store.load_proposals()
@@ -991,6 +1071,14 @@ class BastionSimulator:
             self.backup.last_status = "healthy"
             self.backup.snapshots_count += 1
             msg = f"Encrypted AES-256 snapshot #{self.backup.snapshots_count} completed"
+        elif action == "backup.verify":
+            if self.backup.target == BackupTarget.USB and not self.hardware.usb_backup_connected:
+                raise GuardrailError("External USB backup drive is not plugged in")
+            if self.backup.snapshots_count == 0:
+                raise GuardrailError("There is no backup to verify yet")
+            # Simulated, like the backups themselves: nothing is read from the disk.
+            self._finish_sandbox_verification(proposal, actor=actor)
+            return
         elif action == "backup.change_target":
             target = BackupTarget(str(params.get("target", "usb")))
             self.backup.target = target
@@ -1034,6 +1122,15 @@ class BastionSimulator:
             details={"proposal_id": proposal.id, "params": params},
         )
 
+    def _finish_sandbox_verification(self, proposal: ActionProposal, *, actor: str) -> None:
+        damaged = self._sandbox_backup_damaged
+        outcome = "damaged" if damaged else "ok"
+        proposal.status = ActionStatus.FAILED if damaged else ActionStatus.EXECUTED
+        proposal.resolved_at = datetime.now(UTC)
+        proposal.result_message = f"{outcome}: {VERIFY_OUTCOMES[outcome][1]}"
+        self.store.upsert_action(proposal)
+        self._record_verification(proposal, outcome, actor=actor)
+
     def inject_fault(self, fault: str, target_app: str | None = None) -> ApplianceState:
         if fault == "crash_app":
             app_id = target_app or "nextcloud"
@@ -1053,6 +1150,8 @@ class BastionSimulator:
             self.hardware.usb_backup_label = (
                 "Bastion_Backup_USB (1 TB)" if self.hardware.usb_backup_connected else None
             )
+        elif fault == "damage_backup":
+            self._sandbox_backup_damaged = not self._sandbox_backup_damaged
         elif fault == "fill_disk":
             for disk in self.hardware.disks:
                 disk.used_gb = 448.0

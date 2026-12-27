@@ -197,7 +197,19 @@ class LocalAICopilot:
                 {"action": "backup.restore", "params": {}},
             )
 
-        if any(k in low for k in ("copia", "backup", "salvaguarda")):
+        about_backups = any(k in low for k in ("copia", "cópia", "backup", "salvaguarda"))
+        if about_backups and any(
+            k in low for k in ("verific", "integridade", "confere", "verify", "integrity", "check")
+        ):
+            return (
+                "Posso ler uma parte das copias de seguranca para confirmar que estao boas, "
+                "sem alterar nada. Confirma no cartao abaixo.",
+                "I can read part of your backups to check that they are good, "
+                "without changing anything. Please confirm below.",
+                {"action": "backup.verify", "params": {}},
+            )
+
+        if about_backups:
             return (
                 "Preparei uma copia de seguranca encriptada (AES-256) imediata. "
                 "Confirma no cartao abaixo para iniciar.",

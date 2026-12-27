@@ -318,6 +318,7 @@ def create_app(
 
     @api.get("/api/audit")
     def get_audit(limit: int = Query(default=100, ge=1, le=500)) -> JSONResponse:
+        engine.sync_verifications()  # the desktop asks for this and for the state at once
         events: list[AuditEvent] = engine.audit.list_events(limit=limit)
         return JSONResponse(
             {

@@ -168,6 +168,10 @@ class AuditLog:
             self._tail = (seq, entry_hash)
             return event
 
+    def events_for(self, action: str) -> list[AuditEvent]:
+        with self._lock:
+            return [e for e in self._events if e.action == action]
+
     def list_events(self, limit: int = 100) -> list[AuditEvent]:
         safe_limit = max(1, min(limit, 500))
         with self._lock:

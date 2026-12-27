@@ -4,13 +4,16 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
-Update the box before the desktop app.
+Update the box before the desktop app, and run the provisioner again: it installs the script that checks the backups.
 
 ### Added
 - **Password vault:** Vaultwarden 1.38.0 joins the certified catalogue, off unless it is chosen in the setup or turned on in the app. It scores 100/100 on `compose-guard` 1.7.0: read-only, no capabilities, its own user, limited resources, no sign-ups and no `/admin`. It only answers on the box itself; [`README.md`](README.md#3-use-the-password-vault) explains how to create the first account and reach it from a computer.
+- **`backup.verify`, which reads the backups back:** the box runs `restic check` over the structure and a random 5% of the data of the copy that the last backup went to, without writing to it, for 55 minutes at most. Like a backup, it needs a signed approval. The result and its date appear in the app, and the audit log records them once.
+- The sandbox simulates the check, with a button that damages the simulated backups.
 
 ### Changed
 - `bastion-backup.sh` asks a running vault for a whole copy of its database and saves that one instead of the live file. If the copy fails, so does the backup.
+- The desktop says that an approved action was **sent to the box** when it was only queued. It used to say that it was done.
 
 ## [1.9.0] - 2026-12-27
 

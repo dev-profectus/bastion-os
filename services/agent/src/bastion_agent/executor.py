@@ -49,6 +49,7 @@ ALLOWED_ACTIONS = {
     "shield.resume",
     "shield.allow_domain",
     "backup.run_now",
+    "backup.verify",
     "backup.change_target",
     "backup.restore",
     "device.revoke",
@@ -73,11 +74,24 @@ COMMAND_TIMEOUT = 180
 PULL_TIMEOUT = 30 * 60
 BACKUP_TIMEOUT = 6 * 3600
 BACKUP_SCRIPTS = ("bastion-backup.sh", "bastion-restore.sh")
+# The script gives up by itself before this, with an answer; meanwhile no other job runs.
+VERIFY_TIMEOUT = 3600
+VERIFY_SCRIPT = "/usr/local/sbin/bastion-verify.sh"
+# The word before the colon tells the core why. The output of restic is not passed on: the result
+# is shown in the app and kept in the queue.
+VERIFY_FAILURES = {
+    3: "unavailable: the backups could not be opened, or there is none yet",
+    4: "damaged: problems were found in the backups",
+    5: "timeout: the check took too long and was stopped",
+}
+VERIFY_UNFINISHED = "error: the check could not be completed"
 
 
 def command_timeout(cmd: list[str]) -> int:
     if cmd[0].endswith(BACKUP_SCRIPTS):
         return BACKUP_TIMEOUT
+    if cmd[0] == VERIFY_SCRIPT:
+        return VERIFY_TIMEOUT
     if cmd[:3] == ["docker", "compose", "pull"]:
         return PULL_TIMEOUT
     return COMMAND_TIMEOUT
@@ -314,6 +328,18 @@ class BastionAgentExecutor:
             if res.returncode != 0:
                 raise RuntimeError(res.stderr or "Restic backup failed")
             return "Encrypted Restic AES-256 backup completed"
+
+        if action == "backup.verify":
+            try:
+                res = self._runner([VERIFY_SCRIPT], None)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(VERIFY_FAILURES[5]) from None
+            except OSError:
+                # The script comes with the provisioner: an updated agent may not have it yet.
+                raise RuntimeError(VERIFY_UNFINISHED) from None
+            if res.returncode != 0:
+                raise RuntimeError(VERIFY_FAILURES.get(res.returncode, VERIFY_UNFINISHED))
+            return "ok: no problem found in the structure and in 5% of the data"
 
         if action == "backup.restore":
             res = self._runner(["/usr/local/sbin/bastion-restore.sh"], None)

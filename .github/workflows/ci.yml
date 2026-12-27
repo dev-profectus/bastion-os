@@ -42,6 +42,8 @@ jobs:
       - name: Lint with Ruff
         working-directory: services/agent
         run: ruff check src tests
+      - name: Install the restic that the box uses
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq restic && restic version
       - name: Run Pytest
         working-directory: services/agent
         run: pytest -v
@@ -206,7 +208,7 @@ jobs:
           pip install bandit
           bandit -r services/core/src services/agent/src -ll
       - name: ShellCheck (factory provisioner)
-        run: shellcheck deploy/provision-appliance.sh deploy/scripts/bastion-backup.sh deploy/scripts/bastion-restore.sh
+        run: shellcheck deploy/provision-appliance.sh deploy/scripts/bastion-backup.sh deploy/scripts/bastion-restore.sh deploy/scripts/bastion-verify.sh
       - name: Gitleaks Secret Scan (SHA-256 verified)
         run: |
           curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz

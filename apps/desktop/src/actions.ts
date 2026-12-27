@@ -48,6 +48,11 @@ const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> =
     pt: "Executar cópia de segurança encriptada agora",
     en: "Run encrypted backup now",
   },
+  "backup.verify": {
+    tier: "yellow",
+    pt: "Verificar integridade das cópias de segurança",
+    en: "Check the integrity of the backups",
+  },
   "backup.change_target": {
     tier: "red",
     pt: "Alterar destino das cópias de segurança",

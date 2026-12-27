@@ -105,6 +105,10 @@ class BackupState(BaseModel):
     last_status: str = "never"
     encrypted_aes256: bool = True
     snapshots_count: int = 0
+    # The last check that read the backups back: "error" is one that could not be completed.
+    last_verify_status: Literal["never", "ok", "damaged", "error"] = "never"
+    last_verified_at: datetime | None = None
+    verify_running: bool = False
 
 
 MAX_PARAMS_BYTES = 1024
