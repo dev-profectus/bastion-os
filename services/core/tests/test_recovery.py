@@ -6,6 +6,8 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -439,6 +441,33 @@ def test_the_sandbox_shows_the_whole_flow_without_a_device_key() -> None:
     assert client.post("/api/recovery/claim", json=body).status_code == 200
     assert client.post("/api/recovery/confirm", json={}).status_code == 200
     assert client.post("/api/recovery/renew", json={}).status_code == 200
+
+
+# --- the sheet of paper --------------------------------------------------------------------------
+
+
+def printed(client: TestClient, language: str) -> str:
+    kit = {"recovery_key": "BSTN-ABCD-EFGH-JKLM-NPQR-STUV", "language": language}
+    pdf = client.post("/api/emergency-kit/pdf", json=kit).content
+    streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL)
+    page = b"".join(zlib.decompress(s) for s in streams if s[:1] == b"x").decode("latin-1")
+    return " ".join(re.findall(r"\((.*?)\) Tj", page))
+
+
+@pytest.mark.parametrize("language", ["pt", "en"])
+def test_the_paper_names_what_the_app_really_shows(language: str) -> None:
+    texts = (ROOT / "apps/desktop/src/i18n.ts").read_text(encoding="utf-8")
+    shown = dict(zip(("pt", "en"), re.findall(r'recoverWithKit: "(.+?)"', texts), strict=True))
+    security = dict(zip(("pt", "en"), re.findall(r'navAudit: "(.+?)"', texts), strict=True))
+    plain = unicodedata.normalize("NFKD", shown[language]).encode("ascii", "ignore").decode()
+    where = unicodedata.normalize("NFKD", security[language]).encode("ascii", "ignore").decode()
+
+    paper = printed(box(), language)
+
+    assert "BSTN-ABCD-EFGH-JKLM-NPQR-STUV" in paper
+    assert f"'{plain}'" in paper
+    assert where in paper
+    assert not re.search("biometri|hello|touch id", paper, re.IGNORECASE)
 
 
 # --- the same bytes as the desktop ---------------------------------------------------------------

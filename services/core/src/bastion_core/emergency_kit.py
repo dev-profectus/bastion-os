@@ -81,9 +81,9 @@ def generate_emergency_kit_pdf(
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(14, 116, 144)
     key_lbl = (
-        "CHAVE DE REFERENCIA DE RECUPERACAO DA CAIXA"
+        "CHAVE DE RECUPERACAO DA CAIXA"
         if is_pt
-        else "APPLIANCE RECOVERY REFERENCE KEY"
+        else "RECOVERY KEY OF YOUR BOX"
     )
     pdf.cell(0, 7, key_lbl, new_x="LMARGIN", new_y="NEXT")
     pdf.set_x(20)
@@ -95,26 +95,32 @@ def generate_emergency_kit_pdf(
     pdf.set_xy(15, y_box + 40)
     pdf.set_font("Helvetica", "B", 12)
     steps_hdr = (
-        "Como Recuperar Tudo se o Teu Computador Avariar"
+        "Como Recuperar a Caixa se Perderes o Teu Computador"
         if is_pt
-        else "How to Recover Everything if Your Computer Fails"
+        else "How to Recover Your Box if You Lose Your Computer"
     )
     pdf.cell(0, 8, steps_hdr, new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 10)
 
     steps = (
         [
-            "1. Instala a app Bastion num computador novo ligado ao Wi-Fi ou cabo da tua casa.",
+            "1. Instala a app Bastion num computador ligado ao Wi-Fi ou cabo da tua casa.",
             "2. Quando a app encontrar a tua caixa, escolhe 'Recuperar com Kit de Emergencia'.",
-            "3. Introduz a Chave de Recuperacao acima para emparelhar o novo PC com biometria.",
-            "4. Guarda offline uma copia de /etc/bastion/restic.key para desencriptar Restic.",
+            "3. Escreve a chave acima. Esse computador passa a controlar a caixa e os anteriores "
+            "deixam de o fazer.",
+            "4. Guarda o Kit novo que a app mostra e destroi esta folha, que deixa de servir.",
+            "As copias de seguranca tem outra chave: guarda tambem, fora da caixa, uma copia de "
+            "/etc/bastion/restic.key.",
         ]
         if is_pt
         else [
-            "1. Install the Bastion app on a new computer connected to your home network.",
+            "1. Install the Bastion app on a computer connected to your home network.",
             "2. When the app finds your box, choose 'Recover with Emergency Kit'.",
-            "3. Enter the Recovery Key above to pair your new PC with Windows Hello / Touch ID.",
-            "4. Store an offline copy of /etc/bastion/restic.key to decrypt Restic snapshots.",
+            "3. Type the key above. That computer takes control of the box, and the ones before "
+            "lose it.",
+            "4. Save the new Kit that the app shows and destroy this sheet, which stops working.",
+            "The backups have another key: also keep a copy of /etc/bastion/restic.key somewhere "
+            "other than the box.",
         ]
     )
     for step in steps:
@@ -127,11 +133,13 @@ def generate_emergency_kit_pdf(
     pdf.set_font("Helvetica", "I", 9)
     pdf.set_text_color(100, 116, 139)
     footer = (
-        "Zero-Knowledge: o BastionOS nao guarda copias desta chave na nuvem. "
-        "Sem esta folha e sem um PC emparelhado, ninguem consegue desencriptar os teus dados."
+        "Quem tiver esta folha e estiver na tua rede pode controlar a caixa. Se a perderes, cria "
+        "um Kit novo na app, em Seguranca. Esta chave nao desencripta os teus dados e nunca sai "
+        "da tua casa."
         if is_pt
-        else "Zero-Knowledge: BastionOS never uploads this key to any cloud. "
-        "Without this sheet and a paired computer, nobody can decrypt your data."
+        else "Whoever has this sheet and is on your network can control the box. If you lose it, "
+        "make a new Kit in the app, under Security. This key does not decrypt your data and never "
+        "leaves your home."
     )
     pdf.multi_cell(180, 5, footer)
 
