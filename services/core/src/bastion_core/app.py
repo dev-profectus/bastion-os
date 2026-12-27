@@ -111,6 +111,8 @@ def create_app(
     # Two limits, so a flood of proposals does not stop the owner from deciding.
     asking = [Depends(RequestLimiter())]
     deciding = [Depends(RequestLimiter())]
+    # These hash the whole chain on every call. The metrics stay open to the monitoring.
+    walking = [Depends(RequestLimiter())]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -292,11 +294,11 @@ def create_app(
             }
         )
 
-    @api.get("/api/audit/verify", response_model=AuditVerification)
+    @api.get("/api/audit/verify", response_model=AuditVerification, dependencies=walking)
     def verify_audit() -> AuditVerification:
         return engine.audit.verify_persisted()
 
-    @api.get("/api/audit/export")
+    @api.get("/api/audit/export", dependencies=walking)
     def export_audit(
         fmt: Literal["json", "csv"] = Query(default="json", alias="format"),
     ) -> Response:

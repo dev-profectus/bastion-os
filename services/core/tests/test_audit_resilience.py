@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bastion_core.app import create_app
+from bastion_core.limits import MAX_REQUESTS
 from bastion_core.models import ActionTier
 
 
@@ -84,3 +85,13 @@ def test_checks_during_writes_never_report_a_broken_chain(tmp_path: Path) -> Non
             writer.result()
     assert all(r.valid for r in reports)
     assert log.verify_persisted().total_entries == 53
+
+
+@pytest.mark.parametrize("path", ["/api/audit/verify", "/api/audit/export"])
+def test_walking_the_whole_chain_is_limited_per_client(tmp_path: Path, path: str) -> None:
+    _, client = _box(tmp_path)
+    statuses = [client.get(path).status_code for _ in range(MAX_REQUESTS + 1)]
+    assert statuses == [200] * MAX_REQUESTS + [429]
+    assert int(client.get(path).headers["retry-after"]) >= 1
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/metrics").status_code == 200  # the monitoring keeps its view

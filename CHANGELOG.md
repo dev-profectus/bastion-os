@@ -5,6 +5,7 @@ All notable changes to BastionOS will be documented in this file.
 ## [Unreleased]
 ### Security
 - The audit check answers `valid: false` for a dropped or altered audit table instead of failing with 500, which also silenced `bastion_audit_chain_valid`.
+- `GET /api/audit/verify` and `/api/audit/export`, which hash the whole chain without authentication, are limited to 30 requests a minute per client.
 
 ## [1.8.0] - 2026-12-26
 
