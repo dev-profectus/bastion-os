@@ -19,7 +19,7 @@ def _client(tmp_path: Path) -> tuple[TestClient, Path]:
     app = create_app(
         db_path=db, mode="live", snapshot_path=tmp_path / "snap.json", agent_secret=SECRET
     )
-    return TestClient(app, raise_server_exceptions=False), db
+    return TestClient(app, base_url="https://testserver", raise_server_exceptions=False), db
 
 
 def _queue_job(client: TestClient, status: str = "approved") -> str:

@@ -24,7 +24,7 @@ class Box:
     def __init__(self, db: Path, mode: str = "live") -> None:
         self.db = db
         self.app = create_app(db_path=db, mode=mode, agent_secret="queue-test-secret")
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, base_url="https://testserver")
         self.key = Ed25519PrivateKey.generate()
         raw = self.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
         self.public = f"ed25519:{raw}"

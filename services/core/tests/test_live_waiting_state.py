@@ -53,7 +53,8 @@ def _live(tmp_path: Path) -> tuple[TestClient, Path]:
             mode="live",
             snapshot_path=snapshot,
             agent_secret="placeholder",
-        )
+        ),
+        base_url="https://testserver",
     )
     return client, snapshot
 

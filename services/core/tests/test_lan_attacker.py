@@ -24,7 +24,7 @@ def live_app(db: str | Path = ":memory:"):
 
 
 def client_of(app) -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
 
 
 def test_nobody_outside_the_core_can_queue_an_auto_heal() -> None:

@@ -43,7 +43,7 @@ VECTORS = json.loads(
 
 def box(db: str | Path = ":memory:", mode: str = "live") -> TestClient:
     app = create_app(db_path=db, mode=mode, agent_secret="identity-test-secret")
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
 
 
 class Owner:

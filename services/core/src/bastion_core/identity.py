@@ -1,7 +1,7 @@
 """The key a box proves itself with, and the signature it puts on its answers.
 
-The home network is plain HTTP and mDNS answers come from anyone, so the desktop keeps this key
-when it pairs and refuses every answer that does not carry its signature.
+Anyone on the home network can answer mDNS, so the desktop keeps this key when it pairs. It is also
+the key of the box's TLS certificate, and the desktop sends nothing to whoever does not hold it.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import secrets
+import ssl
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -24,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bastion_core.crypto import response_signing_message
 from bastion_core.limits import MAX_BODY_BYTES
+from bastion_core.tls import box_certificate, server_context
 
 KEY_FILE = "box_ed25519.key"
 NONCE_HEADER = "x-bastion-nonce"
@@ -40,6 +42,12 @@ class BoxIdentity:
 
     def sign(self, message: bytes) -> str:
         return self._key.sign(message).hex()
+
+    def certificate(self) -> bytes:
+        return box_certificate(self._key)
+
+    def tls_context(self) -> ssl.SSLContext:
+        return server_context(self._key)
 
     @classmethod
     def beside(cls, db_path: str) -> BoxIdentity:

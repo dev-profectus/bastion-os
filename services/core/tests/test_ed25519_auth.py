@@ -24,7 +24,7 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
         mode="live",
         agent_secret="ed25519-test-secret",
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="https://testserver")
 
     owner_priv, owner_pub = _ed25519_pair()
     attacker_priv, attacker_pub = _ed25519_pair()
@@ -91,7 +91,7 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
 
 def test_wizard_complete_cannot_repeat_and_sandbox_blocked_in_live(tmp_path: Path) -> None:
     app = create_app(db_path=tmp_path / "lock.db", mode="live", agent_secret="s")
-    client = TestClient(app)
+    client = TestClient(app, base_url="https://testserver")
     key, pub = _ed25519_pair()
 
     assert client.post("/api/sandbox/fault", json={"fault": "fill_disk"}).status_code == 403

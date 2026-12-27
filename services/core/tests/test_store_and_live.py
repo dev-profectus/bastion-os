@@ -69,7 +69,7 @@ def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path)
         snapshot_path=snap_file,
         agent_secret="super-secret-agent-key",
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="https://testserver")
     assert client.get("/api/health").json()["mode"] == "live"
     assert client.get("/api/state").json()["hardware"]["profile"] == "Intel N100 Real VM (4 vCPU)"
 

@@ -22,7 +22,8 @@ def live(tmp_path: Path, hardware: dict | None = None) -> TestClient:
             mode="live",
             snapshot_path=snapshot,
             agent_secret="placeholder",
-        )
+        ),
+        base_url="https://testserver",
     )
 
 

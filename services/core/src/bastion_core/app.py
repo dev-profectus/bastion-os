@@ -33,6 +33,7 @@ from bastion_core.models import (
     WizardPairResponse,
 )
 from bastion_core.simulator import BastionSimulator, GuardrailError, SignatureError
+from bastion_core.tls import TlsOnly
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
@@ -103,6 +104,10 @@ def create_app(
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         return response
+
+    # Outermost: nothing that came in the clear is looked at.
+    if engine.mode == "live":
+        api.add_middleware(TlsOnly)
 
     copilot = LocalAICopilot(engine, ollama_url=ollama_url, model=ollama_model)
     api.state.engine = engine
@@ -360,4 +365,5 @@ def create_app(
     return api
 
 
-app = create_app(db_path=os.environ.get("BASTION_DB_PATH", "bastion-core.db"))
+DB_PATH = os.environ.get("BASTION_DB_PATH", "bastion-core.db")
+app = create_app(db_path=DB_PATH)
