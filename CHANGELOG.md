@@ -3,6 +3,8 @@
 All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
+### Changed
+- CI and the provisioner use `compose-guard` 1.9.0 (37 rules). AdGuard Home's DNS port 53 is an accepted risk (CG036), recorded in `.github/compose-guard.yml`; its score stays 92.
 
 ## [1.10.0] - 2026-12-27
 

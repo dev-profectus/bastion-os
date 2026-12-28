@@ -1,0 +1,5 @@
+# Accepted risks of the certified stacks, used by CI with compose-guard --config.
+ignore_services:
+  # CG036: a home DNS server has to answer on port 53, so it cannot publish a port above 1023.
+  adguardhome:
+    - CG036
