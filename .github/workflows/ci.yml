@@ -63,7 +63,7 @@ jobs:
           python -c "from bastion_core.catalog import load_catalog; c = load_catalog(); print('Certified:', list(c.keys()))"
 
   certified-stacks:
-    name: Certified Stacks (compose-guard 1.9.0 & boot test)
+    name: Certified Stacks (compose-guard 1.9.1 & boot test)
     runs-on: ubuntu-latest
     env:
       APPS: ${{ github.workspace }}/.ci-apps
@@ -80,12 +80,12 @@ jobs:
       - name: compose-guard gate (37 CIS/CWE rules)
         run: |
           docker run --rm -v "$APPS:/scan:ro" -v "$GITHUB_WORKSPACE/.github/compose-guard.yml:/policy.yml:ro" \
-            ghcr.io/dev-profectus/compose-guard:1.9.0 \
+            ghcr.io/dev-profectus/compose-guard:1.9.1 \
             /scan --config /policy.yml --min-score 90 --fail-on high
       - name: Manifest scores match the scanner
         run: |
           docker run --rm -v "$APPS:/scan:ro" -v "$GITHUB_WORKSPACE/.github/compose-guard.yml:/policy.yml:ro" \
-            ghcr.io/dev-profectus/compose-guard:1.9.0 \
+            ghcr.io/dev-profectus/compose-guard:1.9.1 \
             /scan --config /policy.yml --format json --fail-on none > report.json
           python - <<'PY'
           import json
