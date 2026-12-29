@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -145,6 +146,54 @@ def test_the_newest_check_is_the_one_shown(tmp_path: Path) -> None:
 
     assert _backup(box.client)["last_verify_status"] == "damaged"
     assert len(_results(box.client)) == 2
+
+
+def test_a_check_made_with_a_wrong_clock_does_not_hide_the_ones_after_it(tmp_path: Path) -> None:
+    box = Box(tmp_path / "live.db")
+    _agent_answers(box, _queued(box), "executed", "ok: x", at="2099-01-01T00:00:00+00:00")
+    assert _backup(box.client)["last_verify_status"] == "ok"
+
+    _agent_answers(box, _queued(box), "failed", "damaged: x")
+
+    assert _backup(box.client)["last_verify_status"] == "damaged"
+    again = create_app(db_path=box.db, mode="live", agent_secret="queue-test-secret")
+    assert _backup(TestClient(again, base_url="https://testserver"))["last_verify_status"] == (
+        "damaged"
+    )
+
+
+def test_two_requests_at_once_do_not_forget_a_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box = Box(tmp_path / "live.db")
+    engine = box.app.state.engine
+    engine.snapshot_path = tmp_path / "snapshot.json"
+    engine.snapshot_path.write_text('{"backup": {"snapshots_count": 3}}', encoding="utf-8")
+    _agent_answers(box, _queued(box), "failed", "damaged: x")
+    read, answered = threading.Event(), threading.Event()
+    overlay, sync = engine._overlay_live_snapshot, engine.sync_verifications
+    other = threading.Thread(target=engine.get_state)
+
+    def reading() -> bool:
+        received = overlay()
+        if threading.current_thread() is other:
+            read.set()
+            answered.wait(10)
+        return received
+
+    def syncing() -> None:
+        sync()
+        if threading.current_thread() is not other:
+            other.start()
+            read.wait(0.5)  # it only gets that far without the lock
+
+    monkeypatch.setattr(engine, "_overlay_live_snapshot", reading)
+    monkeypatch.setattr(engine, "sync_verifications", syncing)
+    shown = engine.get_state().backup.last_verify_status
+    answered.set()
+    other.join(10)
+
+    assert shown == "damaged"
 
 
 def _sandbox() -> TestClient:

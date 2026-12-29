@@ -368,7 +368,9 @@ class BastionSimulator:
         self.backup.verify_running = running
         # A factory reset of the sandbox leaves no backups that an old check could speak for.
         if self._verifications and (self.mode == "live" or self.backup.snapshots_count):
-            at, outcome = max(self._verifications.values())
+            # The last one recorded, not the latest date: after one made with a wrong clock, that
+            # would hide every later result, even a damaged one.
+            at, outcome = next(reversed(self._verifications.values()))
             self.backup.last_verified_at = at
             self.backup.last_verify_status = outcome if outcome in ("ok", "damaged") else "error"
 
@@ -504,6 +506,7 @@ class BastionSimulator:
         self.hardware.ram_used_mb = ram if total is None else min(ram, total)
         self.hardware.cpu_percent = round(min(cpu, 99.0), 1)
 
+    @_one_at_a_time
     def get_state(self) -> ApplianceState:
         received = self._overlay_live_snapshot()
         self.sync_verifications()
