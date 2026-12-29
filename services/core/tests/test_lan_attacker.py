@@ -122,6 +122,40 @@ def restart(client: TestClient):
     )
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/emergency-kit/pdf", '{"recovery_key": "BSTN-SECRET-%s"}' % ("X" * 64)),
+        ("/api/emergency-kit/pdf", '{"recovery_key": NaN}'),
+        ("/api/emergency-kit/pdf", '{"recovery_key": "BSTN-SECRET-\\ud800"}'),
+        ("/api/recovery/claim", '{"device_name": "BSTN-SECRET-\\ud800"}'),
+        ("/api/wizard/pair", '{"proof": "BSTN-SECRET-\\ud800"}'),
+        ("/api/actions/propose", '{"action": "BSTN-SECRET-\\ud800"}'),
+        ("/api/ai/chat", '{"message": "BSTN-SECRET-\\ud800"}'),
+        ("/api/actions/x/approve", '{"biometric_verified": Infinity}'),
+    ],
+)
+def test_a_refusal_never_repeats_what_was_sent(path: str, body: str) -> None:
+    reply = client_of(live_app()).post(
+        path, content=body, headers={**JSON, "x-bastion-nonce": "ab" * 16}
+    )
+
+    assert reply.status_code == 422
+    assert "x-bastion-signature" in reply.headers
+    assert "SECRET" not in reply.text
+    assert {key for problem in reply.json()["detail"] for key in problem} == {"type", "loc", "msg"}
+
+
+def test_making_the_sheet_is_limited_and_does_not_hold_up_the_rest() -> None:
+    client = client_of(live_app())
+    body = {"recovery_key": "BSTN-TEST-ONLY"}
+
+    codes = [client.post("/api/emergency-kit/pdf", json=body).status_code for _ in range(31)]
+
+    assert codes == [200] * 30 + [429]
+    assert restart(client).status_code == 200
+
+
 def test_a_large_body_is_refused_with_or_without_its_length() -> None:
     client = client_of(live_app())
     body = json.dumps({"action": "app.restart", "params": {"app_id": "a" * 70_000}}).encode()

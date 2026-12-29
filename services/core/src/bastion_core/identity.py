@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bastion_core.crypto import response_signing_message
@@ -125,6 +126,7 @@ class SignedResponses:
 
         start: Message = {}
         answer = bytearray()
+        started: list[bool] = []
 
         async def signed(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -149,7 +151,16 @@ class SignedResponses:
                     body=bytes(answer),
                 )
             )
+            started.append(True)
             await send(start)
             await send({"type": "http.response.body", "body": bytes(answer)})
 
-        await self.app(scope, replay, signed)
+        try:
+            await self.app(scope, replay, signed)
+        except Exception:
+            if not started:
+                # Unsigned, a full disk would look to the desktop like somebody else's box.
+                start.clear()
+                answer.clear()
+                await JSONResponse({"detail": "Internal Server Error"}, 500)(scope, replay, signed)
+            raise  # for the log

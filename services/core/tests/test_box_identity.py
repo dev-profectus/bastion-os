@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+import sqlite3
 import stat
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -420,6 +421,30 @@ def test_refusals_before_the_api_are_signed_and_large_bodies_still_stop() -> Non
     assert foreign.status_code == 400
     assert "x-bastion-signature" in foreign.headers
     assert large.status_code == 413
+
+
+def test_an_error_inside_the_box_is_signed_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unsigned, the desktop says that whoever answered did not prove to be the box."""
+    client = box()
+
+    def disk_full(**_: object) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(client.app.state.engine.store, "list_queue", disk_full)
+    nonce = secrets.token_hex(16)
+    reply = client.get("/api/queue", headers={"x-bastion-nonce": nonce})
+
+    assert (reply.status_code, reply.json()) == (500, {"detail": "Internal Server Error"})
+    assert reply.headers["cache-control"] == "no-store"
+    said = response_signing_message(
+        method="GET",
+        target="/api/queue",
+        nonce=nonce,
+        request_sha256=hashlib.sha256(b"").hexdigest(),
+        status=500,
+        body=reply.content,
+    )
+    assert verify_ed25519(box_key(client), said, reply.headers["x-bastion-signature"])
 
 
 @pytest.mark.parametrize("nonce", [None, "", "zz" * 16, "ab" * 15, "ab" * 17])

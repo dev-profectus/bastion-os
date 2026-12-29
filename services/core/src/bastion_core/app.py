@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -99,6 +100,16 @@ def create_app(
         allow_headers=["*"],
         expose_headers=[SIGNATURE_HEADER],
     )
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        """What is wrong and where, without repeating what was sent.
+
+        It may be the recovery key, or something that no answer can carry (NaN, half an emoji).
+        """
+        problems = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+        return JSONResponse({"detail": problems}, 422)
+
     @api.middleware("http")
     async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
         # Responses carry the box fingerprint, device keys and, for the emergency kit, the
@@ -123,6 +134,7 @@ def create_app(
     walking = [Depends(RequestLimiter())]
     # Apart from the pairing, so that nobody can use up the attempts of the owner.
     recovering = [Depends(RequestLimiter(limit=5))]
+    printing = [Depends(RequestLimiter())]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -241,7 +253,7 @@ def create_app(
         except GuardrailError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    @api.post("/api/emergency-kit/pdf")
+    @api.post("/api/emergency-kit/pdf", dependencies=printing)
     def emergency_kit_pdf(req: EmergencyKitRequest) -> Response:
         state = engine.get_state()
         pdf_bytes = generate_emergency_kit_pdf(
