@@ -63,7 +63,7 @@ jobs:
           python -c "from bastion_core.catalog import load_catalog; c = load_catalog(); print('Certified:', list(c.keys()))"
 
   certified-stacks:
-    name: Certified Stacks (compose-guard 1.9.1 & boot test)
+    name: Certified Stacks (compose-guard 1.10.0 & boot test)
     runs-on: ubuntu-latest
     env:
       APPS: ${{ github.workspace }}/.ci-apps
@@ -77,23 +77,56 @@ jobs:
           pip install -e services/agent
           # As root, like the agent: data dirs get handed to the container users.
           sudo APPS="$APPS" "$(which python)" -c "import os; from pathlib import Path; from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose; [render_certified_compose(a, Path(os.environ['APPS'])) for a in CERTIFIED_TEMPLATES]"
+      - name: Put the accepted risks beside the stacks
+        # The action takes no policy file: compose-guard finds one in the folder of what it scans.
+        run: |
+          for dir in "$APPS" "$APPS"/*/; do
+            sudo cp .github/compose-guard.yml "${dir%/}/.compose-guard.yml"
+          done
       - name: compose-guard gate (37 CIS/CWE rules)
-        run: |
-          docker run --rm -v "$APPS:/scan:ro" -v "$GITHUB_WORKSPACE/.github/compose-guard.yml:/policy.yml:ro" \
-            ghcr.io/dev-profectus/compose-guard:1.9.1 \
-            /scan --config /policy.yml --min-score 90 --fail-on high
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps
+          min-score: "90"
+          fail-on: high
+          format: github
+      - name: Score of AdGuard Home
+        id: adguard
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps/adguard/docker-compose.yml
+          fail-on: none
+          format: summary
+          step-summary: "false"
+      - name: Score of Nextcloud
+        id: nextcloud
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps/nextcloud/docker-compose.yml
+          fail-on: none
+          format: summary
+          step-summary: "false"
+      - name: Score of Vaultwarden
+        id: vaultwarden
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps/vaultwarden/docker-compose.yml
+          fail-on: none
+          format: summary
+          step-summary: "false"
       - name: Manifest scores match the scanner
+        env:
+          ADGUARD: ${{ steps.adguard.outputs.score }}
+          NEXTCLOUD: ${{ steps.nextcloud.outputs.score }}
+          VAULTWARDEN: ${{ steps.vaultwarden.outputs.score }}
         run: |
-          docker run --rm -v "$APPS:/scan:ro" -v "$GITHUB_WORKSPACE/.github/compose-guard.yml:/policy.yml:ro" \
-            ghcr.io/dev-profectus/compose-guard:1.9.1 \
-            /scan --config /policy.yml --format json --fail-on none > report.json
           python - <<'PY'
-          import json
-          for report in json.load(open("report.json"))["reports"]:
-              app = report["target"].replace("\\", "/").split("/")[-2]
-              declared = json.load(open(f"catalog/{app}.json"))["compose_guard_score"]
-              assert declared == report["score"], f"{app}: manifest {declared} != scan {report['score']}"
-              print(app, declared)
+          import json, os, pathlib
+          for path in sorted(pathlib.Path("catalog").glob("*.json")):
+              declared = json.loads(path.read_text(encoding="utf-8"))["compose_guard_score"]
+              scanned = os.environ.get(path.stem.upper(), "not scanned")
+              assert str(declared) == scanned, f"{path.stem}: manifest {declared} != scan {scanned}"
+              print(f"::notice title=compose-guard::{path.stem} scores {scanned}/100")
           PY
       - name: Boot every stack, then recreate it on the existing data
         run: |

@@ -3,6 +3,8 @@
 All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
+### Changed
+- CI checks the certified stacks with the `compose-guard` 1.10.0 GitHub Action, pinned by commit, and the provisioner installs the same version. The rules and the scores are those of 1.9.1.
 
 ## [1.10.1] - 2026-12-29
 

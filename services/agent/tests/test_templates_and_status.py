@@ -97,7 +97,9 @@ def test_the_box_gets_the_compose_guard_that_ci_checks_the_stacks_with() -> None
     ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     [version] = re.findall(r'^COMPOSE_GUARD_VERSION="([\d.]+)"$', box, re.MULTILINE)
 
-    assert set(re.findall(r"compose-guard:([\d.]+)", ci)) == {version}
+    # CI uses the action by commit, with the release it is in a comment, and its default image.
+    used = re.findall(r"dev-profectus/compose-guard@[0-9a-f]{40} # v([\d.]+)", ci)
+    assert set(used) == {version}
 
 
 def test_an_update_replaces_the_services_that_are_running() -> None:
