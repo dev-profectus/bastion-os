@@ -229,6 +229,7 @@ def test_with_the_real_restic(tmp_path: Path) -> None:
     (tmp_path / "key").write_text("test-only", encoding="utf-8")
     _local(tmp_path)
     repo = tmp_path / "state" / "backups" / "restic-repo"
+    (repo / "config").unlink()
     assert _run(tmp_path, script) == 3  # an empty folder is not a backup
 
     def restic(*args: str) -> None:
