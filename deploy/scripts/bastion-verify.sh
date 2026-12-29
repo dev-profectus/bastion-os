@@ -2,7 +2,7 @@
 # Reads the backups back and checks them, without writing to them: no lock and no cache.
 # Exit status, which bastion-agent turns into the result the owner sees:
 #   0 no problem found, 3 there is nothing to check or it does not open, 4 problems found,
-#   5 it took too long.
+#   5 it took too long, 1 the check itself failed, which says nothing about the backups.
 set -euo pipefail
 
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-/etc/bastion/restic.key}"
@@ -16,6 +16,13 @@ unavailable() {
   echo "$1" >&2
   exit 3
 }
+
+# See bastion-backup.sh. The agent runs one job at a time, so this one was started by hand.
+exec 9>/run/bastion-backup.lock
+if ! flock --nonblock 9; then
+  echo "A backup is running" >&2
+  exit 1
+fi
 
 # The copy to check is the one the last backup went to: another may be fine and out of date.
 TARGET=""
@@ -41,8 +48,12 @@ LATEST="$(timeout --kill-after=30s 2m restic snapshots --no-lock --no-cache --js
 CODE=0
 timeout --kill-after=30s "$TIME_LIMIT" \
   restic check --read-data-subset=5% --no-lock --no-cache --quiet || CODE=$?
+if [[ "$CODE" != 0 && ! -f "$RESTIC_REPOSITORY/config" ]]; then
+  unavailable "The backups went away during the check"
+fi
 case "$CODE" in
   0) echo "BastionOS Restic check OK" ;;
-  124 | 137) exit 5 ;;
-  *) exit 4 ;;
+  124) exit 5 ;;
+  1) exit 4 ;;  # the only one that is about the backups
+  *) exit 1 ;;  # killed for lack of memory, stopped, crashed
 esac

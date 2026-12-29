@@ -15,7 +15,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[3] / "deploy" / "scripts"
 
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32" or not shutil.which("bash"), reason="needs a POSIX shell"
+    sys.platform == "win32" or not shutil.which("flock"), reason="needs a Linux shell"
 )
 
 # Stands in for docker: lists the database container and dumps, failing half way if told to.
@@ -32,8 +32,10 @@ case "$*" in *--json*) echo '[1]';; "restore latest"*) echo secret > "$4/config.
 def _box(root: Path, name: str = "bastion-backup.sh") -> Path:
     """The script with its fixed paths moved under root, and stub tools beside it."""
     text = (SCRIPTS / name).read_text(encoding="utf-8")
-    for fixed, moved in (("/var/lib/bastion", "state"), ("/media/", "media/"), ("/srv/", "srv/")):
+    places = {"/var/lib/bastion": "state", "/media/": "media/", "/srv/": "srv/", "/run/": "run/"}
+    for fixed, moved in places.items():
         text = text.replace(fixed, f"{root}/{moved}")
+    (root / "run").mkdir()
     script = root / name
     script.write_text(text, encoding="utf-8")
     secret = root / "apps" / "nextcloud" / "secrets"
@@ -46,8 +48,8 @@ def _box(root: Path, name: str = "bastion-backup.sh") -> Path:
     return script
 
 
-def _run(root: Path, script: Path, content: str, code: int) -> int:
-    env = {
+def _env(root: Path, content: str, code: int) -> dict[str, str]:
+    return {
         **os.environ,
         "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
         "BASTION_APPS_ROOT": str(root / "apps"),
@@ -55,8 +57,15 @@ def _run(root: Path, script: Path, content: str, code: int) -> int:
         "DUMP_CONTENT": content,
         "DUMP_EXIT": str(code),
     }
+
+
+def _run(root: Path, script: Path, content: str, code: int) -> int:
     return subprocess.run(  # nosec B603
-        ["bash", str(script)], env=env, capture_output=True, timeout=60, check=False
+        ["bash", str(script)],
+        env=_env(root, content, code),
+        capture_output=True,
+        timeout=60,
+        check=False,
     ).returncode
 
 
@@ -103,6 +112,29 @@ exit "$DUMP_EXIT"
     calls = log.read_text(encoding="utf-8").splitlines()
     assert not any(c.startswith("docker exec") for c in calls)
     assert live not in next(c for c in calls if c.startswith("restic backup"))
+
+
+def test_a_backup_waits_for_the_check_that_is_reading(tmp_path: Path) -> None:
+    import fcntl
+
+    script = _box(tmp_path)
+    status = tmp_path / "state" / "backup-status.json"
+
+    with (tmp_path / "run" / "bastion-backup.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        backup = subprocess.Popen(  # nosec B603
+            ["bash", str(script)],
+            env=_env(tmp_path, "good", 0),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert "Waiting" in backup.stderr.readline()
+        assert not (tmp_path / "state").exists()  # nothing was touched yet
+    backup.communicate(timeout=60)
+
+    assert backup.returncode == 0
+    assert json.loads(status.read_text(encoding="utf-8"))["last_status"] == "healthy"
 
 
 def test_the_status_never_follows_a_link_left_by_the_core(tmp_path: Path) -> None:

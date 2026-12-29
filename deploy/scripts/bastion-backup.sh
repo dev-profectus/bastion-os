@@ -9,6 +9,14 @@ BACKUPS_DIR="$STATE_DIR/backups"
 STATUS_FILE="$STATE_DIR/backup-status.json"
 APPS_DIR="${BASTION_APPS_ROOT:-/srv/bastion/apps}"
 
+# One at a time with the check, which reads without restic's own lock: what is pruned here in the
+# meantime would look damaged to it.
+exec 9>/run/bastion-backup.lock
+if ! flock --nonblock 9; then
+  echo "Waiting for another backup or check to end" >&2
+  flock 9
+fi
+
 # The core can rename and create entries in STATE_DIR, so this script, which runs as root, must
 # not be led elsewhere. It enters the folder, checks where it landed, and writes only below it.
 mkdir -p "$BACKUPS_DIR"

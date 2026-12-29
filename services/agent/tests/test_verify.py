@@ -21,7 +21,7 @@ from bastion_agent.executor import (
 )
 
 posix = pytest.mark.skipif(
-    sys.platform == "win32" or not shutil.which("bash"), reason="needs a POSIX shell"
+    sys.platform == "win32" or not shutil.which("flock"), reason="needs a Linux shell"
 )
 needs_restic = pytest.mark.skipif(not shutil.which("restic"), reason="needs restic")
 
@@ -30,7 +30,8 @@ RESTIC = """#!/bin/sh
 echo "$RESTIC_REPOSITORY $*" >> "$LOG"
 case "$1" in
   snapshots) [ -z "$NO_SNAPSHOT" ] && echo '[{"id":"abc"}]'; exit "${SNAPSHOTS_EXIT:-0}";;
-  check) sleep "${CHECK_SLEEP:-0}"; exit "${CHECK_EXIT:-0}";;
+  check) [ -z "$PULLED_OUT" ] || rm -r "$RESTIC_REPOSITORY"
+    sleep "${CHECK_SLEEP:-0}"; exit "${CHECK_EXIT:-0}";;
 esac
 """
 
@@ -124,7 +125,9 @@ def _run(root: Path, script: Path, **extra: str) -> int:
 
 
 def _local(root: Path, target: str | None = "local") -> None:
-    (root / "state" / "backups" / "restic-repo").mkdir(parents=True)
+    repo = root / "state" / "backups" / "restic-repo"
+    repo.mkdir(parents=True)
+    (repo / "config").touch()
     if target:
         status = root / "state" / "backup-status.json"
         status.write_text(f'{{\n  "target": "{target}",\n}}\n', encoding="utf-8")
@@ -133,6 +136,7 @@ def _local(root: Path, target: str | None = "local") -> None:
 def _usb(root: Path) -> Path:
     repo = root / "media" / "bastion-usb" / "bastion-restic"
     repo.mkdir(parents=True)
+    (repo / "config").touch()
     return repo
 
 
@@ -157,6 +161,11 @@ def test_the_check_reads_without_a_lock_or_a_cache(tmp_path: Path) -> None:
         ({"CHECK_SLEEP": "20", "BASTION_VERIFY_LIMIT": "1s"}, 5),
         ({"NO_SNAPSHOT": "1"}, 3),
         ({"NO_SNAPSHOT": "1", "SNAPSHOTS_EXIT": "1"}, 3),
+        ({"CHECK_EXIT": "1", "PULLED_OUT": "1"}, 3),
+        # Crashed, stopped or killed for lack of memory: nothing was found in the backups.
+        ({"CHECK_EXIT": "2"}, 1),
+        ({"CHECK_EXIT": "130"}, 1),
+        ({"CHECK_EXIT": "137"}, 1),
     ],
 )
 def test_the_script_tells_the_failures_apart(
@@ -165,6 +174,21 @@ def test_the_script_tells_the_failures_apart(
     script = _script(tmp_path)
     _local(tmp_path)
     assert _run(tmp_path, script, **extra) == code
+
+
+@posix
+def test_it_does_not_read_while_a_backup_is_running(tmp_path: Path) -> None:
+    import fcntl
+
+    script = _script(tmp_path)
+    _local(tmp_path)
+
+    with (tmp_path / "run" / "bastion-backup.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert _run(tmp_path, script) == 1
+        assert not (tmp_path / "log").exists()
+
+    assert _run(tmp_path, script) == 0
 
 
 @posix
