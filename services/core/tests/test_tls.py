@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from home_network import running
 from owner import new_key, pair_body
 
+from bastion_core import serve
 from bastion_core.app import create_app
 from bastion_core.crypto import response_signing_message
 from bastion_core.identity import BoxIdentity
@@ -104,6 +105,57 @@ def test_the_port_says_nothing_in_the_clear(box) -> None:
 
     assert b"HTTP" not in answer
     assert b"box_name" not in answer
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        b"",
+        b"GET /api/health HTTP/1.1\r\nHost: bastion\r\nX: ",
+        b"POST /api/ai/chat HTTP/1.1\r\nHost: bastion\r\nContent-Length: 9\r\n\r\n{",
+        b"GET /api/health HTTP/1.1\r\nHost: bastion\r\n\r\nG",
+    ],
+    ids=["nothing", "half the headers", "half the body", "half of the next request"],
+)
+def test_whoever_stops_half_way_loses_the_connection(
+    box, monkeypatch: pytest.MonkeyPatch, said: bytes
+) -> None:
+    """They used to stay until the core was restarted, and there is only room for so many."""
+    monkeypatch.setattr(serve, "PATIENCE_SECONDS", 0.2)
+    port, certificate = box
+    with handshake(port, client_of(certificate)) as conn:
+        conn.sendall(said)
+        conn.settimeout(3)  # less than the pause uvicorn allows after an answer
+        try:
+            while conn.recv(4096):
+                pass
+        except TimeoutError:
+            pytest.fail("the connection is still open")
+        except OSError:
+            pass  # cut short, which is as good
+
+
+def test_a_connection_that_gets_on_with_it_is_kept() -> None:
+    class Transport:
+        aborted = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+    class Loop:
+        def call_later(self, _seconds: float, _look) -> None:
+            pass
+
+    connection = serve.Impatient.__new__(serve.Impatient)
+    connection.transport, connection.loop = Transport(), Loop()
+    connection._last_seen = None
+    for request in ("first", "second"):
+        connection.cycle = request
+        connection._still_there()
+        assert connection.transport.aborted is False
+
+    connection._still_there()  # nothing new since the last look
+    assert connection.transport.aborted is True
 
 
 def test_a_session_cannot_be_resumed(box) -> None:
