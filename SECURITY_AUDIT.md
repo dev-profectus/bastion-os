@@ -11,7 +11,7 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
 
 A second review, on 2026-12-29, covered only what 1.9.0 and 1.10.0 added: TLS with the key of the box, the recovery with the
 Emergency Kit, the password vault and the check of the backups. It found B14 to B23, which affect **versions up to and including
-1.10.0** and are fixed in the next one. None of them opens the box to someone without credentials.
+1.10.0** and are fixed in 1.10.1. None of them opens the box to someone without credentials.
 
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |

@@ -4,6 +4,10 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-29
+
+Security release (Red-Team B14–B23).
+
 Update the box before the desktop app, and run the provisioner again: the backup scripts changed, and it now restarts the agent too.
 
 ### Security
