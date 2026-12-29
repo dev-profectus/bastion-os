@@ -173,42 +173,37 @@ DATA_OWNERS: dict[str, dict[str, int]] = {
 }
 
 
-def _chown_if_needed(path: Path, uid: int, gid: int) -> None:
-    """Chown a single non-symlink path when its owner or group differs."""
+def _chown_if_needed(name: str, uid: int, gid: int, folder: int) -> None:
+    """Chown one entry of an open folder when its owner or group differs, unless it is a link."""
     try:
-        st = path.lstat()
+        st = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        if stat.S_ISLNK(st.st_mode) or (st.st_uid, st.st_gid) == (uid, gid):
+            return
+        # Between the two calls it may have become a link: then only the link changes hands.
+        os.chown(name, uid, gid, dir_fd=folder, follow_symlinks=False)
     except FileNotFoundError:
         return
-    if stat.S_ISLNK(st.st_mode):
-        return
-    if st.st_uid != uid or st.st_gid != gid:
-        try:
-            os.chown(path, uid, gid)
-        except PermissionError:
-            logger.warning(
-                "Skipping ownership migration for %s (insufficient privileges)",
-                path,
-            )
+    except PermissionError:
+        logger.warning("Skipping ownership migration for %s (insufficient privileges)", name)
 
 
 def _ensure_tree_ownership(root: Path, uid: int, gid: int) -> None:
-    """Safely migrate ownership of an existing data tree without following symlinks."""
-    _chown_if_needed(root, uid, gid)
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        base = Path(dirpath)
-        for name in dirnames:
-            _chown_if_needed(base / name, uid, gid)
-        for name in filenames:
-            _chown_if_needed(base / name, uid, gid)
+    """Migrate the ownership of a data tree that its container can be changing meanwhile.
+
+    Whoever runs in there could replace a folder by a link and have root give it any file of the
+    box. So it works through open folders, never through a path that may lead elsewhere by now.
+    """
+    for _, dirnames, filenames, folder in os.fwalk(root, follow_symlinks=False):
+        for name in (".", *dirnames, *filenames):
+            _chown_if_needed(name, uid, gid, folder)
 
 
 def _prepare_data_dirs(app_id: str, app_dir: Path) -> None:
     """Create data dirs and migrate pre-existing trees to the non-root container UID:GID.
 
     Upgrading a v1.1.0 stack (which ran as root) leaves root-owned files under db/ and
-    data/. Walking with followlinks=False safely migrates ownership to 999:999 (MariaDB)
-    and 33:33 (Nextcloud) when running as root, while remaining a no-op in non-root/sandbox
-    environments.
+    data/. Their ownership becomes 999:999 (MariaDB) and 33:33 (Nextcloud) when running as root;
+    elsewhere this does nothing.
     """
     can_chown = hasattr(os, "geteuid") and hasattr(os, "chown") and os.geteuid() == 0
     for name, uid in DATA_OWNERS.get(app_id, {}).items():

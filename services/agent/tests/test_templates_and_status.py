@@ -4,18 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import stat
+import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from bastion_agent.collector import collect_backup_status, collect_host_snapshot
-from bastion_agent.templates import (
-    CERTIFIED_TEMPLATES,
-    _chown_if_needed,
-    render_certified_compose,
-)
+from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
+
+posix = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX owners and links")
 
 
 @pytest.mark.parametrize(
@@ -109,63 +106,99 @@ def test_backup_status_missing_file_and_valid_object(tmp_path: Path) -> None:
     assert collect_backup_status(tmp_path) == payload
 
 
+class Chowns:
+    """Stands in for os.chown, which only root may use, and notes the file each call would reach."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, euid: int = 0) -> None:
+        self.reached: dict[int, tuple[int, int]] = {}
+        self.before = lambda name: None
+        monkeypatch.setattr(os, "geteuid", lambda: euid)
+        monkeypatch.setattr(os, "chown", self)
+
+    def __call__(
+        self,
+        path: str | Path,
+        uid: int,
+        gid: int,
+        *,
+        dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        self.before(Path(path).name)
+        found = os.stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+        self.reached[found.st_ino] = (uid, gid)
+
+    def of(self, path: Path) -> tuple[int, int] | None:
+        return self.reached.get(path.lstat().st_ino)
+
+
+@posix
 def test_render_migrates_preexisting_nextcloud_data_ownership_as_root(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Simulate an existing v1.1.0 Nextcloud stack with pre-existing nested files.
-    nc_dir = tmp_path / "nextcloud"
-    db_sub = nc_dir / "db" / "mysql"
-    data_sub = nc_dir / "data" / "config"
-    db_sub.mkdir(parents=True)
-    data_sub.mkdir(parents=True)
-    db_file = db_sub / "ibdata1"
-    data_file = data_sub / "config.php"
-    db_file.write_text("db-bytes", encoding="utf-8")
-    data_file.write_text("<?php", encoding="utf-8")
-
-    chowned: list[tuple[Path, int, int]] = []
-
-    def fake_chown(path: Path | str, uid: int, gid: int) -> None:
-        chowned.append((Path(path), uid, gid))
-
-    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
-    monkeypatch.setattr(os, "chown", fake_chown, raising=False)
+    owners = {"db": (999, 999), "data": (33, 33)}
+    made: dict[Path, tuple[int, int]] = {}
+    for name, owner in owners.items():
+        folder = tmp_path / "nextcloud" / name
+        (folder / "inner").mkdir(parents=True)
+        (folder / "inner" / "file").write_text("x", encoding="utf-8")
+        for path in (folder, folder / "inner", folder / "inner" / "file"):
+            made[path] = owner
+    chowns = Chowns(monkeypatch)
 
     render_certified_compose("nextcloud", tmp_path)
 
-    by_path = {p: (u, g) for p, u, g in chowned}
-    assert by_path[nc_dir / "db"] == (999, 999)
-    assert by_path[db_sub] == (999, 999)
-    assert by_path[db_file] == (999, 999)
-    assert by_path[nc_dir / "data"] == (33, 33)
-    assert by_path[data_sub] == (33, 33)
-    assert by_path[data_file] == (33, 33)
+    assert {path: chowns.of(path) for path in made} == made
 
 
+@posix
 def test_ownership_migration_skips_non_root_and_symlinks(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    nc_dir = tmp_path / "nextcloud"
-    (nc_dir / "data").mkdir(parents=True)
-    (nc_dir / "data" / "keep.txt").write_text("ok", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.write_text("root only", encoding="utf-8")
+    link = tmp_path / "vaultwarden" / "data" / "link"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside)
 
-    chowned: list[tuple[Path, int, int]] = []
-    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
-    monkeypatch.setattr(
-        os, "chown", lambda p, u, g: chowned.append((Path(p), u, g)), raising=False
-    )
+    chowns = Chowns(monkeypatch, euid=1000)
+    render_certified_compose("vaultwarden", tmp_path)
+    assert chowns.reached == {}
 
-    render_certified_compose("nextcloud", tmp_path)
-    assert chowned == []
+    chowns = Chowns(monkeypatch)
+    render_certified_compose("vaultwarden", tmp_path)
+    assert chowns.of(link.parent) == (10001, 10001)
+    assert chowns.of(link) is None and chowns.of(outside) is None
 
-    # Symlink guard: _chown_if_needed must never call chown on symlinks.
-    fake_link = nc_dir / "data" / "link"
-    monkeypatch.setattr(
-        Path,
-        "lstat",
-        lambda self: SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0, st_gid=0),
-    )
-    _chown_if_needed(fake_link, 33, 33)
-    assert chowned == []
+
+@posix
+@pytest.mark.parametrize("swapped", ["folder", "file"])
+def test_a_container_that_swaps_its_files_for_links_gets_nothing_of_the_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: str
+) -> None:
+    """An update prepares the folders while the old container is still running."""
+    outside = tmp_path / "etc"
+    folder = tmp_path / "vaultwarden" / "data" / "sends"
+    for place in (outside, folder):
+        place.mkdir(parents=True)
+        for name in ("a", "b"):
+            (place / name).write_text("x", encoding="utf-8")
+    chowns = Chowns(monkeypatch)
+
+    def swap(name: str) -> None:
+        if name not in ("a", "b"):
+            return
+        chowns.before = lambda name: None
+        if swapped == "folder":  # with one of its files still to come
+            folder.rename(folder.with_name("moved"))
+            folder.symlink_to(outside)
+        else:  # the very one about to change hands
+            (folder / name).unlink()
+            (folder / name).symlink_to(outside / name)
+
+    chowns.before = swap
+    render_certified_compose("vaultwarden", tmp_path)
+
+    assert chowns.reached
+    assert [chowns.of(path) for path in (outside, outside / "a", outside / "b")] == [None] * 3
