@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -88,6 +89,21 @@ def test_the_catalogue_the_template_and_the_telemetry_agree(tmp_path: Path, app_
     apps = collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
     assert apps[app_id]["version"] == manifest["version"]
     assert {p.stem for p in CATALOG.glob("*.json")} == set(CERTIFIED_TEMPLATES) == set(apps)
+
+
+def test_the_box_gets_the_compose_guard_that_ci_checks_the_stacks_with() -> None:
+    root = CATALOG.parent
+    box = (root / "deploy" / "provision-appliance.sh").read_text(encoding="utf-8")
+    ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    [version] = re.findall(r'^COMPOSE_GUARD_VERSION="([\d.]+)"$', box, re.MULTILINE)
+
+    assert set(re.findall(r"compose-guard:([\d.]+)", ci)) == {version}
+
+
+def test_an_update_replaces_the_services_that_are_running() -> None:
+    script = (CATALOG.parent / "deploy" / "provision-appliance.sh").read_text(encoding="utf-8")
+
+    assert "\nsystemctl restart bastion-agent bastion-core\n" in script
 
 
 @pytest.mark.parametrize(

@@ -10,7 +10,7 @@ REPO_DIR="${BASTION_REPO_DIR:-/opt/bastion-os}"
 STATE_DIR="/var/lib/bastion"
 ETC_DIR="/etc/bastion"
 APPS_DIR="/srv/bastion/apps"
-COMPOSE_GUARD_VERSION="1.9.0"
+COMPOSE_GUARD_VERSION="1.9.1"
 
 echo "[1/6] Installing base packages (Python, Avahi mDNS, Docker, Restic, UFW)..."
 export DEBIAN_FRONTEND=noninteractive
@@ -85,10 +85,10 @@ systemctl restart systemd-resolved || true
 ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
 
 systemctl daemon-reload
-systemctl enable --now avahi-daemon docker bastion-agent
-systemctl enable bastion-core
-# Not just started: one that is already running would go on answering in the clear.
-systemctl restart bastion-core
+systemctl enable --now avahi-daemon docker
+systemctl enable bastion-agent bastion-core
+# Not just started: one that is already running would go on with the code from before the update.
+systemctl restart bastion-agent bastion-core
 
 ufw default deny incoming >/dev/null || true
 ufw default allow outgoing >/dev/null || true
