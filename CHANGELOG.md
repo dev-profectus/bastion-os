@@ -3,8 +3,23 @@
 All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
+
+Update the box before the desktop app, and run the provisioner again: the backup scripts changed, and it now restarts the agent too.
+
+### Security
+A review of what 1.9.0 and 1.10.0 added, with each finding described in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (B14 to B23). None of them opens the box to someone without credentials.
+- **P2:** an app being updated could swap its files for links and have root give it any file of the box. Root no longer follows them.
+- **P2:** a full disk or a power cut in the middle of a recovery, a pairing or an approval could leave the box half changed, or bring the old owner back after the old Kit was destroyed. All of it is now kept, on the disk, or none.
+- **P2:** after one check of the backups made with the clock ahead, later results stayed hidden, even damage. The last one recorded is shown.
+- **P2:** connections that said nothing were never closed, until no other computer could get in. They now last a minute.
+- **P3:** a backup started during a check, a USB drive pulled out or a `restic` that ran out of memory no longer count as damaged backups.
+- **P3:** an approval names the box it is for. Boxes still take the old form, so apps up to 1.10.0 go on working.
+- **P3:** internal errors are signed, so that the app does not take them for a fake box, and refusals no longer repeat what was sent.
+- **P3:** making the sheet of the Emergency Kit is limited to 30 a minute for each address, and two requests at once no longer show a check as never made.
+
 ### Changed
-- CI and the provisioner use `compose-guard` 1.9.0 (37 rules). AdGuard Home's DNS port 53 is an accepted risk (CG036), recorded in `.github/compose-guard.yml`; its score stays 92.
+- CI and the provisioner use `compose-guard` 1.9.1 (37 rules), and a test keeps the two equal. AdGuard Home's DNS port 53 is an accepted risk (CG036), recorded in `.github/compose-guard.yml`, and its score stays 92. The box runs it without that file, so there it scores 89, above the 80 the agent asks for.
+- The provisioner restarts `bastion-agent` as well as `bastion-core`.
 
 ## [1.10.0] - 2026-12-27
 

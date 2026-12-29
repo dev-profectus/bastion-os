@@ -9,6 +9,10 @@ change of protocol: they were known limits of 1.6.1 and are fixed in 1.7.0. B12 
 while fixing it; both are fixed in 1.9.0. Each fix has a test that fails without it.
 B1, B2, B10 and B11 can be used by any device on the same network, without credentials.
 
+A second review, on 2026-12-29, covered only what 1.9.0 and 1.10.0 added: TLS with the key of the box, the recovery with the
+Emergency Kit, the password vault and the check of the backups. It found B14 to B23, which affect **versions up to and including
+1.10.0** and are fixed in the next one. None of them opens the box to someone without credentials.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -24,6 +28,16 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
 | B11 | P2 | Anyone on the network could reject pending proposals | It needs the signature of a paired computer |
 | B12 | P2 | The traffic could be read on the network, recovery key included | TLS 1.3 with the key of the box, and nothing else |
 | B13 | P2 | The Emergency Kit promised a recovery that did not exist | The Kit signs for a new computer, without being sent |
+| B14 | P2 | An app could have root hand it files of the box | Root works through open folders and never follows a link |
+| B15 | P2 | An interrupted recovery left the box half changed | State, queue and audit entry are kept together, on the disk |
+| B16 | P2 | A check with a wrong clock hid later damage in the backups | The last result recorded is the one shown |
+| B17 | P2 | Connections that said nothing were never closed | One that spends a minute without progress is closed |
+| B18 | P3 | Good backups could be reported as damaged | A lock, and only the verdict of restic counts |
+| B19 | P3 | An approval did not name the box it was for | The key of the box is part of what is signed |
+| B20 | P3 | An error of the box looked like a fake box | Errors are signed, and refusals do not repeat what was sent |
+| B21 | P3 | Anyone could keep the box making PDFs | 30 sheets a minute for each address |
+| B22 | P3 | Two requests at once could show a check as never made | The state is read by one request at a time |
+| B23 | P3 | An update left the old agent running | The provisioner restarts both services |
 
 ## Findings
 
@@ -116,6 +130,83 @@ B1, B2, B10 and B11 can be used by any device on the same network, without crede
 - **Fix:** see [How the Emergency Kit works](#how-the-emergency-kit-works). The old hash is deleted, because those keys crossed the
   network in the clear (B12): **Kits printed before 1.9.0 do not recover the box**, and the app asks for a new one.
 
+### B14 · P2 · An app could have root hand it files of the box
+- **Where:** `services/agent/src/bastion_agent/templates.py`, `_ensure_tree_ownership`.
+- **Effect:** enabling or updating an app gives its data folder to the user of its container, while the old container may still be
+  running. Root looked at each path and then changed its owner by name. A compromised container that replaced a file or a folder by a
+  link in between could have root give that user any file of the box, such as `/etc/shadow`.
+- **Fix:** the agent works through the folders it has open, and what became a link meanwhile is changed itself, not what it points to.
+
+### B15 · P2 · An interrupted recovery left the box half changed
+- **Where:** `simulator.py`, `claim_with_kit`, `pair_device`, `renew_kit`, `confirm_kit`, `complete_wizard`, `approve_action`; `store.py`.
+- **Effect:** the memory changed before the database, and the audit entry came after both. With the disk full, the new owner lasted until
+  the next restart, or was kept without an audit entry; a revoked computer could come back in the same way. Also, SQLite did not wait
+  for the disk: a power cut could undo the last seconds. An owner who had just recovered the box and destroyed the old Kit, as the app
+  tells them to, would have been locked out.
+- **Fix:** the state, the queue and the audit entry are written in one transaction, and an error puts the memory back as it was. Every
+  commit waits for the disk.
+
+### B16 · P2 · A check with a wrong clock hid later damage in the backups
+- **Where:** `simulator.py`, `sync_verifications`.
+- **Effect:** the app showed the result with the latest date. After one check made while the clock of the box was ahead, every later result
+  stayed hidden behind it, "damaged" included.
+- **Fix:** the last result recorded in the audit log is shown, whatever its date.
+
+### B17 · P2 · Connections that said nothing were never closed
+- **Where:** `serve.py`.
+- **Effect:** the server only limited the pause after an answer. A connection that sent nothing, or half a request, stayed open for good,
+  even after the other computer had left the network. About a thousand of them kept every computer out until the core was restarted.
+- **Fix:** a connection that spends a whole minute on the same request, or on none, is closed.
+
+### B18 · P3 · Good backups could be reported as damaged
+- **Where:** `deploy/scripts/bastion-verify.sh`, `bastion-backup.sh`.
+- **Effect:** the check reads without the lock of `restic`, so a backup started by hand could delete old data under it. A USB drive pulled
+  out, or a `restic` killed for lack of memory, was also reported as damage or as a time limit.
+- **Fix:** the two scripts exclude each other. Only the exit status that `restic` uses for its verdict means damage; a drive that went away
+  is "unavailable" and anything else is "could not be completed".
+
+### B19 · P3 · An approval did not name the box it was for
+- **Where:** `crypto.py`, `simulator.py`; `apps/desktop/src-tauri/src/lib.rs`, `api.ts`.
+- **Effect:** unlike the other signatures, the one of an approval had only the proposal, the action and its parameters. Someone with two
+  boxes, one of them compromised, could be shown there the number of a proposal that was waiting on the other, and approve both.
+- **Fix:** the desktop also signs the key of the box. The box still takes the old form, for apps up to 1.10.0. It no longer takes a
+  public key with blanks around it, which no app sends.
+
+### B20 · P3 · An error of the box looked like a fake box
+- **Where:** `identity.py`, `app.py`.
+- **Effect:** an internal error, such as a full disk, was answered without a signature, so the desktop said that whoever answered was not
+  the box. Anyone could cause one with text that is not valid Unicode. Refusals of badly formed requests also repeated what was sent,
+  such as a recovery key, to whoever had sent it.
+- **Fix:** errors are signed like any other answer. A refusal only says what is wrong and where.
+
+### B21 · P3 · Anyone could keep the box making PDFs
+- **Where:** `app.py`, `/api/emergency-kit/pdf`.
+- **Effect:** making the sheet needs no signature, because it only prints what it is given, and had no limit either.
+- **Fix:** 30 a minute for each address, counted apart from everything else.
+
+### B22 · P3 · Two requests at once could show a check as never made
+- **Where:** `simulator.py`, `get_state`.
+- **Effect:** each reading of the state starts from the report of the agent, which does not know about the checks. A second request could
+  replace it half way through the first, which then answered "never checked".
+- **Fix:** one reading at a time, under the lock that the changes already use.
+
+### B23 · P3 · An update left the old agent running
+- **Where:** `deploy/provision-appliance.sh`.
+- **Effect:** running the provisioner again restarted the core but not the agent, which runs as root and went on with its old code until
+  somebody restarted it by hand.
+- **Fix:** both are restarted.
+
+## What the second review tried and did not break
+
+- **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
+  without its key; a box replaced between two requests; session tickets; redirects; other addresses and paths; an answer without end (8 MiB)
+  or one byte at a time (60 seconds in all). The exemption for the box itself takes no notice of `Host` or `X-Forwarded-*`, and an address
+  such as `::ffff:192.168.1.50` does not pass for a local one. The temporary file with the key is private, in memory, and removed.
+- **The Emergency Kit:** repeated, altered and concurrent claims, claims before the setup or after a factory reset, and more than five a
+  minute. The key typed to recover is not sent, neither refusals nor the audit log repeat it, and proofs are compared in constant time.
+- **The check of the backups and the vault:** nothing that a request says reaches the command line of `restic`, a result that the agent did
+  not sign is ignored, and the certified stacks keep their scores on `compose-guard` 1.9.1 (92, 92 and 100).
+
 ## How the desktop knows its box
 
 1. On its first start the box makes an Ed25519 key, in a file that only the core can read (`box_ed25519.key`, beside the database). If the
@@ -158,14 +249,21 @@ A computer that is already paired types the code once more to confirm its box. N
 - The Kit does not decrypt the backups: their key is `/etc/bastion/restic.key`, and a copy of it belongs outside the box.
 - The key exchange only resists future quantum computers when the box has OpenSSL 3.5 or later.
 - Reading the state, proposing an action and asking the assistant need no signature. They are limited per minute.
-- A device on the network can still get in the way: block traffic, or use up the five pairing attempts of each five minutes.
+- A device on the network can still get in the way: block traffic, use up the five pairing attempts of each five minutes, keep opening
+  connections faster than the box closes them, or announce so many boxes that the app takes long to find the real one.
+- Refused recoveries are audited, so someone who keeps changing address can make the audit log grow.
+- The two confirmations of a red action are asked by the app and are not part of what it signs: whoever controls a paired computer has both.
+- An app up to 1.10.0 still signs approvals that do not name the box (B19). Update it on every computer.
+- The agent does one thing at a time. While it checks the backups, for up to 55 minutes, other approved actions wait and the figures of
+  the box are not refreshed. A backup started by hand waits for the check, too.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
 - The limits per minute are kept in memory and count addresses. They restart with the service.
 
 ## After updating an installed box
 
 1. Update the checkout and run the provisioner again: it installs the new backup scripts and closes the applications folder.
-2. Restart `bastion-agent` and `bastion-core`, then run one backup, which closes the folder of the earlier dumps.
+2. It restarts both services, so wait for a running backup to end first. Then run one backup, which closes the folder of the earlier dumps.
+   With a provisioner up to 1.10.0, restart `bastion-agent` by hand.
 3. Install the desktop app of the same version on every paired computer, after the box. From 1.9.0 on the box only speaks TLS: **an older
    app does not open it at all**, and a newer app does not open an older box. It says so, and sends nothing.
 4. A computer that has not confirmed its box since 1.7.0 asks for the factory code once. The provisioner prints it, and it is kept in
