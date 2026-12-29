@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -7,7 +8,8 @@ import os
 import re
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -141,7 +143,7 @@ WATCHDOG_ACTIONS = frozenset({"app.auto_heal"})
 # Published in this repository, so it opens the sandbox and nothing else.
 SANDBOX_PAIRING_CODE = "BSTN-4829-K7Q2"
 
-ED25519_PUB_RE = re.compile(r"^ed25519:[0-9a-fA-F]{64}$")
+ED25519_PUB_RE = re.compile(r"ed25519:[0-9a-fA-F]{64}")
 CORE_STATE_ACTIONS = {"device.revoke", "backup.change_target"}
 DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -159,6 +161,20 @@ VERIFY_OUTCOMES = {
     "timeout": ("excedeu o tempo limite", "it took too long"),
     "error": ("nao foi possivel concluir", "it could not be completed"),
 }
+# Everything `_persist_state` writes, and what the sandbox changes along with it.
+CHANGED_TOGETHER = (
+    "_kits",
+    "box_name",
+    "language",
+    "paired",
+    "wizard_completed",
+    "emergency_kit_printed",
+    "paired_devices",
+    "apps",
+    "backup",
+    "hardware",
+    "_verifications",
+)
 MAX_AUTO_HEAL_PER_WINDOW = 3
 AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
@@ -386,6 +402,22 @@ class BastionSimulator:
         }
         self.store.save_kv("appliance_state", payload)
 
+    @contextmanager
+    def _all_or_nothing(self) -> Iterator[None]:
+        """A change of the box, its place in the queue and its audit entry: all of them or none.
+
+        Without this, a full disk left the memory with an owner that a restart would undo, or an
+        owner that no audit entry told about. The checks come before, so their refusals are kept.
+        """
+        with self._engine_lock:
+            before = {name: copy.deepcopy(getattr(self, name)) for name in CHANGED_TOGETHER}
+            try:
+                with self.audit.together():
+                    yield
+            except BaseException:
+                vars(self).update(before)
+                raise
+
     def _load_persisted_state(self) -> None:
         saved = self.store.load_kv("appliance_state")
         if not saved:
@@ -557,7 +589,7 @@ class BastionSimulator:
             )
             raise GuardrailError("Invalid factory pairing code")
 
-        if self.mode == "live" and not ED25519_PUB_RE.match(req.device_public_key.strip()):
+        if self.mode == "live" and not ED25519_PUB_RE.fullmatch(req.device_public_key):
             raise GuardrailError("Live mode requires a valid ed25519:<64-hex> public key")
         if known and self.wizard_completed:
             self.audit.record(
@@ -577,25 +609,26 @@ class BastionSimulator:
                 box_proof=self._proof("box", req),
             )
         device = known or self._new_device(req.device_name, req.device_public_key)
-        if not known:
-            self.paired_devices.append(device)
-        self.box_name = req.box_name
-        self.language = req.language
-        self.paired = True
+        with self._all_or_nothing():
+            if not known:
+                self.paired_devices.append(device)
+            self.box_name = req.box_name
+            self.language = req.language
+            self.paired = True
 
-        self._kits.clear()
-        recovery_key = self._kits.issue()
-        self._persist_state()
+            self._kits.clear()
+            recovery_key = self._kits.issue()
+            self._persist_state()
 
-        self.audit.record(
-            actor=device.device_name,
-            action="wizard.pair",
-            tier=ActionTier.RED,
-            status="executed",
-            summary_pt=f"Computador '{device.device_name}' emparelhado com biometria.",
-            summary_en=f"Computer '{device.device_name}' paired with OS biometrics.",
-            details={"device_id": device.device_id, "key_fp": device.public_key_fingerprint},
-        )
+            self.audit.record(
+                actor=device.device_name,
+                action="wizard.pair",
+                tier=ActionTier.RED,
+                status="executed",
+                summary_pt=f"Computador '{device.device_name}' emparelhado com biometria.",
+                summary_en=f"Computer '{device.device_name}' paired with OS biometrics.",
+                details={"device_id": device.device_id, "key_fp": device.public_key_fingerprint},
+            )
         return WizardPairResponse(
             paired=True,
             device=device,
@@ -629,9 +662,9 @@ class BastionSimulator:
             device_name=req.device_name,
         )
         usable = self.wizard_completed and (
-            self.mode != "live" or ED25519_PUB_RE.match(req.device_public_key)
+            self.mode != "live" or ED25519_PUB_RE.fullmatch(req.device_public_key)
         )
-        kit = self._kits.used(claim, req.nonce, req.signature) if usable else None
+        kit = self._kits.signer_of(claim, req.nonce, req.signature) if usable else None
         if kit is None:
             self.audit.record(
                 actor="unauthenticated",
@@ -645,23 +678,25 @@ class BastionSimulator:
 
         replaced = [device.device_id for device in self.paired_devices]
         device = self._new_device(req.device_name, req.device_public_key)
-        self.paired_devices = [device]
-        self.paired = True
-        recovery_key = self._kits.issue()
-        self._persist_state()
-        self.audit.record(
-            actor=device.device_name,
-            action="recovery.claim",
-            tier=ActionTier.RED,
-            status="executed",
-            summary_pt=f"Caixa recuperada com o Kit de Emergencia por '{device.device_name}'.",
-            summary_en=f"Box recovered with the Emergency Kit by '{device.device_name}'.",
-            details={
-                "device_id": device.device_id,
-                "key_fp": device.public_key_fingerprint,
-                "replaced": replaced,
-            },
-        )
+        with self._all_or_nothing():
+            self._kits.use(kit, req.nonce)
+            self.paired_devices = [device]
+            self.paired = True
+            recovery_key = self._kits.issue()
+            self._persist_state()
+            self.audit.record(
+                actor=device.device_name,
+                action="recovery.claim",
+                tier=ActionTier.RED,
+                status="executed",
+                summary_pt=f"Caixa recuperada com o Kit de Emergencia por '{device.device_name}'.",
+                summary_en=f"Box recovered with the Emergency Kit by '{device.device_name}'.",
+                details={
+                    "device_id": device.device_id,
+                    "key_fp": device.public_key_fingerprint,
+                    "replaced": replaced,
+                },
+            )
         return RecoveryClaimResponse(
             device=device,
             recovery_key=recovery_key,
@@ -701,10 +736,11 @@ class BastionSimulator:
     @_one_at_a_time
     def renew_kit(self, req: DeviceSignature) -> NewKit:
         self._require_kit_step("renew", req)
-        recovery_key = self._kits.issue()
-        self._record_kit(
-            "renew", "Novo Kit de Emergencia criado.", "New Emergency Kit made."
-        )
+        with self._all_or_nothing():
+            recovery_key = self._kits.issue()
+            self._record_kit(
+                "renew", "Novo Kit de Emergencia criado.", "New Emergency Kit made."
+            )
         return NewKit(recovery_key=recovery_key, recovery_kit=self._last_kit_id() or "")
 
     @_one_at_a_time
@@ -712,13 +748,14 @@ class BastionSimulator:
         self._require_kit_step("confirm", req)
         if not self._kits.last:
             raise GuardrailError("There is no Emergency Kit to confirm")
-        self._kits.save()
-        self.emergency_kit_printed = True
-        self._record_kit(
-            "confirm",
-            "Kit de Emergencia guardado: os anteriores deixaram de servir.",
-            "Emergency Kit saved: the ones before stopped working.",
-        )
+        with self._all_or_nothing():
+            self._kits.save()
+            self.emergency_kit_printed = True
+            self._record_kit(
+                "confirm",
+                "Kit de Emergencia guardado: os anteriores deixaram de servir.",
+                "Emergency Kit saved: the ones before stopped working.",
+            )
         return self.get_state()
 
     def _require_device_signature(
@@ -731,7 +768,7 @@ class BastionSimulator:
         what_en: str,
         details: dict[str, Any],
     ) -> None:
-        """Refuse and audit what no paired device signed.
+        """Refuse and audit what no paired device signed. Any one of the messages will do.
 
         The sandbox has no secrets and its browser demo cannot sign, so there a signature is
         only checked when one is sent.
@@ -782,7 +819,11 @@ class BastionSimulator:
         )
         if not set(req.enable_apps) <= self.manifests.keys():
             raise GuardrailError("Unknown certified app in the setup")
+        with self._all_or_nothing():
+            self._apply_setup(req)
+        return self.get_state()
 
+    def _apply_setup(self, req: WizardCompleteRequest) -> None:
         for app_id in self.manifests:
             enable = app_id in req.enable_apps
             if self.mode == "live" and enable:
@@ -816,7 +857,6 @@ class BastionSimulator:
             summary_en="Initial appliance setup completed successfully.",
             details={"apps": req.enable_apps, "backup_target": req.backup_target.value},
         )
-        return self.get_state()
 
     def propose_action(
         self,
@@ -868,7 +908,8 @@ class BastionSimulator:
         self.store.upsert_action(proposal)
 
         if tier == ActionTier.GREEN:
-            self._dispatch_or_execute(proposal, actor=source)
+            with self._all_or_nothing():
+                self._dispatch_or_execute(proposal, actor=source)
         else:
             self.audit.record(
                 actor=source,
@@ -923,7 +964,8 @@ class BastionSimulator:
                 "RED-tier actions require both OS biometric verification and double confirmation"
             )
 
-        self._dispatch_or_execute(proposal, actor="human_approved")
+        with self._all_or_nothing():
+            self._dispatch_or_execute(proposal, actor="human_approved")
         return proposal
 
     def _require_intact(self, proposal: ActionProposal, *, signed: bool) -> None:

@@ -4,6 +4,8 @@ import hashlib
 import json
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -119,6 +121,19 @@ class AuditLog:
         except (KeyError, TypeError, ValueError, RecursionError):
             # A missing column or a value that cannot be parsed or serialised: tampered with.
             return False
+
+    @contextmanager
+    def together(self) -> Iterator[None]:
+        """What the caller stores inside is kept with its entries, or, on any error, neither is."""
+        with self._lock:
+            tail, kept = self._tail, len(self._events)
+            try:
+                with self._store.transaction() if self._store else nullcontext():
+                    yield
+            except BaseException:
+                self._tail = tail
+                del self._events[kept:]
+                raise
 
     def record(
         self,

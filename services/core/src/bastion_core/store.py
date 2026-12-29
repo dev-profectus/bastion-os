@@ -8,6 +8,8 @@ import os
 import secrets
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,7 @@ class BastionStore:
             or secrets.token_hex(32)
         ).encode("utf-8")
         self._lock = threading.RLock()
+        self._together = False
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
@@ -53,7 +56,9 @@ class BastionStore:
         cur = self._conn.cursor()
         if self.db_path != ":memory:":
             cur.execute("PRAGMA journal_mode=WAL;")
-            cur.execute("PRAGMA synchronous=NORMAL;")
+            # Every commit reaches the disk. With NORMAL, a power cut undid the last seconds, and
+            # an owner who had just recovered the box and destroyed the old Kit was locked out.
+            cur.execute("PRAGMA synchronous=FULL;")
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS kv_state (
@@ -101,6 +106,27 @@ class BastionStore:
             """
         )
         self._conn.commit()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Everything written inside is committed at the end, or none of it."""
+        with self._lock:
+            if self._together:  # part of a larger one, which decides
+                yield
+                return
+            self._together = True
+            try:
+                yield
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
+            finally:
+                self._together = False
+
+    def _commit(self) -> None:
+        if not self._together:
+            self._conn.commit()
 
     def sign_action(
         self,
@@ -152,7 +178,7 @@ class BastionStore:
             """,
             (key, canonical_json(value), now),
         )
-        self._conn.commit()
+        self._commit()
 
     def load_kv(self, key: str) -> dict[str, Any] | None:
         with self._lock:
@@ -190,7 +216,7 @@ class BastionStore:
                 event.entry_hash,
             ),
         )
-        self._conn.commit()
+        self._commit()
 
     def load_audit_events(self) -> list[AuditEvent]:
         with self._lock:
@@ -292,7 +318,7 @@ class BastionStore:
                 proposal.result_message,
             ),
         )
-        self._conn.commit()
+        self._commit()
         return sig
 
     def list_queue(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:

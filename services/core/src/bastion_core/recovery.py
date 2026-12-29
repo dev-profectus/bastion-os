@@ -74,13 +74,14 @@ class Kits:
         """The last Kit is on paper: the others stop working."""
         self._kits = [kit.model_copy(update={"saved": True}) for kit in self._kits[-1:]]
 
-    def used(self, claim: bytes, nonce: str, signature: str) -> Kit | None:
-        """The Kit that signed this claim, which from now on is the only one."""
+    def signer_of(self, claim: bytes, nonce: str, signature: str) -> Kit | None:
+        """The Kit that signed this claim, unless it is a repeated one."""
         kit = next((k for k in self._kits if verify_ed25519(k.signer, claim, signature)), None)
-        if kit is None or nonce in kit.nonces:
-            return None
+        return None if kit is None or nonce in kit.nonces else kit
+
+    def use(self, kit: Kit, nonce: str) -> None:
+        """This Kit took the box over: from now on it is the only one."""
         self._kits = [kit.model_copy(update={"saved": True, "nonces": [*kit.nonces, nonce]})]
-        return kit
 
     def clear(self) -> None:
         self._kits = []

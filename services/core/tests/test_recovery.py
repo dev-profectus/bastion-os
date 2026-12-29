@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 import time
 import unicodedata
 import zlib
@@ -74,7 +75,9 @@ class Computer:
     def approves(self) -> int:
         body = {"action": "backup.change_target", "params": {"target": "cloud"}}
         proposal = self.client.post("/api/actions/propose", json=body).json()["id"]
-        message = approval_signing_message(proposal, body["action"], body["params"])
+        message = approval_signing_message(
+            proposal, body["action"], body["params"], box_public_key=box_key(self.client)
+        )
         yes = {"biometric_verified": True, "double_confirmed": True}
         return self.client.post(
             f"/api/actions/{proposal}/approve",
@@ -187,10 +190,12 @@ def test_a_claim_works_once() -> None:
     assert owners(client) == [second.public]
 
 
-def test_a_live_box_only_takes_computers_that_can_sign() -> None:
+@pytest.mark.parametrize("shown", ["not-a-real-public-key", "{}\n", " {}", "{}00"])
+def test_a_live_box_only_takes_computers_that_can_sign(shown: str) -> None:
     client = box()
     old = Computer(client)
-    body = claim_body(client, "not-a-real-public-key", old.set_up())
+    _, public = new_key()
+    body = claim_body(client, shown.format(public), old.set_up())
 
     assert client.post("/api/recovery/claim", json=body).status_code == 403
     assert owners(client) == [old.public]
@@ -363,6 +368,85 @@ def test_a_factory_reset_ends_every_kit() -> None:
     # The next owner sets the box up, and the paper of the one before stays worthless.
     Computer(client).set_up()
     assert new.claim(paper).status_code == 403
+
+
+# --- when it is interrupted ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("broken", ["save_kv", "upsert_action", "save_audit_event"])
+@pytest.mark.parametrize(
+    "step", ["pair", "setup", "claim", "renew", "confirm", "device.revoke", "system.factory_reset"]
+)
+def test_what_cannot_be_kept_whole_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, broken: str
+) -> None:
+    """The disk fills up half way: neither the memory, nor the database, nor the audit log moves."""
+    db = tmp_path / "core.db"
+    client = box(db)
+    engine = client.app.state.engine
+    old, new = Computer(client), Computer(client)
+    if step == "setup":
+        device = pair(client, old.public).json()["device"]["device_id"]
+    elif step != "pair":
+        paper = old.set_up()
+    action = "." in step
+    if action:
+        device = state(client)["paired_devices"][0]["device_id"]
+        params = {"device_id": device} if step == "device.revoke" else {}
+        body = {"action": step, "params": params}
+        proposal = client.post("/api/actions/propose", json=body).json()["id"]
+        message = approval_signing_message(
+            proposal, step, params, box_public_key=box_key(client)
+        )
+
+    def attempt():
+        if step == "pair":
+            return pair(client, old.public)
+        if step == "setup":
+            body = complete_body(client, old.key, old.public, device, enable_apps=["adguard"])
+            return client.post("/api/wizard/complete", json=body)
+        if step == "claim":
+            return new.claim(paper)
+        if action:
+            yes = {"biometric_verified": True, "double_confirmed": True}
+            body = {**yes, **signed(old.key, old.public, message)}
+            return client.post(f"/api/actions/{proposal}/approve", json=body)
+        return old.step(step, state(client)["recovery_kit"])
+
+    def kept() -> list:
+        return [
+            state(client),
+            engine.store.load_kv("appliance_state"),
+            engine.store.list_queue(),
+            client.get("/api/audit").json(),
+            state(box(db)),  # after a restart
+        ]
+
+    before = kept()
+    writes = getattr(engine.store, broken)
+
+    def disk_full(*args) -> None:
+        writes(*args)
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine.store, broken, disk_full)
+        code = attempt().status_code
+    if code == 200:  # this step does not write there
+        assert broken == "upsert_action" and not action and step != "setup"
+        return
+
+    assert code == 500
+    assert kept() == before
+    assert attempt().status_code == 200
+    assert client.get("/api/audit").json()["chain_valid"] is True
+
+
+def test_what_was_answered_survives_a_power_cut(tmp_path: Path) -> None:
+    """The old Kit is destroyed once the box says that the new one is kept."""
+    engine = box(tmp_path / "core.db").app.state.engine
+
+    assert engine.store._conn.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
 
 
 # --- what the box keeps --------------------------------------------------------------------------
