@@ -469,6 +469,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_damaged_certificate_holds_no_key_of_ours() {
+        let pair = new_key();
+        let made = CertificateParams::new(vec!["bastion.local".to_string()])
+            .unwrap()
+            .self_signed(&pair)
+            .unwrap();
+        let whole = made.der().to_vec();
+        let ours: BoxKey = pair.public_key_raw().try_into().unwrap();
+        let key_of = |der: Vec<u8>| key_in(&CertificateDer::from(der));
+        assert_eq!(key_of(whole.clone()), Some(ours));
+
+        for length in 0..whole.len() {
+            assert_eq!(key_of(whole[..length].to_vec()), None, "cut at {length}");
+        }
+        assert_eq!(key_of([&whole[..], &[0]].concat()), None);
+        let start = whole.windows(32).position(|part| part == ours).unwrap();
+        for at in start - ED25519.len()..start + ours.len() {
+            let mut changed = whole.clone();
+            changed[at] ^= 1;
+            assert_ne!(key_of(changed), Some(ours), "changed at {at}");
+        }
+    }
+
     #[tokio::test]
     async fn a_box_that_never_answers_does_not_hold_up_the_app() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

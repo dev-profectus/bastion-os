@@ -263,7 +263,9 @@ def test_the_installed_service_serves_tls_only(tmp_path: Path) -> None:
 # --- a box started without TLS ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("address", ["192.168.1.50", "10.0.0.7", "testclient", ""])
+@pytest.mark.parametrize(
+    "address", ["192.168.1.50", "10.0.0.7", "testclient", "", "::ffff:192.168.1.50", "0.0.0.0"]
+)
 def test_a_real_box_refuses_the_clear_from_another_computer(address: str) -> None:
     app = live_app()
     client = TestClient(app, client=(address, 50_000))
@@ -273,9 +275,10 @@ def test_a_real_box_refuses_the_clear_from_another_computer(address: str) -> Non
         client.get("/api/metrics"),
         client.post("/api/emergency-kit/pdf", json={"recovery_key": "BSTN-TEST-ONLY"}),
         client.get("/api/state", headers={"x-forwarded-proto": "https"}),
+        client.get("/api/state", headers={"host": "127.0.0.1", "x-forwarded-for": "127.0.0.1"}),
     ]
 
-    assert [reply.status_code for reply in replies] == [403] * 4
+    assert [reply.status_code for reply in replies] == [403] * 5
     assert "TLS" in replies[0].json()["detail"]
     assert app.state.engine.store.list_queue() == []
 
