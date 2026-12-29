@@ -134,6 +134,39 @@ def test_unsigned_ends_of_setup_are_limited_because_each_one_is_audited() -> Non
     assert codes == [403] * 30 + [429]
 
 
+# --- approving a proposal ------------------------------------------------------------------------
+
+
+def test_an_approval_given_to_another_box_is_worthless_here() -> None:
+    """A second box of the same owner can show a proposal with the id of one that waits here."""
+    client, other = box(), box()
+    owner = Owner(client)
+    target = propose(client)
+    what = (target, "backup.run_now", {})
+    url = f"/api/actions/{target}/approve"
+
+    def approve(box_public_key: str | None):
+        message = approval_signing_message(*what, box_public_key=box_public_key)
+        return client.post(url, json=signed(owner.key, owner.public, message)).status_code
+
+    assert approve(box_key(other)) == 403
+    assert last_audit(client) == ("backup.run_now", "blocked")
+    assert approve(box_key(client)) == 200
+
+
+def test_a_desktop_from_before_approvals_named_the_box_still_works() -> None:
+    client = box()
+    owner = Owner(client)
+    target = propose(client)
+    message = approval_signing_message(target, "backup.run_now", {})
+
+    reply = client.post(
+        f"/api/actions/{target}/approve", json=signed(owner.key, owner.public, message)
+    )
+
+    assert reply.status_code == 200
+
+
 # --- refusing a proposal -------------------------------------------------------------------------
 
 
@@ -430,6 +463,11 @@ def test_the_messages_are_the_ones_the_desktop_builds() -> None:
 
     assert wizard_signing_message(**VECTORS["wizard"]["request"]).decode() == (
         VECTORS["wizard"]["message"]
+    )
+    approve = VECTORS["approve"]
+    what = (approve["proposal_id"], approve["action"], approve["params"])
+    assert approval_signing_message(*what, box_public_key=approve["box_public_key"]).decode() == (
+        approve["message"]
     )
     reject = VECTORS["reject"]
     assert rejection_signing_message(reject["box_public_key"], reject["proposal_id"]).decode() == (

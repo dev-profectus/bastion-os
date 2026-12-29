@@ -19,11 +19,18 @@ def approval_signing_message(
     proposal_id: str,
     action: str,
     params: dict[str, Any] | None = None,
+    *,
+    box_public_key: str | None = None,
 ) -> bytes:
-    """Build canonical signing payload binding approval to id, action, and params."""
+    """Build canonical signing payload binding approval to box, id, action, and params.
+
+    Up to 1.10.0 the desktop did not name the box (None). The box still takes that, but a newer
+    desktop never signs it, so what it approves on one box is worth nothing on another.
+    """
     canonical = json.dumps(params or {}, sort_keys=True, separators=(",", ":")).encode("utf-8")
     params_hash = hashlib.sha256(canonical).hexdigest()
-    return f"approve:{proposal_id}:{action}:{params_hash}".encode()
+    named = f"{box_public_key}:{proposal_id}" if box_public_key else proposal_id
+    return f"approve:{named}:{action}:{params_hash}".encode()
 
 
 def rejection_signing_message(box_public_key: str, proposal_id: str) -> bytes:

@@ -37,7 +37,8 @@ class Box:
         return reply.json()["id"]
 
     def approve(self, proposal_id: str, action: str, params: dict | None = None, **extra):
-        message = approval_signing_message(proposal_id, action, params or {})
+        box = self.app.state.engine.identity.public_key
+        message = approval_signing_message(proposal_id, action, params or {}, box_public_key=box)
         return self.client.post(
             f"/api/actions/{proposal_id}/approve",
             json={

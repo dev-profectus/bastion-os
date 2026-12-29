@@ -69,13 +69,16 @@ fn load_or_create_signing_key() -> Result<(SigningKey, PathBuf), String> {
 
 #[tauri::command]
 fn sign_approval(
+    box_public_key: String,
     proposal_id: String,
     action: String,
     params_sha256: String,
 ) -> Result<SignedApproval, String> {
-    sign(&format!(
-        "approve:{}:{}:{}",
-        proposal_id, action, params_sha256
+    sign(&approval_message(
+        &box_public_key,
+        &proposal_id,
+        &action,
+        &params_sha256,
     ))
 }
 
@@ -91,6 +94,18 @@ fn sign(msg: &str) -> Result<SignedApproval, String> {
 
 // Each purpose has its own prefix and its own command: the window never asks for a signature over
 // text of its choice. `protocol-vectors.json` keeps these equal to bastion-core's.
+fn approval_message(
+    box_public_key: &str,
+    proposal_id: &str,
+    action: &str,
+    params_sha256: &str,
+) -> String {
+    format!(
+        "approve:{}:{}:{}:{}",
+        box_public_key, proposal_id, action, params_sha256
+    )
+}
+
 fn rejection_message(box_public_key: &str, proposal_id: &str) -> String {
     format!("reject:{}:{}", box_public_key, proposal_id)
 }
@@ -352,6 +367,16 @@ mod tests {
             serde_json::from_str(include_str!("../../src/protocol-vectors.json")).unwrap();
         let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
 
+        let approve = &vectors["approve"];
+        assert_eq!(
+            approval_message(
+                &text(&approve["box_public_key"]),
+                &text(&approve["proposal_id"]),
+                &text(&approve["action"]),
+                &text(&approve["params_sha256"]),
+            ),
+            text(&approve["message"])
+        );
         let reject = &vectors["reject"];
         assert_eq!(
             rejection_message(

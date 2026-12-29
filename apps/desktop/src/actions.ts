@@ -1,8 +1,8 @@
 import type { ActionTier, Language } from "./types";
 
 /**
- * The catalogue as this app knows it. The box answers over plain HTTP, so its titles, reasons
- * and tiers are not evidence of what an approval signs: only the action and its parameters are.
+ * The catalogue as this app knows it. A box may be compromised, so its titles, reasons and tiers
+ * are not evidence of what an approval signs: only the action and its parameters are.
  * Kept equal to ACTION_CATALOG in bastion-core by `test_desktop_catalog.py`.
  */
 const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> = {

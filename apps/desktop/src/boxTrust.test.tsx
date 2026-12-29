@@ -468,6 +468,29 @@ test("a rejection is signed for this box and this proposal", async () => {
   });
 });
 
+test("an approval is signed for this box, this proposal and what the card shows", async () => {
+  const box = new Box(CODE, stateOf({ pending_actions: [proposal] }));
+  kept = [box.publicKey];
+  network({ [REAL]: box });
+  render(<App />);
+  await screen.findByText(pending);
+
+  fireEvent.click(screen.getByRole("button", { name: /Confirmar/ }));
+
+  await waitFor(() =>
+    expect(box.body("/api/actions/act-1/approve")).toMatchObject({
+      device_public_key: devicePublic,
+      signature: "approval",
+    })
+  );
+  expect(invoked.find((i) => i.command === "sign_approval")?.args).toEqual({
+    boxPublicKey: box.publicKey,
+    proposalId: "act-1",
+    action: "app.restart",
+    paramsSha256: hash('{"app_id":"adguard"}'),
+  });
+});
+
 // --- the Emergency Kit ---------------------------------------------------------------------------
 
 const lostControl = () => screen.queryAllByText(/já não controla esta caixa/);

@@ -377,7 +377,7 @@ export const api = {
       const paramsSha256 = Array.from(new Uint8Array(digest))
         .map((b) => b.toString(16).padStart(2, "0"))
         .join("");
-      authFields = await native("sign_approval", { proposalId: id, action, paramsSha256 });
+      authFields = await sign("sign_approval", { proposalId: id, action, paramsSha256 });
     }
     return req<ActionProposal>(`/api/actions/${id}/approve`, {
       method: "POST",

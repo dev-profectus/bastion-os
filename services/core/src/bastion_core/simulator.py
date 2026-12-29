@@ -723,8 +723,7 @@ class BastionSimulator:
 
     def _require_device_signature(
         self,
-        message: bytes,
-        *,
+        *messages: bytes,
         device_public_key: str | None,
         signature: str | None,
         action: str,
@@ -739,8 +738,12 @@ class BastionSimulator:
         """
         if self.mode != "live" and signature is None:
             return
-        keys = {d.public_key for d in self.paired_devices if ED25519_PUB_RE.match(d.public_key)}
-        if device_public_key in keys and verify_ed25519(device_public_key, message, signature):
+        keys = {
+            d.public_key for d in self.paired_devices if ED25519_PUB_RE.fullmatch(d.public_key)
+        }
+        if device_public_key in keys and any(
+            verify_ed25519(device_public_key, message, signature) for message in messages
+        ):
             return
         self.audit.record(
             actor="unauthenticated",
@@ -903,8 +906,10 @@ class BastionSimulator:
         self._proposals[proposal_id] = proposal
 
         if not from_wizard:
+            what = (proposal_id, proposal.action, proposal.params)
             self._require_device_signature(
-                approval_signing_message(proposal_id, proposal.action, proposal.params),
+                approval_signing_message(*what, box_public_key=self.identity.public_key),
+                approval_signing_message(*what, box_public_key=None),
                 device_public_key=device_public_key,
                 signature=signature,
                 action=proposal.action,
