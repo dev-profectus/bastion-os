@@ -73,7 +73,7 @@ class Computer:
         return self.client.post(f"/api/recovery/{step}", json=body)
 
     def approves(self) -> int:
-        body = {"action": "backup.change_target", "params": {"target": "cloud"}}
+        body = {"action": "backup.change_target", "params": {"target": "local"}}
         proposal = self.client.post("/api/actions/propose", json=body).json()["id"]
         message = approval_signing_message(
             proposal, body["action"], body["params"], box_public_key=box_key(self.client)

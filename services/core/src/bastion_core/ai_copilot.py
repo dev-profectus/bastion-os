@@ -209,6 +209,18 @@ class LocalAICopilot:
                 {"action": "backup.verify", "params": {}},
             )
 
+        if about_backups and any(
+            k in low for k in ("automatic", "automátic", "todas as noites", "every night")
+        ):
+            off = any(k in low for k in ("deslig", "desativ", "turn off", "stop"))
+            return (
+                f"Posso {'desligar' if off else 'ligar'} as copias automaticas de todas as "
+                "noites. Confirma no cartao abaixo.",
+                f"I can turn the nightly automatic backups {'off' if off else 'on'}. "
+                "Please confirm below.",
+                {"action": "backup.schedule", "params": {"enabled": not off}},
+            )
+
         if about_backups:
             return (
                 "Preparei uma copia de seguranca encriptada (AES-256) imediata. "
@@ -338,8 +350,13 @@ class LocalAICopilot:
             except GuardrailError:
                 # Layer 2 guardrail: LLM hallucinated an action outside closed catalog
                 guardrail_blocked = True
+                no_place = action_name in ("backup.run_now", "backup.schedule")
                 reply_text = (
-                    "A IA sugeriu uma acao fora do catalogo certificado e os travoes "
+                    "Escolhe primeiro, no Painel, para onde vao as copias."
+                    if no_place and is_pt
+                    else "Choose where the backups go first, on the Dashboard."
+                    if no_place
+                    else "A IA sugeriu uma acao fora do catalogo certificado e os travoes "
                     "bloquearam-na automaticamente."
                     if is_pt
                     else "The AI suggested an action outside the certified catalog and "

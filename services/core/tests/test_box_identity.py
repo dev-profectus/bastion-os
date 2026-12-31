@@ -60,7 +60,7 @@ class Owner:
         return self.client.post("/api/wizard/complete", json=body)
 
 
-def propose(client: TestClient, action: str = "backup.run_now", params: dict | None = None) -> str:
+def propose(client: TestClient, action: str = "backup.verify", params: dict | None = None) -> str:
     body = {"action": action, "params": params or {}}
     return client.post("/api/actions/propose", json=body).json()["id"]
 
@@ -143,7 +143,7 @@ def test_an_approval_given_to_another_box_is_worthless_here() -> None:
     client, other = box(), box()
     owner = Owner(client)
     target = propose(client)
-    what = (target, "backup.run_now", {})
+    what = (target, "backup.verify", {})
     url = f"/api/actions/{target}/approve"
 
     def approve(box_public_key: str | None):
@@ -151,7 +151,7 @@ def test_an_approval_given_to_another_box_is_worthless_here() -> None:
         return client.post(url, json=signed(owner.key, owner.public, message)).status_code
 
     assert approve(box_key(other)) == 403
-    assert last_audit(client) == ("backup.run_now", "blocked")
+    assert last_audit(client) == ("backup.verify", "blocked")
     assert approve(box_key(client)) == 200
 
 
@@ -159,7 +159,7 @@ def test_a_desktop_from_before_approvals_named_the_box_still_works() -> None:
     client = box()
     owner = Owner(client)
     target = propose(client)
-    message = approval_signing_message(target, "backup.run_now", {})
+    message = approval_signing_message(target, "backup.verify", {})
 
     reply = client.post(
         f"/api/actions/{target}/approve", json=signed(owner.key, owner.public, message)
@@ -177,7 +177,7 @@ def test_only_a_paired_computer_rejects_a_proposal() -> None:
     stranger, stranger_public = new_key()
     target, other = propose(client), propose(client)
     url = f"/api/actions/{target}/reject"
-    approval = approval_signing_message(target, "backup.run_now", {})
+    approval = approval_signing_message(target, "backup.verify", {})
     refused = [
         None,
         {},
@@ -191,7 +191,7 @@ def test_only_a_paired_computer_rejects_a_proposal() -> None:
 
     assert codes == [403] * len(refused)
     assert len(client.get("/api/state").json()["pending_actions"]) == 2
-    assert last_audit(client) == ("backup.run_now", "blocked")
+    assert last_audit(client) == ("backup.verify", "blocked")
     good = reject_body(client, owner.key, owner.public, target)
     assert client.post(url, json=good).json()["status"] == "rejected"
 
@@ -366,7 +366,7 @@ def test_a_damaged_key_stops_the_core(tmp_path: Path, content: str) -> None:
     [
         ("GET", "/api/state", None, 200),
         ("GET", "/api/queue?status=pending&limit=5", None, 200),
-        ("POST", "/api/actions/propose", {"action": "backup.run_now"}, 200),
+        ("POST", "/api/actions/propose", {"action": "backup.verify"}, 200),
         ("POST", "/api/actions/propose", {"action": "nope"}, 400),
         ("POST", "/api/actions/act-0/reject", {}, 404),
         ("GET", "/api/none", None, 404),

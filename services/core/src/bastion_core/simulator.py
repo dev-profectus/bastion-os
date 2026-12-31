@@ -42,6 +42,7 @@ from bastion_core.models import (
     AppManifest,
     AppRuntimeState,
     AppStatus,
+    BackupRun,
     BackupState,
     BackupTarget,
     DeviceSignature,
@@ -122,6 +123,11 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
         "Alterar destino das copias de seguranca",
         "Change backup destination",
     ),
+    "backup.schedule": (
+        ActionTier.YELLOW,
+        "Ligar ou desligar as copias automaticas (todas as noites)",
+        "Turn automatic backups on or off (every night)",
+    ),
     "backup.restore": (
         ActionTier.RED,
         "Restaurar copia de seguranca (sobrescreve dados)",
@@ -165,7 +171,30 @@ VERIFY_OUTCOMES = {
     "timeout": ("excedeu o tempo limite", "it took too long"),
     "error": ("nao foi possivel concluir", "it could not be completed"),
 }
-# Starts the id of a check that the weekly timer asked for. The id is part of what the queue signs,
+# The same for a backup.
+BACKUP_OUTCOMES = {
+    "ok": ("concluida", "done"),
+    "unplugged": ("o disco USB nao estava ligado", "the USB drive was not connected"),
+    "full": ("nao havia espaco no destino", "there was no room for it"),
+    "unreadable": ("as copias que la estao nao abrem", "the backups that are there do not open"),
+    "app": ("nao foi possivel copiar uma aplicacao", "an app could not be copied"),
+    "incomplete": ("houve ficheiros que nao se leram", "some files could not be read"),
+    "timeout": ("excedeu o tempo limite", "it took too long"),
+    "error": ("nao foi possivel concluir", "it could not be completed"),
+}
+SCHEDULE_OUTCOMES = {
+    "ok": ("aplicado na caixa", "applied on the box"),
+    "error": ("nao foi possivel mudar", "it could not be changed"),
+}
+# The actions whose end is audited too, and not only their approval.
+JOB_OUTCOMES = {
+    "backup.verify": VERIFY_OUTCOMES,
+    "backup.run_now": BACKUP_OUTCOMES,
+    "backup.schedule": SCHEDULE_OUTCOMES,
+}
+BACKUP_PLACES = (BackupTarget.USB, BackupTarget.LOCAL)
+BACKUP_MAX_AGE = timedelta(days=7)
+# Starts the id of a job that a timer of the box asked for. The id is part of what the queue signs,
 # and the core gives another start to everything it is asked for over the network.
 SCHEDULED_PREFIX = "sched-"
 VERIFY_HISTORY = 10
@@ -181,8 +210,11 @@ CHANGED_TOGETHER = (
     "apps",
     "backup",
     "hardware",
-    "_verifications",
+    "_results",
 )
+# What `backup-status.json` says, written by the backup script.
+BACKUP_REPORT = ("last_snapshot_at", "last_status", "encrypted_aes256", "snapshots_count")
+NO_CLOUD = "Backups can go to the USB drive or to the disk of the box"
 MAX_AUTO_HEAL_PER_WINDOW = 3
 AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
@@ -318,22 +350,28 @@ class BastionSimulator:
         if self.mode == "live":
             for runtime in self.apps.values():
                 runtime.extra = self._config_extra(runtime.extra)
-        self.backup = BackupState()
+        self.backup = self._no_backups()
         self._sandbox_backup_damaged = False
-        self._load_verifications()
+        self._load_results()
         self._recalculate_resources()
 
-    def _load_verifications(self) -> None:
-        """The checks already in the audit log, which is where their results are kept."""
-        self._verifications: dict[str, tuple[datetime, str]] = {}
-        for event in self.audit.events_for("backup.verify"):
-            outcome = str(event.details.get("outcome"))
-            if outcome in VERIFY_OUTCOMES:
+    def _no_backups(self) -> BackupState:
+        return BackupState(automatic=None if self.mode == "live" else False)
+
+    def _load_results(self) -> None:
+        """The jobs already in the audit log, which is where their results are kept."""
+        self._results: dict[str, dict[str, tuple[datetime, str]]] = {}
+        for action, outcomes in JOB_OUTCOMES.items():
+            results = self._results[action] = {}
+            for event in self.audit.events_for(action):
+                outcome = str(event.details.get("outcome"))
+                if outcome not in outcomes:
+                    continue
                 try:
                     finished_at = datetime.fromisoformat(str(event.details.get("finished_at")))
                 except ValueError:
                     continue  # an edited entry: the verifier reports it, the core still starts
-                self._verifications[str(event.details.get("proposal_id"))] = (
+                results[str(event.details.get("proposal_id"))] = (
                     self._aware(finished_at),
                     outcome,
                 )
@@ -343,9 +381,9 @@ class BastionSimulator:
         """The dates in the database are not signed: one without a zone must still compare."""
         return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
-    def _record_verification(self, proposal: ActionProposal, outcome: str, *, actor: str) -> None:
+    def _record_result(self, proposal: ActionProposal, outcome: str, *, actor: str) -> None:
         finished_at = self._aware(proposal.resolved_at or datetime.now(UTC))
-        pt, en = VERIFY_OUTCOMES[outcome]
+        pt, en = JOB_OUTCOMES[proposal.action][outcome]
         scheduled = proposal.id.startswith(SCHEDULED_PREFIX)
         when_pt, when_en = (" (agendada)", " (scheduled)") if scheduled else ("", "")
         self.audit.record(
@@ -359,18 +397,21 @@ class BastionSimulator:
                 "proposal_id": proposal.id,
                 "outcome": outcome,
                 "finished_at": finished_at.isoformat(),
+                **({"params": proposal.params} if proposal.params else {}),
             },
         )
-        self._verifications[proposal.id] = (finished_at, outcome)
+        self._results[proposal.action][proposal.id] = (finished_at, outcome)
 
     @_one_at_a_time
-    def sync_verifications(self) -> None:
-        """Audit the checks that bastion-agent finished, once each, and show the last one."""
-        running = False
+    def sync_results(self) -> None:
+        """Audit the backups and checks that bastion-agent finished, once each; show the last."""
+        unfinished: set[str] = set()
         for queued in self.store.load_proposals().values():
-            if queued.action != "backup.verify" or queued.id in self._verifications:
+            results = self._results.get(queued.action)
+            if results is None or queued.id in results:
                 continue
-            running = running or queued.status in (ActionStatus.APPROVED, ActionStatus.RUNNING)
+            if queued.status in (ActionStatus.APPROVED, ActionStatus.RUNNING):
+                unfinished.add(queued.action)
             if queued.status not in (ActionStatus.EXECUTED, ActionStatus.FAILED):
                 continue
             proposal, signed = self.store.load_signed_proposal(queued.id)
@@ -379,25 +420,38 @@ class BastionSimulator:
             outcome = "ok"
             if proposal.status == ActionStatus.FAILED:
                 outcome = str(proposal.result_message).partition(":")[0]
-                if outcome not in VERIFY_OUTCOMES or outcome == "ok":
+                if outcome not in JOB_OUTCOMES[proposal.action] or outcome == "ok":
                     outcome = "error"
-            self._record_verification(proposal, outcome, actor="bastion-agent")
-        self.backup.verify_running = running
-        # A factory reset of the sandbox leaves no backups that an old check could speak for.
-        if self._verifications and (self.mode == "live" or self.backup.snapshots_count):
-            # The last one recorded, not the latest date: after one made with a wrong clock, that
-            # would hide every later result, even a damaged one.
-            at, outcome = next(reversed(self._verifications.values()))
+            self._record_result(proposal, outcome, actor="bastion-agent")
+        self.backup.verify_running = "backup.verify" in unfinished
+        self.backup.running = "backup.run_now" in unfinished
+        # The last one recorded, not the latest date: after one made with a wrong clock, that
+        # would hide every later result, even a damaged one.
+        backups, checks = self._results["backup.run_now"], self._results["backup.verify"]
+        # A factory reset of the sandbox leaves nothing that an old result could speak for.
+        if backups and (self.mode == "live" or self.backup.target != BackupTarget.NONE):
+            job, (at, outcome) = next(reversed(backups.items()))
+            self.backup.last_run = BackupRun(
+                finished_at=at, outcome=outcome, scheduled=job.startswith(SCHEDULED_PREFIX)
+            )
+        if checks and (self.mode == "live" or self.backup.snapshots_count):
+            at, outcome = next(reversed(checks.values()))
             self.backup.last_verified_at = at
             self.backup.last_verify_status = outcome if outcome in ("ok", "damaged") else "error"
             self.backup.verify_history = [
                 VerifyRecord(
                     finished_at=at, outcome=outcome, scheduled=check.startswith(SCHEDULED_PREFIX)
                 )
-                for check, (at, outcome) in islice(
-                    reversed(self._verifications.items()), VERIFY_HISTORY
-                )
+                for check, (at, outcome) in islice(reversed(checks.items()), VERIFY_HISTORY)
             ]
+        self.backup.overdue = self._overdue(self.backup.last_snapshot_at)
+
+    def _overdue(self, last: datetime | None) -> bool:
+        if last is None:
+            return False  # there is none, which is another matter
+        age = datetime.now(UTC) - self._aware(last)
+        # A date that is still to come was made with a wrong clock: nobody knows how old it is.
+        return not timedelta(days=-1) <= age <= BACKUP_MAX_AGE
 
     @staticmethod
     def _waiting_hardware() -> HardwareSnapshot:
@@ -462,11 +516,35 @@ class BastionSimulator:
         for app_id, raw_app in saved.get("apps", {}).items():
             if app_id in self.apps:
                 self.apps[app_id] = AppRuntimeState.model_validate(raw_app)
+        chosen = None
         if "backup" in saved:
-            self.backup = BackupState.model_validate(saved["backup"])
+            self.backup = BackupState.model_validate(
+                {"automatic": self.backup.automatic, **saved["backup"]}
+            )
+            if self.wizard_completed and "last_target" not in saved["backup"]:
+                chosen = self._chosen_target()
+                self.backup.target = chosen or self.backup.target
         self._recalculate_resources()
-        if "recovery_key_hash" in saved:
+        if chosen or "recovery_key_hash" in saved:
             self._persist_state()  # without it: that key crossed the network in the clear
+
+    def _chosen_target(self) -> BackupTarget | None:
+        """Where the owner last asked for the backups to go, from the audit log.
+
+        Up to 1.10.1, a live box forgot it: it kept the place the last one had gone to instead.
+        """
+        events = self.audit.events_for("wizard.complete")
+        events += self.audit.events_for("backup.change_target")
+        done = [event for event in events if event.status == "executed"]
+        if not done:
+            return None
+        details = max(done, key=lambda event: event.seq).details
+        params = details.get("params")
+        choice = params.get("target", "usb") if isinstance(params, dict) else None
+        try:
+            return BackupTarget(details.get("backup_target", choice))
+        except ValueError:
+            return None  # an edited entry
 
     def reset_sandbox(self) -> ApplianceState:
         if self.mode != "sandbox":
@@ -482,7 +560,10 @@ class BastionSimulator:
     def _overlay_live_snapshot(self) -> bool:
         """Apply the agent snapshot; True only when it carried valid hardware readings."""
         self._agent_report = AgentReport()
-        if self.mode != "live" or not self.snapshot_path.is_file():
+        if self.mode != "live":
+            return False
+        self.backup.automatic = None
+        if not self.snapshot_path.is_file():
             return False
         try:
             snap = json.loads(self.snapshot_path.read_text(encoding="utf-8"))
@@ -508,9 +589,15 @@ class BastionSimulator:
                         continue
         if isinstance(snap.get("backup"), dict):
             try:
-                self.backup = BackupState.model_validate(snap["backup"])
+                done = BackupState.model_validate(snap["backup"])
+                # Only what the backup script reports. Where the next one goes is not up to it.
+                for name in BACKUP_REPORT:
+                    setattr(self.backup, name, getattr(done, name))
+                self.backup.last_target = done.target
             except ValidationError:
                 pass
+        if isinstance(snap.get("automatic_backups"), bool):
+            self.backup.automatic = snap["automatic_backups"]
         return received
 
     def _recalculate_resources(self) -> None:
@@ -536,7 +623,7 @@ class BastionSimulator:
     @_one_at_a_time
     def get_state(self) -> ApplianceState:
         received = self._overlay_live_snapshot()
-        self.sync_verifications()
+        self.sync_results()
         self._recalculate_resources()
         # Reload latest proposal statuses in case bastion-agent resolved live jobs
         self._proposals = self.store.load_proposals()
@@ -856,6 +943,8 @@ class BastionSimulator:
         )
         if not set(req.enable_apps) <= self.manifests.keys():
             raise GuardrailError("Unknown certified app in the setup")
+        if req.backup_target == BackupTarget.CLOUD:
+            raise GuardrailError(NO_CLOUD)
         with self._all_or_nothing():
             self._apply_setup(req)
         return self.get_state()
@@ -927,13 +1016,14 @@ class BastionSimulator:
         problem = params_problem(params or {})
         if problem:
             raise GuardrailError(problem)
+        params = self._backup_params(action, params or {})
 
         tier, title_pt, title_en = ACTION_CATALOG[action]
         proposal = ActionProposal(
             id=f"act-{secrets.token_hex(5)}",
             action=action,
             tier=tier,
-            params=params or {},
+            params=params,
             source=source,
             title_pt=title_pt,
             title_en=title_en,
@@ -958,6 +1048,24 @@ class BastionSimulator:
                 details={"proposal_id": proposal.id, "params": proposal.params},
             )
         return proposal
+
+    def _backup_params(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        """What the owner is shown and signs, and the agent then does: exactly this."""
+        if action == "backup.change_target":
+            if params not in [{"target": place.value} for place in BACKUP_PLACES]:
+                raise GuardrailError(NO_CLOUD)
+            return params
+        if action == "backup.run_now":
+            asked = {"target": self.backup.target.value}
+        elif action == "backup.schedule":
+            asked = {"enabled": params.get("enabled")}
+            if not isinstance(asked["enabled"], bool):
+                raise GuardrailError("Say whether to turn the automatic backups on or off")
+        else:
+            return params
+        if self.backup.target not in BACKUP_PLACES and asked != {"enabled": False}:
+            raise GuardrailError(f"Choose where the backups go first. {NO_CLOUD}")
+        return asked
 
     @_one_at_a_time
     def approve_action(
@@ -1075,7 +1183,7 @@ class BastionSimulator:
                 self.wizard_completed = False
                 self.paired_devices.clear()
                 self._kits.clear()
-                self.backup = BackupState()
+                self.backup = self._no_backups()
                 self._persist_state()
             proposal.status = ActionStatus.APPROVED
             proposal.result_message = "Signed and queued for bastion-agent"
@@ -1147,26 +1255,35 @@ class BastionSimulator:
                 allowed.append(domain)
             msg = f"Allowed domain {domain}"
         elif action == "backup.run_now":
-            if self.backup.target == BackupTarget.NONE:
-                raise GuardrailError("No backup destination configured yet")
-            if self.backup.target == BackupTarget.USB and not self.hardware.usb_backup_connected:
-                raise GuardrailError("External USB backup drive is not plugged in")
-            self.backup.last_snapshot_at = datetime.now(UTC)
-            self.backup.last_status = "healthy"
-            self.backup.snapshots_count += 1
-            msg = f"Encrypted AES-256 snapshot #{self.backup.snapshots_count} completed"
+            target = BackupTarget(params.get("target", self.backup.target))
+            unplugged = target == BackupTarget.USB and not self.hardware.usb_backup_connected
+            if not unplugged:
+                self.backup.last_snapshot_at = datetime.now(UTC)
+                self.backup.last_status = "healthy"
+                self.backup.last_target = target
+                self.backup.snapshots_count += 1
+            self._finish_sandbox_job(proposal, "unplugged" if unplugged else "ok", actor=actor)
+            self._persist_state()
+            return
         elif action == "backup.verify":
             if self.backup.target == BackupTarget.USB and not self.hardware.usb_backup_connected:
                 raise GuardrailError("External USB backup drive is not plugged in")
             if self.backup.snapshots_count == 0:
                 raise GuardrailError("There is no backup to verify yet")
             # Simulated, like the backups themselves: nothing is read from the disk.
-            self._finish_sandbox_verification(proposal, actor=actor)
+            outcome = "damaged" if self._sandbox_backup_damaged else "ok"
+            self._finish_sandbox_job(proposal, outcome, actor=actor)
             return
         elif action == "backup.change_target":
-            target = BackupTarget(str(params.get("target", "usb")))
+            # Checked again: one that was already waiting may be from a version that did not.
+            target = BackupTarget(self._backup_params(action, params)["target"])
             self.backup.target = target
             msg = f"Backup target changed to {target.value}"
+        elif action == "backup.schedule":
+            self.backup.automatic = params.get("enabled") is True
+            self._finish_sandbox_job(proposal, "ok", actor=actor)
+            self._persist_state()
+            return
         elif action == "backup.restore":
             if self.backup.snapshots_count == 0:
                 raise GuardrailError("No backup snapshot available to restore")
@@ -1183,7 +1300,7 @@ class BastionSimulator:
             self.wizard_completed = False
             self.paired_devices.clear()
             self._kits.clear()
-            self.backup = BackupState()
+            self.backup = self._no_backups()
             for app in self.apps.values():
                 app.enabled = False
                 app.status = AppStatus.STOPPED
@@ -1206,14 +1323,12 @@ class BastionSimulator:
             details={"proposal_id": proposal.id, "params": params},
         )
 
-    def _finish_sandbox_verification(self, proposal: ActionProposal, *, actor: str) -> None:
-        damaged = self._sandbox_backup_damaged
-        outcome = "damaged" if damaged else "ok"
-        proposal.status = ActionStatus.FAILED if damaged else ActionStatus.EXECUTED
+    def _finish_sandbox_job(self, proposal: ActionProposal, outcome: str, *, actor: str) -> None:
+        proposal.status = ActionStatus.EXECUTED if outcome == "ok" else ActionStatus.FAILED
         proposal.resolved_at = datetime.now(UTC)
-        proposal.result_message = f"{outcome}: {VERIFY_OUTCOMES[outcome][1]}"
+        proposal.result_message = f"{outcome}: {JOB_OUTCOMES[proposal.action][outcome][1]}"
         self.store.upsert_action(proposal)
-        self._record_verification(proposal, outcome, actor=actor)
+        self._record_result(proposal, outcome, actor=actor)
 
     def inject_fault(self, fault: str, target_app: str | None = None) -> ApplianceState:
         if fault == "crash_app":

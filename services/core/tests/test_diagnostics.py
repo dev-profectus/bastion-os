@@ -228,6 +228,13 @@ def test_a_new_field_has_to_be_added_here_too(tmp_path: Path) -> None:
         "backup.last_snapshot_at",
         "backup.last_status",
         "backup.snapshots_count",
+        "backup.last_target",
+        "backup.last_run.finished_at",
+        "backup.last_run.outcome",
+        "backup.last_run.scheduled",
+        "backup.running",
+        "backup.overdue",
+        "backup.automatic",
         "backup.last_verify_status",
         "backup.last_verified_at",
         "backup.verify_running",
@@ -275,6 +282,7 @@ def test_a_healthy_agent_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyP
                     "ram_used_mb": 4000,
                     "disks": [],
                 },
+                "automatic_backups": True,
                 "backup": {
                     "target": "usb",
                     "last_status": "healthy",
@@ -294,7 +302,10 @@ def test_a_healthy_agent_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert report["system"]["compose_guard_available"] is True
     assert report["backup"]["last_snapshot_at"] == "2026-01-01T18:04:05Z"
     assert "- bastion-agent: 1.10.1\n" in text
-    assert "- Last backup: 2026-01-01 18:04 UTC (healthy)\n" in text
+    assert "- Last backup: 2026-01-01 18:04 UTC (healthy), to usb\n" in text
+    assert "- Older than 7 days: yes\n" in text
+    assert "- Last one asked for: none\n" in text
+    assert "- Every night: yes\n" in text
     assert "- RAM: 4000 of 16000 MiB\n" in text
 
 

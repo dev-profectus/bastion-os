@@ -54,7 +54,7 @@ def generate_emergency_kit_pdf(
         BackupTarget.LOCAL: (
             "Repositorio Local (AES-256)" if is_pt else "Local Repository (AES-256)"
         ),
-        BackupTarget.CLOUD: "Cloud Encriptada Zero-Knowledge" if is_pt else "Zero-Knowledge Cloud",
+        BackupTarget.CLOUD: "Por escolher" if is_pt else "To be chosen",
         BackupTarget.NONE: "Ainda nao configurado" if is_pt else "Not configured yet",
     }[backup_target]
     rows = [

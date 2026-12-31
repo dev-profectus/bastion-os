@@ -18,6 +18,7 @@ from bastion_core.models import (
     ApplianceState,
     AppStatus,
     AuditVerification,
+    BackupRun,
     BackupTarget,
     VerifyRecord,
 )
@@ -102,6 +103,11 @@ class Backup(BaseModel):
     last_snapshot_at: datetime | None
     last_status: Literal["never", "healthy", "other"]
     snapshots_count: int | None
+    last_target: BackupTarget | None
+    last_run: BackupRun | None
+    running: bool
+    overdue: bool
+    automatic: bool | None
     last_verify_status: Literal["never", "ok", "damaged", "error"]
     last_verified_at: datetime | None
     verify_running: bool
@@ -162,6 +168,9 @@ def build(
         for check in backup.verify_history
         if (finished_at := _utc(check.finished_at))
     ]
+    last_run = None
+    if backup.last_run and (finished_at := _utc(backup.last_run.finished_at)):
+        last_run = backup.last_run.model_copy(update={"finished_at": finished_at})
     return Diagnostics(
         generated_at=now,
         mode=state.mode,
@@ -194,6 +203,11 @@ def build(
                 backup.last_status if backup.last_status in ("never", "healthy") else "other"
             ),
             snapshots_count=_count(backup.snapshots_count),
+            last_target=backup.last_target,
+            last_run=last_run,
+            running=backup.running,
+            overdue=backup.overdue,
+            automatic=backup.automatic,
             last_verify_status=backup.last_verify_status,
             last_verified_at=_utc(backup.last_verified_at),
             verify_running=backup.verify_running,
@@ -239,6 +253,7 @@ def _show(value: Any, unit: str = "") -> str:
 def to_markdown(report: Diagnostics) -> str:
     """The same report to read. Every value in it is a number, a date or a word from this file."""
     audit, backup, system = report.audit, report.backup, report.system
+    run = backup.last_run
     chain = (
         f"valid, {audit.entries_checked} entries, head {_show(audit.head)}"
         if audit.valid
@@ -276,7 +291,15 @@ def to_markdown(report: Diagnostics) -> str:
         "## Backups",
         "",
         f"- Target: {backup.target.value}",
-        f"- Last backup: {_show(backup.last_snapshot_at)} ({backup.last_status})",
+        f"- Last backup: {_show(backup.last_snapshot_at)} ({backup.last_status})"
+        + (f", to {backup.last_target.value}" if backup.last_target else ""),
+        f"- Older than 7 days: {_show(backup.overdue)}",
+        f"- Last one asked for: {_show(run.finished_at)}: {run.outcome}"
+        + (" (scheduled)" if run.scheduled else "")
+        if run
+        else "- Last one asked for: none",
+        f"- Backup running: {_show(backup.running)}",
+        f"- Every night: {_show(backup.automatic)}",
         f"- Snapshots: {_show(backup.snapshots_count)}",
         f"- Last check: {backup.last_verify_status}, {_show(backup.last_verified_at)}",
         f"- Check running: {_show(backup.verify_running)}",

@@ -101,11 +101,11 @@ def test_an_edited_pending_row_is_not_signed_over_by_an_approval(
 
 def test_a_finished_job_put_back_to_pending_cannot_be_run_again(tmp_path: Path) -> None:
     box = Box(tmp_path / "q.db")
-    proposal = box.propose("backup.run_now", {})
-    assert box.approve(proposal, "backup.run_now").status_code == 200
+    proposal = box.propose("backup.verify", {})
+    assert box.approve(proposal, "backup.verify").status_code == 200
     box.sql("UPDATE action_queue SET status = 'pending' WHERE id = ?", proposal)
 
-    assert box.approve(proposal, "backup.run_now").status_code == 403
+    assert box.approve(proposal, "backup.verify").status_code == 403
     assert box.stored_status(proposal) == "pending"
 
 

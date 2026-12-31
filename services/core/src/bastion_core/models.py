@@ -106,12 +106,32 @@ class VerifyRecord(BaseModel):
     scheduled: bool = False
 
 
+class BackupRun(BaseModel):
+    finished_at: datetime
+    # "app": the data of an app could not be copied whole. "unreadable": the backups that are
+    # there do not open.
+    outcome: Literal[
+        "ok", "unplugged", "full", "unreadable", "app", "incomplete", "timeout", "error"
+    ]
+    # Asked for by the nightly timer of the box, not approved on a computer.
+    scheduled: bool = False
+
+
 class BackupState(BaseModel):
+    # Where the owner wants them; "cloud" was offered by versions up to 1.10.1 and never existed.
     target: BackupTarget = BackupTarget.NONE
+    # Where the last one went, which is what the other figures are about.
+    last_target: BackupTarget | None = None
     last_snapshot_at: datetime | None = None
     last_status: str = "never"
     encrypted_aes256: bool = True
     snapshots_count: int = 0
+    # How the last one that was asked for ended. One that failed leaves the date above as it was.
+    last_run: BackupRun | None = None
+    running: bool = False
+    overdue: bool = False
+    # Whether the box makes one every night; None when it cannot say.
+    automatic: bool | None = None
     # The last check that read the backups back: "error" is one that could not be completed.
     last_verify_status: Literal["never", "ok", "damaged", "error"] = "never"
     last_verified_at: datetime | None = None

@@ -78,8 +78,8 @@ def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path)
     assert pair(client, pub).status_code == 200
 
     # Propose & approve a YELLOW action with real Ed25519 signature -> queued with valid HMAC
-    prop = client.post("/api/actions/propose", json={"action": "backup.run_now"}).json()
-    sig = priv.sign(approval_signing_message(prop["id"], "backup.run_now", {})).hex()
+    prop = client.post("/api/actions/propose", json={"action": "backup.verify"}).json()
+    sig = priv.sign(approval_signing_message(prop["id"], "backup.verify", {})).hex()
     approved = client.post(
         f"/api/actions/{prop['id']}/approve",
         json={"device_public_key": pub, "signature": sig},

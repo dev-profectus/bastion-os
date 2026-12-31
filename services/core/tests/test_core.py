@@ -87,7 +87,7 @@ def test_three_tier_guardrails_and_closed_action_blocking() -> None:
     # RED blocks without biometrics + double confirmation
     red = client.post(
         "/api/actions/propose",
-        json={"action": "backup.change_target", "params": {"target": "cloud"}},
+        json={"action": "backup.change_target", "params": {"target": "local"}},
     )
     r_id = red.json()["id"]
     denied = client.post(

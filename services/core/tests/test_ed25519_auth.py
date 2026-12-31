@@ -43,14 +43,14 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
     assert second.status_code == 403
 
     # Propose a YELLOW action
-    prop = client.post("/api/actions/propose", json={"action": "backup.run_now"}).json()
+    prop = client.post("/api/actions/propose", json={"action": "backup.verify"}).json()
     pid = prop["id"]
 
     # 1. Unsigned request -> 403 Forbidden
     assert client.post(f"/api/actions/{pid}/approve", json={}).status_code == 403
 
     # 2. Signed by attacker keypair -> 403 Forbidden
-    msg = approval_signing_message(pid, "backup.run_now", {})
+    msg = approval_signing_message(pid, "backup.verify", {})
     bad_sig = attacker_priv.sign(msg).hex()
     r2 = client.post(
         f"/api/actions/{pid}/approve",

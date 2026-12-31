@@ -171,7 +171,7 @@ def test_two_requests_at_once_do_not_forget_a_check(
     engine.snapshot_path.write_text('{"backup": {"snapshots_count": 3}}', encoding="utf-8")
     _agent_answers(box, _queued(box), "failed", "damaged: x")
     read, answered = threading.Event(), threading.Event()
-    overlay, sync = engine._overlay_live_snapshot, engine.sync_verifications
+    overlay, sync = engine._overlay_live_snapshot, engine.sync_results
     other = threading.Thread(target=engine.get_state)
 
     def reading() -> bool:
@@ -188,7 +188,7 @@ def test_two_requests_at_once_do_not_forget_a_check(
             read.wait(0.5)  # it only gets that far without the lock
 
     monkeypatch.setattr(engine, "_overlay_live_snapshot", reading)
-    monkeypatch.setattr(engine, "sync_verifications", syncing)
+    monkeypatch.setattr(engine, "sync_results", syncing)
     shown = engine.get_state().backup.last_verify_status
     answered.set()
     other.join(10)
@@ -254,10 +254,11 @@ def test_resetting_the_sandbox_forgets_the_checks() -> None:
         ("Verifica se as copias estao boas", "backup.verify"),
         ("Check that my backups are good", "backup.verify"),
         ("Faz uma copia de seguranca agora", "backup.run_now"),
+        ("Liga as cópias automáticas", "backup.schedule"),
         ("Restaurar ultima copia", "backup.restore"),
     ],
 )
 def test_the_assistant_tells_checking_from_copying(message: str, action: str) -> None:
     body = {"message": message, "language": "pt", "prefer_ollama": False}
-    reply = TestClient(create_app()).post("/api/ai/chat", json=body).json()
+    reply = _sandbox().post("/api/ai/chat", json=body).json()
     assert (reply["proposal"]["action"], reply["proposal"]["status"]) == (action, "pending")
