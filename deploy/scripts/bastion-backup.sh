@@ -194,6 +194,7 @@ fi
 
 # The monitor writes to its database all the time. A new one may have none yet.
 if running bastion-uptime-kuma; then
+  # shellcheck disable=SC2016  # $1 is for the shell of the container
   if bounded "$APP_LIMIT" docker exec bastion-uptime-kuma \
     sh -c 'cd /app/data && rm -f kuma-backup.db &&
     { [ ! -f kuma.db ] || exec sqlite3 -cmd ".timeout 10000" kuma.db "$1"; }' \
