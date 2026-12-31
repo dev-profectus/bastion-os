@@ -42,7 +42,24 @@
         - bastion-agent.service
         - bastion-verify.service
         - bastion-verify.timer
+        # Off until the owner turns it on in the app, with a signature.
+        - bastion-backup.service
+        - bastion-backup.timer
       notify: Restart the core
+
+    # In this folder, an entry for the same place in /etc/fstab wins over it.
+    - name: Create the folder for the unit of the USB drive
+      ansible.builtin.file:
+        path: /usr/local/lib/systemd/system
+        state: directory
+        mode: "0755"
+
+    - name: Deploy the unit that mounts the USB drive
+      ansible.builtin.copy:
+        src: ../systemd/bastion-usb.mount
+        dest: '/usr/local/lib/systemd/system/media-bastion\x2dusb.mount'
+        mode: "0644"
+      register: usb_unit
 
     - name: Enable core appliance services
       ansible.builtin.systemd:
@@ -55,6 +72,12 @@
         - docker
         - bastion-agent
         - bastion-core
+
+    - name: Mount the USB drive whenever it is connected
+      ansible.builtin.command:
+        argv: [systemctl, enable, 'media-bastion\x2dusb.mount']
+      when: usb_unit is changed
+      failed_when: false  # /etc/fstab already says what goes there
 
     - name: Turn the weekly check of the backups on or off
       ansible.builtin.systemd:

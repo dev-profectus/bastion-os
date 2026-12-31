@@ -1,0 +1,13 @@
+# Installed as media-bastion\x2dusb.mount, the name that systemd needs for that folder.
+[Unit]
+Description=USB drive for the BastionOS backups
+
+[Mount]
+What=/dev/disk/by-label/bastion-usb
+Where=/media/bastion-usb
+Options=nosuid,nodev,noexec
+# A drive that was pulled out must not stay there as if it were still connected.
+LazyUnmount=true
+
+[Install]
+WantedBy=dev-disk-by\x2dlabel-bastion\x2dusb.device

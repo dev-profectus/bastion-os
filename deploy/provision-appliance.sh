@@ -87,6 +87,12 @@ cp "$REPO_DIR/deploy/systemd/bastion-core.service" /etc/systemd/system/bastion-c
 cp "$REPO_DIR/deploy/systemd/bastion-agent.service" /etc/systemd/system/bastion-agent.service
 cp "$REPO_DIR/deploy/systemd/bastion-verify.service" /etc/systemd/system/bastion-verify.service
 cp "$REPO_DIR/deploy/systemd/bastion-verify.timer" /etc/systemd/system/bastion-verify.timer
+# Off until the owner turns it on in the app, with a signature.
+cp "$REPO_DIR/deploy/systemd/bastion-backup.service" /etc/systemd/system/bastion-backup.service
+cp "$REPO_DIR/deploy/systemd/bastion-backup.timer" /etc/systemd/system/bastion-backup.timer
+# In this folder, an entry for the same place in /etc/fstab wins over it.
+USB_UNIT="$(systemd-escape --path --suffix=mount /media/bastion-usb)"
+install -D -m 0644 "$REPO_DIR/deploy/systemd/bastion-usb.mount" "/usr/local/lib/systemd/system/$USB_UNIT"
 
 mkdir -p /etc/systemd/resolved.conf.d
 printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/99-bastion.conf
@@ -103,6 +109,11 @@ if [[ "$WEEKLY_VERIFY" == "1" ]]; then
   systemctl enable --now bastion-verify.timer
 elif [[ "$WEEKLY_VERIFY" == "0" ]]; then
   systemctl disable --now bastion-verify.timer
+fi
+if ! systemctl enable "$USB_UNIT"; then
+  echo "  /etc/fstab already says what goes in /media/bastion-usb: left as it is"
+elif [[ -e /dev/disk/by-label/bastion-usb ]] && ! systemctl start "$USB_UNIT"; then
+  echo "  The USB drive could not be mounted. See: journalctl -u '$USB_UNIT'" >&2
 fi
 
 ufw default deny incoming >/dev/null || true
