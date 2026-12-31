@@ -34,7 +34,7 @@ flowchart LR
     CORE["bastion-core (FastAPI)\nUnprivileged · Zero docker.sock\nOllama Local Structured AI"]
     DB[("SQLite WAL\nHMAC-SHA256 Signed Queue\nSHA-256 Audit Chain")]
     AGENT["bastion-agent (systemd)\nVerifies HMAC · compose-guard\nAuto-Rollback · Restic · Telemetry"]
-    APPS["Certified Closed Catalog\nNextcloud + AdGuard Home\nVaultwarden + Uptime Kuma"]
+    APPS["Certified Closed Catalog\nNextcloud + AdGuard Home\nVaultwarden + Uptime Kuma + Syncthing"]
 
     APP <-->|"LAN · TLS 1.3 pinned to the box key"| CORE
     CORE <--> DB
@@ -54,7 +54,7 @@ flowchart LR
 - **Audit Chain Verification:** `GET /api/audit/verify` re-reads the whole chain from SQLite over a read-only connection and returns `{"valid", "entries_checked", "total_entries", "broken_at", "head_hash"}`, pinpointing the first edited or deleted entry. The desktop shows it under **Segurança → Verificar cadeia**. While the core runs it also notices its newest entries being removed or rewritten. The chain is unkeyed: what was cut before the core started, or a full rewrite followed by a restart, is not detectable from the database alone — record `head_hash` and `total_entries` off the box and compare.
 - **Audit Export:** `GET /api/audit/export?format=json|csv` (default `json`, `Cache-Control: no-store`) downloads the whole persisted chain for safekeeping off the box. JSON adds `valid`, `entries_checked` and `head_hash`; CSV is RFC 4180 with cells defused against spreadsheet formulas (a leading `'`), so keep the JSON copy when the hashes must be recomputed.
 - **Prometheus Metrics:** `GET /api/metrics` exposes read-only, zero-PII operational gauges (`bastion_audit_chain_valid`, `bastion_audit_entries_total`, running apps, pending approvals, paired devices, backup snapshots, CPU/RAM) in Prometheus text format (`Cache-Control: no-store`). From another computer it needs the certificate of the box, copied from `/var/lib/bastion/box_tls.crt`: `curl --cacert box_tls.crt --resolve bastion.local:8420:<address> https://bastion.local:8420/api/metrics`.
-- **Hardened Certified Stacks:** every container drops all capabilities and has a `pids_limit`, a `cpus: 1.0` limit, `noexec,nosuid` `tmpfs` mounts and rotated logs (3 × 10 MB); Nextcloud (`33:33`) and MariaDB (`999:999`) run as non-root users (with safe symlink-free data-directory ownership migration on upgrades from `1.1.0`) Vaultwarden (`10001:10001`) and Uptime Kuma (`10002:10002`) also have a read-only root, and only AdGuard Home re-adds `NET_BIND_SERVICE`. `provision-appliance.sh` installs pinned [`compose-guard`](https://github.com/dev-profectus/compose-guard) `1.10.0` on the appliance, `bastion-agent` surfaces gate availability via `compose_guard_available` in telemetry (warning explicitly if missing in `live` mode), and CI scores each stack (37 CIS/CWE rules; Vaultwarden and Uptime Kuma 100/100, the others 92/100) and boots it.
+- **Hardened Certified Stacks:** every container drops all capabilities and has a `pids_limit`, a `cpus: 1.0` limit, `noexec,nosuid` `tmpfs` mounts and rotated logs (3 × 10 MB); Nextcloud (`33:33`) and MariaDB (`999:999`) run as non-root users (with safe symlink-free data-directory ownership migration on upgrades from `1.1.0`) Vaultwarden (`10001:10001`), Uptime Kuma (`10002:10002`) and Syncthing (`10003:10003`) also have a read-only root, and only AdGuard Home re-adds `NET_BIND_SERVICE`. `provision-appliance.sh` installs pinned [`compose-guard`](https://github.com/dev-profectus/compose-guard) `1.10.0` on the appliance, `bastion-agent` surfaces gate availability via `compose_guard_available` in telemetry (warning explicitly if missing in `live` mode), and CI scores each stack (37 CIS/CWE rules; Vaultwarden, Uptime Kuma and Syncthing 100/100, the others 92/100) and boots it.
 - **Backups every night, to the place you chose:** `backup.schedule`, approved with a signature, turns a nightly `restic` backup on or off. It goes to the USB drive or to the disk of the box, whichever was signed for, and never to the other one instead. The app says when the last one failed and why, when it is more than 7 days old and when nobody turned them on. [How to prepare the drive](#5-back-up-every-night).
 - **Backups that are read back:** `backup.verify`, approved with a signature like any other action, runs `restic check` over the structure and a random 5% of the data, without writing to the repository. The app shows the result, its date and the last ten checks, warns when there is none or it failed, and the audit log keeps them. Root can also have it [run every week](#6-check-the-backups-every-week). A good result means that no problem was found in what was read, not that every file was.
 - **Diagnostics fit to share:** `GET /api/diagnostics?format=md|json` (default `md`) describes versions, services, the audit chain, backups and resources for whoever helps the owner. It is built from a closed list of numbers, dates and fixed words, so it has no names, addresses, paths, keys or codes, and the desktop saves it from **Segurança**. What it does and does not promise is in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#what-the-diagnostics-say).
@@ -143,6 +143,23 @@ The box can check its backups by itself, every Sunday at about 4:00. Nobody appr
 sudo systemctl enable --now bastion-verify.timer
 ```
 `BASTION_WEEKLY_VERIFY=1` does the same when the provisioner runs, and `0` turns it off. The app marks these checks as weekly. The check reads the last backup that was made, however old.
+
+### 7. Keep Folders in Sync
+[Syncthing](https://syncthing.net) keeps the same folders alike on your computers and phones, with a copy on the box. Install it in the setup or on the first page of the app. **Set a password right away:** until then its page asks for none. It only opens on the box itself, so go there from a computer with SSH access, and keep this window open:
+```bash
+ssh -L 8384:127.0.0.1:8384 <user>@bastion.local
+```
+Then open `http://localhost:8384` on the computer, set the user and the password under **Actions → Settings → GUI**, and add the other devices, each with Syncthing installed and by its device ID. Create the folders on the box inside `/var/syncthing`, such as `/var/syncthing/Photos`. They are in `/srv/bastion/apps/syncthing/data`, with the same names.
+
+- **It is not a backup.** A file deleted on one device disappears from all of them. The [nightly backup](#5-back-up-every-night) of the box keeps the folders, the configuration and the keys. It leaves out the index, which Syncthing makes again by itself. A file that disappears while the backup reads it can make that night count as incomplete; the earlier backups stay.
+- **The box calls the others.** Its sync port is not open to your network, so the other devices cannot start the connection. It finds them through the public servers of the Syncthing project, which see the device IDs and the addresses. When there is no direct way, the data goes through a public relay, always encrypted between the devices.
+- **To keep it at home,** give each device a fixed address in the page of the box, under **Edit → Advanced → Addresses**, such as `tcp://<address>:22000`. Then turn off **Global Discovery** and **Enable Relaying** under **Actions → Settings → Connections**. The reports of crashes to the project are on until you turn them off, in **Actions → Advanced → Options**.
+
+**Remove** in the app removes the container and keeps the folders. To delete them too, after removing it in the app:
+```bash
+sudo rm -r /srv/bastion/apps/syncthing/data
+sudo docker image rm syncthing/syncthing:2.2.0
+```
 
 To update an installed appliance, follow the steps at the end of [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 
