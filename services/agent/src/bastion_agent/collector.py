@@ -166,6 +166,13 @@ def collect_backup_status(state_dir: Path) -> dict[str, Any] | None:
         return None
 
 
+def automatic_backups(units: Path = Path("/etc/systemd/system")) -> bool | None:
+    """Whether the nightly timer is on, or None when this box does not have it."""
+    if not (units / "bastion-backup.timer").is_file():
+        return None
+    return (units / "timers.target.wants" / "bastion-backup.timer").is_symlink()
+
+
 def collect_host_snapshot(
     data_root: Path = Path("/"),
     *,
@@ -177,8 +184,8 @@ def collect_host_snapshot(
     docker_map = _collect_docker_states()
     resolved_apps = apps_root or Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
     resolved_state = state_dir or Path("/var/lib/bastion")
-    usb_dir = Path("/media/bastion-usb")
-    usb_connected = usb_dir.is_dir() and any(usb_dir.iterdir())
+    # A folder with something in it is still the disk of the box: only a mounted drive counts.
+    usb_connected = os.path.ismount("/media/bastion-usb")
 
     nc_running = docker_map.get("bastion-nextcloud", "stopped") == "running"
     ag_running = docker_map.get("bastion-adguard", "stopped") == "running"
@@ -190,6 +197,7 @@ def collect_host_snapshot(
         "collected_at": datetime.now(UTC).isoformat(),
         "compose_guard_available": find_compose_guard() is not None,
         "uptime_seconds": _read_linux_uptime_seconds(),
+        "automatic_backups": automatic_backups(),
         "hardware": {
             "profile": f"BastionOS Live ({platform.machine()} · Linux)",
             # Not measured yet: report unknown rather than a healthy-looking value.

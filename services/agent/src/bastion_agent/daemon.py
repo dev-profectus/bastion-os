@@ -39,9 +39,9 @@ def main() -> int:
     last_snap = 0.0
     while True:
         try:
-            executor.process_pending_jobs()
+            finished = executor.process_pending_jobs()
             now = time.monotonic()
-            if now - last_snap >= 15.0:
+            if finished or now - last_snap >= 15.0:
                 write_snapshot_atomic(snapshot_path)
                 last_snap = now
         except Exception as exc:

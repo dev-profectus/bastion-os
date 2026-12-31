@@ -51,6 +51,7 @@ ALLOWED_ACTIONS = {
     "backup.run_now",
     "backup.verify",
     "backup.change_target",
+    "backup.schedule",
     "backup.restore",
     "device.revoke",
     "system.factory_reset",
@@ -85,6 +86,17 @@ VERIFY_FAILURES = {
     5: "timeout: the check took too long and was stopped",
 }
 VERIFY_UNFINISHED = "error: the check could not be completed"
+BACKUP_SCRIPT = "/usr/local/sbin/bastion-backup.sh"
+BACKUP_FAILURES = {
+    3: "unplugged: the USB drive is not connected",
+    4: "full: there is no room for the backup",
+    5: "unreadable: the backups that are there do not open",
+    6: "app: the data of an app could not be copied whole",
+    7: "incomplete: some files could not be read",
+    8: "timeout: the backup took too long and was stopped",
+}
+BACKUP_UNFINISHED = "error: the backup could not be completed"
+BACKUP_TIMER = "bastion-backup.timer"
 
 
 def command_timeout(cmd: list[str]) -> int:
@@ -325,10 +337,27 @@ class BastionAgentExecutor:
             return f"Allowed {domain} in AdGuard Home"
 
         if action == "backup.run_now":
-            res = self._runner(["/usr/local/sbin/bastion-backup.sh"], None)
+            target = params.get("target")
+            if target not in ("usb", "local"):
+                raise RuntimeError(BACKUP_UNFINISHED)  # approved before it said where to
+            try:
+                res = self._runner([BACKUP_SCRIPT, target], None)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(BACKUP_FAILURES[8]) from None
+            except OSError:
+                raise RuntimeError(BACKUP_UNFINISHED) from None
             if res.returncode != 0:
-                raise RuntimeError(res.stderr or "Restic backup failed")
-            return "Encrypted Restic AES-256 backup completed"
+                # For root, in the journal: it can name files, so the queue does not get it.
+                logger.warning("%s: %s", BACKUP_SCRIPT, res.stderr.strip()[-2000:])
+                raise RuntimeError(BACKUP_FAILURES.get(res.returncode, BACKUP_UNFINISHED))
+            return "ok: the encrypted backup is complete"
+
+        if action == "backup.schedule":
+            enabled = params.get("enabled")
+            if not isinstance(enabled, bool):
+                raise RuntimeError("error: it does not say whether to turn them on or off")
+            self._turn_automatic_backups(on=enabled)
+            return f"ok: automatic backups are {'on' if enabled else 'off'}"
 
         if action == "backup.verify":
             try:
@@ -348,7 +377,20 @@ class BastionAgentExecutor:
                 raise RuntimeError(res.stderr or "Restic restore failed")
             return "Encrypted Restic snapshot restored and verified"
 
+        if action == "system.factory_reset":
+            # They were allowed by the owner who leaves, not by the next one.
+            self._turn_automatic_backups(on=False)
+            return "Factory reset acknowledged, with the automatic backups off"
+
         return f"Action {action} acknowledged by bastion-agent"
+
+    def _turn_automatic_backups(self, *, on: bool) -> None:
+        res = self._runner(
+            ["systemctl", "enable" if on else "disable", "--now", BACKUP_TIMER], None
+        )
+        if res.returncode != 0:
+            logger.warning("%s: %s", BACKUP_TIMER, res.stderr.strip()[-2000:])
+            raise RuntimeError("error: the automatic backups could not be changed")
 
     def _signature_for(self, row: dict[str, Any], status: str) -> str:
         return self._sign(

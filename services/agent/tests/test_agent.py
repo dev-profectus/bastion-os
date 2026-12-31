@@ -199,7 +199,7 @@ def test_agent_adguard_and_restic_actions(tmp_path: Path) -> None:
                 "action": "backup.run_now",
                 "tier": "yellow",
                 "status": "approved",
-                "params": {},
+                "params": {"target": "usb"},
             },
             {
                 "id": "job-rst",
@@ -245,7 +245,7 @@ def test_agent_adguard_and_restic_actions(tmp_path: Path) -> None:
     }
     assert ("POST", "/control/protection", {"enabled": False, "duration": 900_000}) in ag_calls
     assert ("POST", "/control/filtering/set_rules", {"rules": ["@@||banco.pt^"]}) in ag_calls
-    assert ["/usr/local/sbin/bastion-backup.sh"] in cmds
+    assert ["/usr/local/sbin/bastion-backup.sh", "usb"] in cmds
     assert ["/usr/local/sbin/bastion-restore.sh"] in cmds
 
 def test_agent_blocks_adguard_rule_injection_payloads(tmp_path: Path) -> None:
