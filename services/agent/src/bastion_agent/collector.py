@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bastion_agent import __version__
 from bastion_agent.executor import find_compose_guard
 
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
@@ -185,6 +186,7 @@ def collect_host_snapshot(
     uk_running = docker_map.get("bastion-uptime-kuma", "stopped") == "running"
 
     snap: dict[str, Any] = {
+        "agent_version": __version__,
         "collected_at": datetime.now(UTC).isoformat(),
         "compose_guard_available": find_compose_guard() is not None,
         "uptime_seconds": _read_linux_uptime_seconds(),

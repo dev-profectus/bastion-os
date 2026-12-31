@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from bastion_core import __version__
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
 from bastion_core.crypto import (
@@ -31,6 +32,7 @@ from bastion_core.crypto import (
     verify_ed25519,
     wizard_signing_message,
 )
+from bastion_core.diagnostics import AgentReport, Diagnostics, build
 from bastion_core.identity import BoxIdentity
 from bastion_core.models import (
     ActionProposal,
@@ -236,6 +238,7 @@ class BastionSimulator:
         self._pairing_key: bytes | None = None
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
         self._pair_failures: list[datetime] = []
+        self._agent_report = AgentReport()
         self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
         self._init_defaults()
         self._load_persisted_state()
@@ -478,6 +481,7 @@ class BastionSimulator:
 
     def _overlay_live_snapshot(self) -> bool:
         """Apply the agent snapshot; True only when it carried valid hardware readings."""
+        self._agent_report = AgentReport()
         if self.mode != "live" or not self.snapshot_path.is_file():
             return False
         try:
@@ -487,6 +491,7 @@ class BastionSimulator:
             return False
         if not isinstance(snap, dict):
             return False
+        self._agent_report = AgentReport.read(snap)
         received = False
         if isinstance(snap.get("hardware"), dict):
             try:
@@ -570,6 +575,13 @@ class BastionSimulator:
             pending_actions=pending,
             alerts=list(self.alerts),
         )
+
+    def diagnostics(self) -> Diagnostics:
+        with self._engine_lock:
+            state, agent = self.get_state(), self._agent_report
+        # Walking the whole chain takes a while: the rest of the box does not wait for it.
+        audit = self.audit.verify_persisted()
+        return build(core_version=__version__, state=state, audit=audit, agent=agent)
 
     def _proof(self, role: str, req: WizardPairRequest) -> str:
         if self._pairing_key is None:  # made once: it is slow on purpose

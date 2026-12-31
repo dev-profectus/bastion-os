@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from bastion_core import __version__
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
 from bastion_core.audit_export import json_entry, safe_details, to_csv
+from bastion_core.diagnostics import to_markdown
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.hosts import HostFilter
 from bastion_core.identity import SIGNATURE_HEADER, SignedResponses
@@ -365,6 +366,21 @@ def create_app(
                 "entries": [json_entry(row) for row in rows],
             },
             headers=headers,
+        )
+
+    @api.get("/api/diagnostics", dependencies=walking)
+    def get_diagnostics(
+        fmt: Literal["md", "json"] = Query(default="md", alias="format"),
+    ) -> Response:
+        """A report without secrets or personal data, to share when asking for help."""
+        report = engine.diagnostics()
+        headers = {
+            "Content-Disposition": f'attachment; filename="bastion-diagnostics.{fmt}"',
+        }
+        if fmt == "json":
+            return JSONResponse(report.model_dump(mode="json"), headers=headers)
+        return Response(
+            to_markdown(report), media_type="text/markdown; charset=utf-8", headers=headers
         )
 
     @api.post("/api/sandbox/fault", response_model=ApplianceState)
