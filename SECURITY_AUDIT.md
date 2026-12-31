@@ -255,6 +255,24 @@ is root turning on `bastion-verify.timer` on the box:
 It adds nothing to what a compromised core could already do: whoever has that secret can ask for any action of the catalogue, as
 [known limits](#known-limits) says.
 
+## The nightly backup
+
+`bastion-backup.timer` asks for one `backup.run_now` every night, also without a signature for each. This one the owner allows, in the app,
+because it is what most owners need and few of them use SSH. What was weighed:
+
+- **It is turned on by a signature.** `backup.schedule` is an action of the catalogue: a paired computer signs `{"enabled": true}` or
+  `{"enabled": false}`, and the audit log keeps it. The assistant can propose it, not approve it. The agent only accepts those two values, and
+  only turns that one timer on or off: the name of the unit is not a parameter.
+- **It can write, and it removes old backups.** That is why it is narrower than it could be: the place comes from the setup or from a
+  signed `backup.change_target`, there are only two, and the retention is written in the script. Nothing that the network says reaches it.
+- `bastion-backup.service` has the same limits as that of the weekly check. It queues nothing before the setup ends, without a place, or
+  while another backup waits or runs.
+- **A factory reset turns it off:** the next owner did not allow it.
+- What the app shows is what systemd says on the box, not what was asked for.
+- **The drive is mounted by its name,** with `nosuid`, `nodev` and `noexec`. Somebody who can plug a drive into the box can give it that
+  name, and then receives the next backup: encrypted, and without the key. The system also has to read its file system, as with any drive.
+  A repository that is a link is refused.
+
 ## What the diagnostics say
 
 `GET /api/diagnostics` is made to be sent to somebody else. It does not take the state of the box and remove what is secret. It is
@@ -293,9 +311,12 @@ other text, such as what the agent reports about the disks, becomes `unknown` or
 - `cap_drop: ALL` stops the `ping` of its image, which asks for `NET_RAW`. The capability was not given back: a device can be watched by a TCP
   port or a web page. CI checks that this is still so.
 - `no-new-privileges` stops the `sudo` that its image uses to start a DNS cache, so names are resolved without one.
-- The box does not make backups by itself. A weekly check that goes well says nothing about how old the last backup is; the app shows its date.
-- The agent does one thing at a time. While it checks the backups, for up to 55 minutes, other approved actions wait and the figures of
-  the box are not refreshed. A backup started by hand waits for the check, too.
+- A weekly check that goes well says nothing about how old the last backup is. The app shows its date, and warns after 7 days.
+- The app is the only place that says that a backup failed: the box does not send messages.
+- The room for a backup is checked before it starts, not while it runs. On the disk of the box, much new data at once can still fill it.
+- Whoever has root on the box, or steals it with the drive connected, has the backups too.
+- The agent does one thing at a time. While it makes a backup, for up to 6 hours, or checks them, for up to 55 minutes, other approved
+  actions wait and the figures of the box are not refreshed.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
 - The limits per minute are kept in memory and count addresses. They restart with the service.
 
@@ -303,7 +324,8 @@ other text, such as what the agent reports about the disks, becomes `unknown` or
 
 1. Update the checkout and run the provisioner again: it installs the new backup scripts and closes the applications folder.
 2. It restarts both services, so wait for a running backup to end first. Then run one backup, which closes the folder of the earlier dumps.
-   With a provisioner up to 1.10.0, restart `bastion-agent` by hand.
+   With a provisioner up to 1.10.0, restart `bastion-agent` by hand. Coming from 1.10.1 or earlier, check in the app where the backups go,
+   connect the USB drive (called `bastion-usb`, unless `/etc/fstab` mounts it) and turn the automatic backups on.
 3. Install the desktop app of the same version on every paired computer, after the box. From 1.9.0 on the box only speaks TLS: **an older
    app does not open it at all**, and a newer app does not open an older box. It says so, and sends nothing.
 4. A computer that has not confirmed its box since 1.7.0 asks for the factory code once. The provisioner prints it, and it is kept in

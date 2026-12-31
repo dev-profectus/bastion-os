@@ -48,14 +48,15 @@ flowchart LR
 - **Zero `docker.sock` in Web/AI Layer:** `bastion-core` runs as an unprivileged user (`ProtectSystem=strict`, `NoNewPrivileges=true`) and can only read `:ro` telemetry snapshots and enqueue HMAC-signed jobs.
 - **3-Tier Human-in-the-Loop AI:**
   - **Green (Deterministic):** Diagnostics & bounded auto-heal (max 3 retries / 15 min, zero LLM tokens).
-  - **Yellow (1-Click Human Approval):** Service toggles, Home Shield pause/allowlist, encrypted backups and their verification, updates with automatic rollback.
+  - **Yellow (1-Click Human Approval):** Service toggles, Home Shield pause/allowlist, encrypted backups, their nightly schedule and their verification, updates with automatic rollback.
   - **Red (Ed25519 Signed + Double Confirmation):** Staged backup restore (`/srv/bastion/restores/latest`), device revocation, backup target change, factory reset *(native OS Windows Hello / Touch ID prompt planned)*.
 - **Tamper-Evident Audit Log:** Every action, rejection, and blocked prompt-injection attempt is recorded in a SHA-256 hash-chained audit trail (`GET /api/audit`), whose `chain_valid` flag verifies directly against SQLite in read-only mode (matching `GET /api/audit/verify`).
 - **Audit Chain Verification:** `GET /api/audit/verify` re-reads the whole chain from SQLite over a read-only connection and returns `{"valid", "entries_checked", "total_entries", "broken_at", "head_hash"}`, pinpointing the first edited or deleted entry. The desktop shows it under **Segurança → Verificar cadeia**. While the core runs it also notices its newest entries being removed or rewritten. The chain is unkeyed: what was cut before the core started, or a full rewrite followed by a restart, is not detectable from the database alone — record `head_hash` and `total_entries` off the box and compare.
 - **Audit Export:** `GET /api/audit/export?format=json|csv` (default `json`, `Cache-Control: no-store`) downloads the whole persisted chain for safekeeping off the box. JSON adds `valid`, `entries_checked` and `head_hash`; CSV is RFC 4180 with cells defused against spreadsheet formulas (a leading `'`), so keep the JSON copy when the hashes must be recomputed.
 - **Prometheus Metrics:** `GET /api/metrics` exposes read-only, zero-PII operational gauges (`bastion_audit_chain_valid`, `bastion_audit_entries_total`, running apps, pending approvals, paired devices, backup snapshots, CPU/RAM) in Prometheus text format (`Cache-Control: no-store`). From another computer it needs the certificate of the box, copied from `/var/lib/bastion/box_tls.crt`: `curl --cacert box_tls.crt --resolve bastion.local:8420:<address> https://bastion.local:8420/api/metrics`.
 - **Hardened Certified Stacks:** every container drops all capabilities and has a `pids_limit`, a `cpus: 1.0` limit, `noexec,nosuid` `tmpfs` mounts and rotated logs (3 × 10 MB); Nextcloud (`33:33`) and MariaDB (`999:999`) run as non-root users (with safe symlink-free data-directory ownership migration on upgrades from `1.1.0`) Vaultwarden (`10001:10001`) and Uptime Kuma (`10002:10002`) also have a read-only root, and only AdGuard Home re-adds `NET_BIND_SERVICE`. `provision-appliance.sh` installs pinned [`compose-guard`](https://github.com/dev-profectus/compose-guard) `1.10.0` on the appliance, `bastion-agent` surfaces gate availability via `compose_guard_available` in telemetry (warning explicitly if missing in `live` mode), and CI scores each stack (37 CIS/CWE rules; Vaultwarden and Uptime Kuma 100/100, the others 92/100) and boots it.
-- **Backups that are read back:** `backup.verify`, approved with a signature like any other action, runs `restic check` over the structure and a random 5% of the data, without writing to the repository. The app shows the result, its date and the last ten checks, warns when there is none or it failed, and the audit log keeps them. Root can also have it [run every week](#5-check-the-backups-every-week). A good result means that no problem was found in what was read, not that every file was.
+- **Backups every night, to the place you chose:** `backup.schedule`, approved with a signature, turns a nightly `restic` backup on or off. It goes to the USB drive or to the disk of the box, whichever was signed for, and never to the other one instead. The app says when the last one failed and why, when it is more than 7 days old and when nobody turned them on. [How to prepare the drive](#5-back-up-every-night).
+- **Backups that are read back:** `backup.verify`, approved with a signature like any other action, runs `restic check` over the structure and a random 5% of the data, without writing to the repository. The app shows the result, its date and the last ten checks, warns when there is none or it failed, and the audit log keeps them. Root can also have it [run every week](#6-check-the-backups-every-week). A good result means that no problem was found in what was read, not that every file was.
 - **Diagnostics fit to share:** `GET /api/diagnostics?format=md|json` (default `md`) describes versions, services, the audit chain, backups and resources for whoever helps the owner. It is built from a closed list of numbers, dates and fixed words, so it has no names, addresses, paths, keys or codes, and the desktop saves it from **Segurança**. What it does and does not promise is in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#what-the-diagnostics-say).
 - **Encrypted LAN, no certificate warnings:** the desktop talks to a real box only over TLS 1.3, with the Ed25519 key it kept when it paired. No authority or internet is involved, and there is no fallback to plain HTTP, which remains only inside one computer, for the sandbox. Details in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#how-the-desktop-knows-its-box).
 - **Bounded LAN API:** requests are answered only when addressed to an IP address, a name without a dot or a `.local` name; to use a domain of your own, list it in `BASTION_ALLOWED_HOSTS` (comma-separated, in `/etc/bastion/core.env`). Bodies stop at 64 KiB, and each address gets 30 proposals or chats and 30 decisions a minute.
@@ -120,12 +121,27 @@ sudo docker image rm louislam/uptime-kuma:2.5.14-slim-rootless
 ```
 A backup made while it runs has the database as `data/kuma-backup.db`. If the restored folder has no `kuma.db`, rename it to that, with the monitor stopped.
 
-### 5. Check the Backups Every Week
+### 5. Back Up Every Night
+A backup on a separate drive survives the disk of the box. Name the drive `bastion-usb` and the box mounts it whenever it is connected. In Windows, format it as exFAT and rename it. On the box, this **erases** the partition that you give it, so look at the list first:
+```bash
+lsblk -o NAME,SIZE,LABEL,MODEL
+sudo mkfs.ext4 -L bastion-usb /dev/sdX1
+```
+FAT32 does not work: it changes the name to capitals. If `/etc/fstab` already mounts something in `/media/bastion-usb`, the box leaves it as it is.
+
+Then, in the app, choose the place under **Cópias de Segurança Encriptadas** and press **Ligar Cópias Automáticas**. Each change asks for your confirmation. The box makes a backup at about 2:00, or within an hour of being turned on if it was off at that time, and keeps the last 7 days, 4 weeks and 6 months.
+
+- Without the drive there is no backup that night, and the app says so. It does not use the disk of the box instead.
+- The disk of the box is good for a deleted file, not for a broken disk, a theft or a fire. Neither is a drive that is always connected good for the last two.
+- The key of the backups is `/etc/bastion/restic.key`. **Keep a copy of it outside the box: without it nobody opens them.**
+- By hand, on the box: `sudo bastion-backup.sh usb` or `sudo bastion-backup.sh local`.
+
+### 6. Check the Backups Every Week
 The box can check its backups by itself, every Sunday at about 4:00. Nobody approves each of those checks, so only root can turn it on, on the box:
 ```bash
 sudo systemctl enable --now bastion-verify.timer
 ```
-`BASTION_WEEKLY_VERIFY=1` does the same when the provisioner runs, and `0` turns it off. The app marks these checks as weekly. The box does not make backups by itself: the check reads the last one that was made, however old.
+`BASTION_WEEKLY_VERIFY=1` does the same when the provisioner runs, and `0` turns it off. The app marks these checks as weekly. The check reads the last backup that was made, however old.
 
 To update an installed appliance, follow the steps at the end of [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).
 

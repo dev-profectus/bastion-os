@@ -4,18 +4,34 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
-Update the box before the desktop app, and run the provisioner again: the backup script changed, and there are two new systemd units.
+Update the box before the desktop app, and run the provisioner again: the backup scripts changed, and there are new systemd units.
+
+**Look at the backups after updating.** They now only go to the place that was chosen in the setup. If that was the USB drive and it was not connected, the box had been copying to its own disk without saying so: from now on it makes no backup, and says why. If it was the cloud, which never existed, the app asks for another place.
 
 ### Added
+- **Backups every night**, off until the owner turns them on in the app: `backup.schedule`, a new action that takes a signature like any other. The box then backs up at about 2:00 to the place that was chosen, or when it is next on. What stands for the signature of each night is in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#the-nightly-backup).
+- **The USB drive is mounted by the box** when it is called `bastion-usb`. Nothing did that before, so the drive had to be mounted by hand after each start. [How to prepare it](README.md#5-back-up-every-night).
+- **Backups that fail say so:** the app shows why the last one failed (drive not connected, no room, an app that could not be copied, and so on), and warns when the last good one is more than 7 days old. How each one ended goes to the audit log, once. The first start after the update adds those of earlier backups.
 - **Service monitor:** Uptime Kuma 2.5.14 joins the certified catalogue, off unless it is chosen in the setup or installed in the app. It scores 100/100 on `compose-guard` 1.10.0: the rootless image with its own user, read-only, no capabilities, limited resources, no `docker.sock`. It only answers on the box itself, at `127.0.0.1:8084`; [`README.md`](README.md#4-use-the-service-monitor) explains how to create its account, which goes to whoever opens it first, and what it cannot do: without capabilities its "Ping" monitors fail.
 - **Checks of the backups that are hard to miss:** the app warns when the backups were never checked, when the last check was not completed and when it found damage, and lists the last ten checks.
 - **Weekly check of the backups**, off until root turns it on: `bastion-verify.timer` asks for the same `backup.verify` every Sunday at about 4:00. No computer signs for these checks. What that means is in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#the-weekly-check-of-the-backups).
 - **Diagnostics to share:** `GET /api/diagnostics?format=md|json`, with two buttons under **Segurança**, says which versions, services, backups and resources the box has. It is built from a closed list of numbers, dates and fixed words, so names, addresses, keys and codes have no way into it.
 
 ### Fixed
+- **P1:** the setup offered an encrypted cloud that did not exist. Whoever chose it got backups on the USB drive or on the disk of the box, and an Emergency Kit that said "cloud". The setup now offers the USB drive and the disk of the box, and says what the second is not good for.
+- **P2:** the place of the backups, which takes a red approval, was ignored: the script used a USB drive if there was something in its folder, and the disk of the box if not. The place is now part of what is signed for each backup.
+- **P2:** a backup that failed still showed as "healthy", with the date of the one before.
+- **P2:** a backup that was cut short left a lock that stopped the removal of old backups, or every later backup, until somebody ran `restic unlock`.
+- **P2:** a backup could fill the disk of the box. It now needs room for the data and 2 GiB more before it starts.
+- **P2:** a running Nextcloud without its database, or without the password for it, was backed up as if it were whole. It is now a failed backup. With Nextcloud stopped, the files of its database go in too, instead of only the last copy.
+- **P3:** a restore used the USB drive when there was one, even if the last backup had gone to the disk of the box.
+- **P3:** any user of the box could read the password of the Nextcloud database in the list of processes during a backup.
 - **P2:** installing an app gave up after 180 seconds, with the image still downloading, so the first installation failed on a slow connection. It now has the 30 minutes that an update has.
 
 ### Changed
+- Six monthly backups are kept, besides the last 7 days and 4 weeks. The older ones are still removed.
+- `backup.run_now` is refused until there is a place for it. `bastion-backup.sh` takes that place as an argument; without one, it goes where the last backup went.
+- An app that is left open asks the box for news every minute.
 - `bastion-backup.sh` asks a running monitor for a whole copy of its database, as it does with the vault. If the copy fails, so does the backup.
 - "Your box needs your attention" also appears when the last check of the backups was not completed.
 - CI checks the certified stacks with the `compose-guard` 1.10.0 GitHub Action, pinned by commit, and the provisioner installs the same version. The rules and the scores are those of 1.9.1.
