@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess  # nosec B404
 from pathlib import Path
 
@@ -100,6 +101,33 @@ def test_a_backup_that_hangs_or_is_not_installed_fails_cleanly(
     status, message = _job(tmp_path, runner, "backup.run_now", {"target": "usb"})
     assert (status, message.split(":")[0]) == ("failed", reason)
     assert BACKUP_SCRIPT not in message
+
+
+def test_a_result_that_cannot_be_written_is_written_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job was "running" until the agent restarted, and no other backup was scheduled."""
+    job = {"id": "job-1", "action": "backup.run_now", "tier": "yellow", "status": "approved"}
+    _seed_queue_db(tmp_path / "core.db", SECRET, [{**job, "params": {"target": "usb"}}])
+    runner = Runner()
+    agent = BastionAgentExecutor(
+        db_path=tmp_path / "core.db", apps_root=tmp_path, agent_secret=SECRET, runner=runner
+    )
+    real = agent._update_row
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(agent, "_update_row", full)
+    for _ in range(2):
+        with pytest.raises(sqlite3.OperationalError):
+            agent.process_pending_jobs()
+    monkeypatch.setattr(agent, "_update_row", real)
+
+    [(job_id, status, message)] = agent.process_pending_jobs()
+    assert (job_id, status, message.split(":")[0]) == ("job-1", "executed", "ok")
+    assert len(runner.commands) == 1  # it is the result that is repeated, not the backup
+    assert agent.process_pending_jobs() == []
 
 
 @pytest.mark.parametrize("enabled, verb", [(True, "enable"), (False, "disable")])

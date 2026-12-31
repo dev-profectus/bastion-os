@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import http.client
@@ -9,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -111,15 +113,23 @@ def command_timeout(cmd: list[str]) -> int:
 
 
 def default_runner(cmd: list[str], cwd: Path | None = None) -> CommandResult:
-    proc = subprocess.run(
+    with subprocess.Popen(
         cmd,
         cwd=str(cwd) if cwd else None,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=command_timeout(cmd),
-        check=False,
-    )
-    return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+        start_new_session=True,
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=command_timeout(cmd))
+        except BaseException:
+            # With all that it started: what is left of a script would keep its lock, and the next
+            # backups would wait for it.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            raise
+    return CommandResult(returncode=proc.returncode, stdout=stdout, stderr=stderr)
 
 
 def default_adguard_client(
@@ -183,6 +193,9 @@ class BastionAgentExecutor:
         self._runner = runner
         self._adguard = adguard_client
         self._health_checker = health_checker or self._default_health_check
+        # How a job ended, until the queue takes it. Lost, it would be "running" for good, and no
+        # other backup or check would be scheduled.
+        self._ended: tuple[dict[str, Any], str, str] | None = None
 
     def _sign(
         self,
@@ -448,7 +461,16 @@ class BastionAgentExecutor:
         )
         conn.commit()
 
+    def _save_ended(self, conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+        if self._ended is None:
+            return []
+        row, status, message = self._ended
+        self._update_row(conn, row, new_status=status, message=message)
+        self._ended = None
+        return [(str(row["id"]), status, message)]
+
     def process_pending_jobs(self) -> list[tuple[str, str, str]]:
+        """Run what is approved. An error of the database is raised, and the next call goes on."""
         if not self.db_path.is_file():
             return []
 
@@ -456,6 +478,7 @@ class BastionAgentExecutor:
         conn.row_factory = sqlite3.Row
         results: list[tuple[str, str, str]] = []
         try:
+            results += self._save_ended(conn)
             rows = conn.execute(
                 "SELECT * FROM action_queue WHERE status = 'approved' ORDER BY created_at ASC"
             ).fetchall()
@@ -487,12 +510,11 @@ class BastionAgentExecutor:
                 params = _params(row) or {}
                 try:
                     msg = self._execute_verified_action(str(row["action"]), params)
-                    self._update_row(conn, row, new_status="executed", message=msg)
-                    results.append((job_id, "executed", msg))
+                    self._ended = (row, "executed", msg)
                 except Exception as exc:
-                    msg = str(exc)
-                    self._update_row(conn, row, new_status="failed", message=msg)
-                    results.append((job_id, "failed", msg))
+                    # Text that the database always takes, or it would be retried for ever.
+                    self._ended = (row, "failed", str(exc).encode(errors="replace").decode())
+                results += self._save_ended(conn)
         finally:
             conn.close()
         return results

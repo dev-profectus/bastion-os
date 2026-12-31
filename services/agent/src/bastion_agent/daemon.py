@@ -38,8 +38,12 @@ def main() -> int:
         print(f"bastion-agent recovery error: {exc}", file=sys.stderr, flush=True)
     last_snap = 0.0
     while True:
+        finished: list[tuple[str, str, str]] = []
         try:
             finished = executor.process_pending_jobs()
+        except Exception as exc:
+            print(f"bastion-agent queue error: {exc}", file=sys.stderr, flush=True)
+        try:
             now = time.monotonic()
             if finished or now - last_snap >= 15.0:
                 write_snapshot_atomic(snapshot_path)
