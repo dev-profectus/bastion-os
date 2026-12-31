@@ -15,6 +15,8 @@ export interface DiskHealth {
   model: string;
   size_gb: number;
   used_gb: number;
+  /** What the apps can still write. Boxes up to 1.11.0 do not say. */
+  free_gb?: number | null;
   temp_c: number | null;
   smart_status: string;
 }
@@ -114,6 +116,16 @@ export interface PairedDevice {
   paired_at: string;
 }
 
+export interface Alert {
+  severity: string;
+  /** Boxes up to 1.11.0 only have the sentences, which this app does not show. */
+  code?: string;
+  service?: string | null;
+  value?: number | null;
+  pt: string;
+  en: string;
+}
+
 export interface ApplianceState {
   version: string;
   mode: string;
@@ -133,7 +145,7 @@ export interface ApplianceState {
   apps: Record<string, AppRuntimeState>;
   backup: BackupState;
   pending_actions: ActionProposal[];
-  alerts: Array<{ severity: string; pt: string; en: string }>;
+  alerts: Alert[];
 }
 
 export interface ChatResponse {

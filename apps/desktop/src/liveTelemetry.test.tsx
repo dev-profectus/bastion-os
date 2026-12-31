@@ -126,6 +126,57 @@ test("the first snapshot replaces the dashes with measured values", async () => 
   expect(screen.queryByText(/À espera do primeiro relatório/)).toBeNull();
 });
 
+const raised = (code: string, severity: string, value: number | null = null) => ({
+  code,
+  severity,
+  service: null,
+  value,
+  pt: "",
+  en: "",
+});
+
+test("an alert changes the headline and shows below what waits for an approval", async () => {
+  const pending = {
+    id: "act-1",
+    action: "app.restart",
+    tier: "yellow" as const,
+    status: "pending" as const,
+    params: { app_id: "nextcloud" },
+    source: "ui",
+    title_pt: "",
+    title_en: "",
+    reason_pt: "",
+    reason_en: "",
+    created_at: "2026-01-02T03:04:05Z",
+    resolved_at: null,
+    result_message: null,
+  };
+  const disk = { slot: "", model: "", size_gb: 100, used_gb: 90, temp_c: null, smart_status: "" };
+  current = {
+    ...liveState,
+    hardware: { ...liveState.hardware, disks: [{ ...disk, free_gb: 5 }] },
+    pending_actions: [pending],
+    alerts: [raised("disk_full", "warning", 94.7)],
+  };
+  stubApi();
+  render(<App />);
+  expect(await screen.findByText("A tua caixa precisa de atenção")).toBeTruthy();
+  const panel = screen.getByRole("status", { name: "Avisos da Caixa" });
+  expect(panel.textContent).toContain("O disco está a 95%");
+  // The same figure as in the card of the hardware.
+  expect(screen.getByText(/90\/100 GB \(95%\)/)).toBeTruthy();
+  const approve = screen.getByRole("button", { name: "Confirmar (1 Clique)" });
+  expect(approve.compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("something only to know leaves the headline as it is", async () => {
+  current = { ...liveState, alerts: [raised("verify_never", "info")] };
+  stubApi();
+  render(<App />);
+  expect(await screen.findByText(/nunca foram verificadas/)).toBeTruthy();
+  expect(screen.getByText("Tudo a funcionar sem problemas")).toBeTruthy();
+});
+
 test("sandbox mode keeps its simulated figures and demo folders", async () => {
   current = {
     ...liveState,
