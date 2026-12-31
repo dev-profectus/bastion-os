@@ -915,7 +915,11 @@ export default function App() {
             </div>
 
             {/* Below the approvals: what comes and goes here must not move them under the mouse. */}
-            <AlertsPanel t={t} alerts={state.alerts} />
+            <AlertsPanel
+              t={t}
+              alerts={state.alerts}
+              onRestart={(app_id) => void propose("app.restart", { app_id })}
+            />
 
             {/* Certified Apps */}
             <div className="grid md:grid-cols-2 gap-5">

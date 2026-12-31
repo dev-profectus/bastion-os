@@ -169,6 +169,19 @@ test("an alert changes the headline and shows below what waits for an approval",
   expect(approve.compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
+test("restarting from an alert only proposes it, and the owner still has to approve", async () => {
+  current = { ...liveState, alerts: [{ ...raised("service_down", "critical"), service: "adguard" }] };
+  stubApi();
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Reiniciar: Escudo da Rede" }));
+  await waitFor(() => {
+    const sent = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(sent.map(([url, init]) => [String(url).split("/api/")[1], JSON.parse(String(init?.body))])).toEqual([
+      ["actions/propose", expect.objectContaining({ action: "app.restart", params: { app_id: "adguard" } })],
+    ]);
+  });
+});
+
 test("something only to know leaves the headline as it is", async () => {
   current = { ...liveState, alerts: [raised("verify_never", "info")] };
   stubApi();

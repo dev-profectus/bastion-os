@@ -1,10 +1,14 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { AlertsPanel, alertText, isPressing } from "./AlertsPanel";
 import { copy } from "./i18n";
 import type { Alert } from "./types";
 
-afterEach(cleanup);
+const onRestart = vi.fn();
+afterEach(() => {
+  cleanup();
+  onRestart.mockClear();
+});
 
 const alert = (over: Partial<Alert>): Alert => ({
   code: "disk_full",
@@ -19,17 +23,17 @@ const alert = (over: Partial<Alert>): Alert => ({
 const panel = () => screen.queryByRole("region", { name: "Avisos da Caixa" });
 
 test("a box with nothing wrong has no panel", () => {
-  const { container } = render(<AlertsPanel t={copy.pt} alerts={[]} />);
+  const { container } = render(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={[]} />);
   expect(panel()).toBeNull();
   expect(container.textContent).toBe("");
 });
 
 test("a screen reader hears of a new alert, and not of each figure that moves", () => {
-  const { rerender } = render(<AlertsPanel t={copy.pt} alerts={[]} />);
+  const { rerender } = render(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={[]} />);
   // It has to be there before, or the first alert is not announced.
   const spoken = screen.getByRole("status");
   const show = (...alerts: Alert[]) => {
-    rerender(<AlertsPanel t={copy.pt} alerts={alerts} />);
+    rerender(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={alerts} />);
     expect(screen.getByRole("status")).toBe(spoken);
     return spoken.firstChild;
   };
@@ -52,7 +56,7 @@ test.each([
   ["en", "constructor", "Attention:"],
   ["en", "__proto__", "Attention:"],
 ] as const)("how serious it is does not depend on the colour: %s %s", (lang, severity, word) => {
-  render(<AlertsPanel t={copy[lang]} alerts={[alert({ severity, value: 90 })]} />);
+  render(<AlertsPanel onRestart={onRestart} t={copy[lang]} alerts={[alert({ severity, value: 90 })]} />);
   const [row] = screen.getAllByRole("listitem");
   expect(row.textContent?.startsWith(`${word} `)).toBe(true);
   expect(row.className).toMatch(/ border-\w+-\d+\/?\d* text-\w+-\d+$/);
@@ -94,6 +98,7 @@ test.each<[Partial<Alert>, RegExp, RegExp]>([
 test("the panel keeps the order of the box and shows none of its text", () => {
   render(
     <AlertsPanel
+      onRestart={onRestart}
       t={copy.pt}
       alerts={[
         alert({ code: "verify_damaged", severity: "critical" }),
@@ -115,4 +120,25 @@ test("the panel keeps the order of the box and shows none of its text", () => {
   expect(rows[3].className).toBe(rows[1].className);
   expect(isPressing(alert({ severity: "apocalyptic" }))).toBe(true);
   expect(isPressing(alert({ severity: "info" }))).toBe(false);
+});
+
+test("the owner can do what the alert says, for any of the apps", () => {
+  // The files and the shield have no other button for it.
+  const apps = ["nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing"];
+  const down = apps.map((service) => alert({ code: "service_down", severity: "critical", service }));
+  render(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={down} />);
+  screen.getAllByRole("button", { name: /^Reiniciar: ./ }).forEach((button) => fireEvent.click(button));
+  expect(onRestart.mock.calls).toEqual(apps.map((service) => [service]));
+});
+
+test("there is nothing to press for an app that is not known, or for another alert", () => {
+  const odd = ["toString", "../nextcloud", null].map((service) => alert({ code: "service_down", service }));
+  render(
+    <AlertsPanel
+      onRestart={onRestart}
+      t={copy.pt}
+      alerts={[...odd, alert({ value: 90, service: "nextcloud" })]}
+    />
+  );
+  expect(screen.queryByRole("button")).toBeNull();
 });
