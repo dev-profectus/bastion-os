@@ -95,7 +95,7 @@ def _read_linux_uptime_seconds() -> int | None:
 def _collect_docker_states() -> dict[str, str] | None:
     """The state of each container there is, or None when Docker does not say."""
     if not shutil.which("docker"):
-        return {}
+        return None
     try:
         proc = subprocess.run(
             ["docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}|{{.Status}}"],
@@ -229,6 +229,22 @@ def collect_backup_status(state_dir: Path) -> dict[str, Any] | None:
     """What the backup script says of the last backup, and nothing else that is in that file."""
     said = _read_state(state_dir / "backup-status.json") or {}
     return {name: said[name] for name in BACKUP_REPORT if name in said} or None
+
+
+def last_seen(snapshot_path: Path) -> dict[str, Any]:
+    """Which apps were on in the snapshot that a previous agent left, as `before` takes it.
+
+    Without this, an agent that starts while Docker is down takes all of them for turned off.
+    """
+    apps = (_read_state(snapshot_path) or {}).get("apps")
+    apps = apps if isinstance(apps, dict) else {}
+    return {
+        "apps": {
+            app_id: {"enabled": isinstance(app, dict) and app.get("enabled") is True}
+            for app_id in CERTIFIED_TEMPLATES
+            for app in [apps.get(app_id)]
+        }
+    }
 
 
 def automatic_backups(units: Path = Path("/etc/systemd/system")) -> bool | None:

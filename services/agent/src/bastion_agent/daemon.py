@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from bastion_agent.collector import write_snapshot_atomic
+from bastion_agent.collector import last_seen, write_snapshot_atomic
 from bastion_agent.executor import BastionAgentExecutor
 
 
@@ -37,7 +37,7 @@ def main() -> int:
     except Exception as exc:
         print(f"bastion-agent recovery error: {exc}", file=sys.stderr, flush=True)
     last_snap = 0.0
-    snap = None
+    snap = last_seen(snapshot_path)
     while True:
         finished: list[tuple[str, str, str]] = []
         try:

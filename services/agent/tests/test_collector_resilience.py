@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from bastion_agent import collector
+from bastion_agent import collector, daemon
 
 
 @pytest.mark.parametrize(
@@ -219,3 +219,64 @@ def test_only_what_the_backup_script_writes_is_published(tmp_path: Path) -> None
     text = json.dumps({**report, "restic_password": "canary"})
     (tmp_path / "backup-status.json").write_text(text, encoding="utf-8")
     assert _published(tmp_path)["backup"] == report
+
+
+def _agent_starts(monkeypatch: pytest.MonkeyPatch, folder: Path) -> dict[str, tuple[bool, str]]:
+    """One turn of the loop of a new process, and what it then says of the apps."""
+
+    class Stop(BaseException):
+        pass
+
+    def stop(_seconds: float) -> None:
+        raise Stop
+
+    monkeypatch.setenv("BASTION_DB_PATH", str(folder / "core.db"))
+    monkeypatch.setenv("BASTION_SNAPSHOT_PATH", str(folder / "snapshot.json"))
+    monkeypatch.setenv("BASTION_APPS_ROOT", str(folder / "apps"))
+    monkeypatch.setenv("BASTION_AGENT_SECRET", "test-only")
+    monkeypatch.setattr(daemon.time, "sleep", stop)
+    with pytest.raises(Stop):
+        daemon.main()
+    snap = json.loads((folder / "snapshot.json").read_text(encoding="utf-8"))
+    return {name: (app["enabled"], app["status"]) for name, app in snap["apps"].items()}
+
+
+@pytest.mark.parametrize("docker", ["down", "missing"])
+def test_an_agent_that_starts_without_docker_remembers_what_was_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, docker: str
+) -> None:
+    # A box that starts again with Docker broken, by a full disk for instance: nothing works.
+    _docker_says(monkeypatch, "bastion-vaultwarden|running|Up 3 hours (healthy)")
+    assert _agent_starts(monkeypatch, tmp_path)["vaultwarden"] == (True, "running")
+
+    _docker_says(monkeypatch, code=1)
+    if docker == "missing":
+        monkeypatch.setattr(collector.shutil, "which", lambda _name: None)
+    for _ in range(2):
+        apps = _agent_starts(monkeypatch, tmp_path)
+        assert (apps["vaultwarden"], apps["adguard"]) == ((True, "unhealthy"), (False, "stopped"))
+
+    _docker_says(monkeypatch)  # it is back, and the owner had turned the vault off
+    assert _agent_starts(monkeypatch, tmp_path)["vaultwarden"] == (False, "stopped")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[]",
+        '{"apps": []}',
+        '{"apps": {"vaultwarden": []}}',
+        '{"apps": {"vaultwarden": {"enabled": "yes"}}, "cpu_times": "x"}',
+        '{"apps": {"../../etc": {"enabled": true}}}',
+        "[" * 10_000,
+    ],
+)
+def test_the_last_snapshot_is_not_trusted_for_anything_else(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str
+) -> None:
+    (tmp_path / "snapshot.json").write_text(text, encoding="utf-8")
+    _docker_says(monkeypatch, code=1)
+    apps = _agent_starts(monkeypatch, tmp_path)
+    assert set(apps) == set(collector.CERTIFIED_TEMPLATES)
+    assert set(apps.values()) == {(False, "stopped")}
