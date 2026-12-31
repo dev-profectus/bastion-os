@@ -126,7 +126,7 @@ def test_the_catalogue_the_template_and_the_telemetry_agree(tmp_path: Path, app_
     apps = collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
     assert apps[app_id]["version"] == manifest["version"]
     # Nothing is offered that the agent has no stack for.
-    assert set(apps) == {p.stem for p in CATALOG.glob("*.json")} <= set(CERTIFIED_TEMPLATES)
+    assert {p.stem for p in CATALOG.glob("*.json")} <= set(CERTIFIED_TEMPLATES) == set(apps)
 
 
 def test_the_box_gets_the_compose_guard_that_ci_checks_the_stacks_with() -> None:

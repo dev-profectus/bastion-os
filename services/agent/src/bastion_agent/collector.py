@@ -191,6 +191,7 @@ def collect_host_snapshot(
     ag_running = docker_map.get("bastion-adguard", "stopped") == "running"
     vw_running = docker_map.get("bastion-vaultwarden", "stopped") == "running"
     uk_running = docker_map.get("bastion-uptime-kuma", "stopped") == "running"
+    st_running = docker_map.get("bastion-syncthing", "stopped") == "running"
 
     snap: dict[str, Any] = {
         "agent_version": __version__,
@@ -257,6 +258,16 @@ def collect_host_snapshot(
                 "enabled": uk_running,
                 "status": "running" if uk_running else "stopped",
                 "version": "2.5.14",
+                "ram_mb": 0,
+                "auto_heal_attempts": 0,
+                "needs_attention": False,
+                "extra": {},
+            },
+            "syncthing": {
+                "id": "syncthing",
+                "enabled": st_running,
+                "status": "running" if st_running else "stopped",
+                "version": "2.2.0",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
                 "needs_attention": False,
