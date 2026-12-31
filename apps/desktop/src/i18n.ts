@@ -53,7 +53,7 @@ export const copy: Record<Language, Record<string, string>> = {
     monitorTitle: "Monitor de Serviços",
     monitorDesc: "Avisa-te quando um site ou um equipamento da casa deixa de responder.",
     monitorHint:
-      "Cria já a conta: fica com ela quem abrir primeiro a página do monitor, que só abre na própria caixa. Ao parar e remover, os dados e o programa ficam guardados na caixa. O guia do Bastion explica como lá chegar deste computador e como os apagar.",
+      "Cria já a conta: fica com ela quem abrir primeiro a página do monitor, que só abre na própria caixa. Ao parar e remover, os dados e o programa ficam guardados na caixa. O guia do Bastion explica como lá chegar deste computador, o que o monitor não consegue vigiar e como apagar tudo.",
     monitorEnable: "Instalar",
     monitorDisable: "Parar e Remover",
     monitorMissing: "Esta caixa ainda não tem o monitor: atualiza-a primeiro.",
@@ -201,7 +201,7 @@ export const copy: Record<Language, Record<string, string>> = {
     monitorTitle: "Service Monitor",
     monitorDesc: "Tells you when a website or a device at home stops answering.",
     monitorHint:
-      "Create the account right away: it goes to whoever opens the monitor's page first, which only opens on the box itself. Stop and Remove keeps the data and the program on the box. The Bastion guide explains how to reach it from this computer and how to delete them.",
+      "Create the account right away: it goes to whoever opens the monitor's page first, which only opens on the box itself. Stop and Remove keeps the data and the program on the box. The Bastion guide explains how to reach it from this computer, what the monitor cannot watch and how to delete everything.",
     monitorEnable: "Install",
     monitorDisable: "Stop and Remove",
     monitorMissing: "This box does not have the monitor yet: update it first.",

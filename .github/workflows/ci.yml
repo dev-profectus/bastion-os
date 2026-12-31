@@ -224,11 +224,8 @@ jobs:
           test "$(docker exec bastion-uptime-kuma id -u)" = 10002
           if docker exec bastion-uptime-kuma touch /app/written; then exit 1; fi
           docker exec bastion-uptime-kuma touch /app/data/written
-          if docker exec bastion-uptime-kuma ping -c 1 -W 5 127.0.0.1; then
-            echo "::notice title=Uptime Kuma::ping works without capabilities"
-          else
-            echo "::warning title=Uptime Kuma::ping does not work without capabilities"
-          fi
+          # Its ping asks for a capability that the stack drops. The README says so: if this changes, so does it.
+          if docker exec bastion-uptime-kuma ping -c 1 -W 5 127.0.0.1; then exit 1; fi
 
           # The command of bastion-backup.sh, while the monitor writes to its database.
           docker exec bastion-uptime-kuma sh -c 'cd /app/data && rm -f kuma-backup.db &&
