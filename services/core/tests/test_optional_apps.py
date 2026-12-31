@@ -41,11 +41,34 @@ def test_the_app_is_off_unless_it_is_chosen(app_id: str) -> None:
     ],
 )
 def test_the_assistant_knows_the_apps_by_name(message: str, app_id: str, name: str) -> None:
+    app = create_app()
+    app.state.engine.apps["syncthing"].enabled = True
     body = {"message": message, "language": "pt", "prefer_ollama": False}
-    reply = TestClient(create_app()).post("/api/ai/chat", json=body).json()
+    reply = TestClient(app).post("/api/ai/chat", json=body).json()
     proposal = reply["proposal"]
     assert (proposal["action"], proposal["params"]) == ("app.restart", {"app_id": app_id})
     assert name in reply["reply"]
+
+
+@pytest.mark.parametrize(
+    "message, app_id",
+    [
+        ("As fotos nao sincronizam, podes reiniciar?", "nextcloud"),
+        ("Restart the photo sync", "nextcloud"),
+        ("Reiniciar o Syncthing", "syncthing"),  # by its name there is no doubt
+    ],
+)
+def test_the_assistant_does_not_restart_an_app_that_is_not_there(message: str, app_id: str) -> None:
+    body = {"message": message, "prefer_ollama": False}
+    proposal = TestClient(create_app()).post("/api/ai/chat", json=body).json()["proposal"]
+    assert (proposal["action"], proposal["params"]) == ("app.restart", {"app_id": app_id})
+
+
+@pytest.mark.parametrize("message", ["Reinicia a Nextcloud", "reinicia os ficheiros, por favor"])
+def test_the_assistant_understands_an_order_too(message: str) -> None:
+    body = {"message": message, "prefer_ollama": False}
+    proposal = TestClient(create_app()).post("/api/ai/chat", json=body).json()["proposal"]
+    assert (proposal["action"], proposal["params"]) == ("app.restart", {"app_id": "nextcloud"})
 
 
 @optional_apps

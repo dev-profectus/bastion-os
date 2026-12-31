@@ -274,12 +274,17 @@ class LocalAICopilot:
                 {"action": "backup.run_now", "params": {}},
             )
 
-        if any(k in low for k in ("reiniciar", "restart", "bloquear", "lento")):
+        if any(k in low for k in ("reinicia", "restart", "bloquear", "lento")):
             is_shield = any(w in low for w in ("escudo", "shield", "anuncio"))
             is_vault = any(w in low for w in ("cofre", "vault", "palavras-passe", "password"))
             is_monitor = any(w in low for w in ("monitor", "uptime", "kuma"))
-            # The cloud synchronises files too: when it is named, it is the one that is meant.
-            is_sync = "cloud" not in low and any(w in low for w in ("sync", "sincroniz"))
+            # The cloud synchronises files and photos too. Unless it is named, "sync" is the other
+            # app only on a box that has it: elsewhere there would be nothing to restart.
+            is_sync = "syncthing" in low or (
+                "cloud" not in low
+                and any(w in low for w in ("sync", "sincroniz"))
+                and self.engine.get_state().apps["syncthing"].enabled
+            )
             app_id = (
                 "adguard"
                 if is_shield
