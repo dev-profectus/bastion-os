@@ -1,0 +1,310 @@
+# Guião de teste numa caixa real (antes da `v1.11.0`)
+
+Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa e a janela da app. Escrito para o commit `0edc284`.
+
+**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 11 no dia seguinte. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
+
+## 0. Antes de começar
+
+- **Onde:** uma VM ou uma máquina dedicada. Com a VM, passa-lhe o disco USB (*Dispositivos → USB*): arrancar o cabo do PC conta como arrancá-lo da caixa.
+- **Nunca num servidor que já faça outras coisas:** o provisioner instala o Docker do Ubuntu, liga a firewall com as entradas fechadas e muda o DNS da máquina para libertar a porta 53.
+- **Disco USB de 16 GB ou mais, sem nada importante.** É apagado duas vezes e arrancado a meio de uma escrita.
+- **Se for uma VM, tira um snapshot** com ela desligada. No Windows, com o VirtualBox e o nome da tua VM:
+
+```powershell
+& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.11
+```
+
+Entra na caixa por SSH e usa sempre a mesma janela, porque os passos usam estas funções:
+
+```bash
+sudo -v
+usb_restic() { sudo restic -r /media/bastion-usb/bastion-restic --password-file /etc/bastion/restic.key --no-cache "$@"; }
+tamanho() { sudo du -sm "$1" 2>/dev/null | cut -f 1; }
+ultima() { sudo cat /var/lib/bastion/backup-status.json; }
+registo() { sudo journalctl -u bastion-agent --since "-60min" --no-pager | tail -n 15; }
+```
+
+## 1. Instalar ou atualizar a caixa
+
+Se já houver uma instalação:
+
+```bash
+sudo git -C /opt/bastion-os pull --ff-only
+```
+
+Se estiver vazia:
+
+```bash
+sudo git clone https://github.com/dev-profectus/bastion-os.git /opt/bastion-os
+```
+
+Nos dois casos:
+
+```bash
+sudo bash /opt/bastion-os/deploy/provision-appliance.sh
+sudo git -C /opt/bastion-os rev-parse --short HEAD
+systemctl is-active bastion-core bastion-agent
+systemctl is-enabled bastion-backup.timer 'media-bastion\x2dusb.mount'
+```
+
+**Esperado:** `0edc284` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
+
+Vê que versão do Ubuntu tens e aponta-a:
+
+```bash
+. /etc/os-release; echo "$PRETTY_NAME"; restic version; python3 --version
+```
+
+O CI já corre os testes do agente e um disco virtual em Ubuntu 24.04 e 26.04. Se a caixa tiver uma destas, passa ao passo 2. Se tiver outra, corre primeiro os testes nela. Usam pastas temporárias e não tocam nos teus dados:
+
+```bash
+sudo apt-get install -y sqlite3
+git clone --depth 1 https://github.com/dev-profectus/bastion-os.git ~/bastion-teste
+python3 -m venv ~/bastion-teste/.venv
+~/bastion-teste/.venv/bin/pip install -q -e "$HOME/bastion-teste/services/agent[dev]"
+(cd ~/bastion-teste/services/agent && ../../.venv/bin/pytest -q -rs)
+```
+
+**Esperado:** `174 passed`, sem `failed` nem `skipped`. Se falhar algum, para aqui.
+
+## 2. App e emparelhamento
+
+No Windows, a app tem de ser a do `main`: a `1.10.1` instalada não conhece as cópias automáticas. A partir da pasta do repositório:
+
+```powershell
+cd apps\desktop
+```
+
+```powershell
+npm install
+```
+
+```powershell
+npm run tauri dev
+```
+
+- [ ] A app encontra a caixa sozinha. Se pedir o código, é o que o provisioner mostrou.
+- [ ] No assistente inicial, escolhe Nextcloud, monitor e **Disco USB Externo**. O destino «cloud» já não aparece.
+- [ ] O Kit de Emergência abre em PDF e a página inicial mostra os serviços a funcionar.
+
+Numa caixa que já estava configurada, instala o monitor e confirma o **Destino** no cartão das cópias.
+
+## 3. Disco em ext4
+
+Liga o disco e descobre qual é. **O segundo comando apaga a partição que lhe deres**: confirma o tamanho e o modelo, e troca `sdX1`.
+
+```bash
+lsblk -o NAME,TRAN,SIZE,FSTYPE,LABEL,MODEL
+sudo mkfs.ext4 -L bastion-usb /dev/sdX1
+```
+
+Desliga o cabo, volta a ligá-lo e espera uns segundos:
+
+```bash
+findmnt /media/bastion-usb
+sudo ln -s /etc/hostname /media/bastion-usb/atalho
+sudo cat /media/bastion-usb/atalho
+sudo rm /media/bastion-usb/atalho
+```
+
+**Esperado:** montado sozinho, com `nosuid,nodev,noexec` e `nosymfollow`; o `cat` falha com `Too many levels of symbolic links`. Ao fim de um minuto, a app mostra o disco como **ligado**.
+
+## 4. Primeira cópia, verificação e restauro
+
+```bash
+date | sudo tee /srv/bastion/apps/teste-canario.txt
+```
+
+Na app: **Fazer Cópia Agora** → **Confirmar (1 Clique)**.
+
+- [ ] O botão de confirmar fica apagado cerca de 1 segundo e só depois aceita o clique.
+- [ ] Aparece «A copiar…» e, no fim, «Última cópia: … · Disco USB».
+
+Depois: **Verificar Cópias** → confirmar. **Esperado:** «Última verificação: … · ok». Na caixa:
+
+```bash
+ultima
+sudo bastion-restore.sh
+sudo cmp /srv/bastion/apps/teste-canario.txt /srv/bastion/restores/latest/srv/bastion/apps/teste-canario.txt && echo IGUAL
+```
+
+**Esperado:** `"target": "usb"`, `"last_status": "healthy"`, `restore OK` e `IGUAL`.
+
+## 5. Arrancar o disco a meio de uma cópia
+
+É o passo mais importante (B24). Prepara dados novos e guarda o estado de antes:
+
+```bash
+sudo head -c 4G /dev/urandom | sudo tee /srv/bastion/apps/teste-grande > /dev/null
+ultima > ~/antes.json
+tamanho /var/lib/bastion/backups > ~/antes.mb
+```
+
+Corre isto **antes** de pedires a cópia. Avisa-te quando já há dados a meio:
+
+```bash
+inicio="$(tamanho /media/bastion-usb/bastion-restic)"
+until [ "$(tamanho /media/bastion-usb/bastion-restic)" -gt $((inicio + 300)) ]; do sleep 1; done; echo ">>> ARRANCA O CABO AGORA"
+```
+
+Na app: **Fazer Cópia Agora** → confirmar. Quando o aviso aparecer, arranca o cabo. Não o voltes a ligar até a app dizer que falhou.
+
+O restic insiste antes de desistir: conta com alguns minutos no Ubuntu 24.04 e com 15 a 30 no 26.04. Até lá a app mostra «A copiar…» e as outras ações esperam. Aponta quanto demorou.
+
+```bash
+findmnt /media/bastion-usb || echo "nao montado"
+sudo ls -A /media/bastion-usb | wc -l
+ultima | diff ~/antes.json - && echo "ultima copia boa: a mesma"
+echo "disco da caixa: $(cat ~/antes.mb) MB antes, $(tamanho /var/lib/bastion/backups) MB agora"
+registo
+```
+
+**Esperado:**
+- [ ] App: «A última cópia falhou. O disco USB não estava ligado…», com a data da última cópia boa.
+- [ ] `nao montado`, `0` ficheiros na pasta, `a mesma`, e o disco da caixa igual, com 1 ou 2 MB de diferença no máximo.
+
+**Falha grave** se a pasta tiver ficheiros ou se a app disser que a cópia ficou feita.
+
+Volta a ligar o disco e pede outra cópia:
+
+```bash
+findmnt /media/bastion-usb
+usb_restic check
+```
+
+**Esperado:** monta sozinho, a cópia acaba bem e o `check` diz `no errors were found`.
+
+## 6. Sem o disco
+
+Desliga o cabo e pede uma cópia na app.
+
+- [ ] Falha em segundos, com «O disco USB não estava ligado».
+- [ ] `sudo bastion-restore.sh` recusa: `The last backup went to the USB drive, which is not connected`.
+- [ ] `tamanho /var/lib/bastion/backups` não cresce: nada foi para o disco da caixa.
+
+Volta a ligar o disco.
+
+## 7. Um serviço avariado
+
+O monitor fica parado, como se tivesse encravado:
+
+```bash
+sudo docker pause bastion-uptime-kuma
+date | sudo tee /srv/bastion/apps/teste-canario.txt
+```
+
+Pede uma cópia na app e, quando acabar:
+
+```bash
+usb_restic snapshots --compact
+usb_restic dump latest /srv/bastion/apps/teste-canario.txt
+sudo docker unpause bastion-uptime-kuma
+```
+
+- [ ] App: «Os dados de um dos serviços não foram copiados, o resto foi…».
+- [ ] A cópia mais recente tem a etiqueta `incomplete` e o `dump` mostra a data que acabaste de escrever.
+- [ ] Depois do `unpause`, uma nova cópia acaba bem e a mensagem desaparece.
+
+## 8. Uma noite inteira
+
+Na app: **Ligar Cópias Automáticas**. O cartão tem de dizer «**Ligar** as cópias automáticas (todas as noites)». Confirma e faz um ensaio, que pede a cópia tal como o timer:
+
+```bash
+systemctl list-timers bastion-backup.timer --no-pager
+sudo systemctl start bastion-backup.service
+sudo journalctl -u bastion-backup.service --since "-5min" --no-pager | grep Queued
+```
+
+**Esperado:** próxima execução entre as 02:00 e as 03:00, uma linha `Queued sched-…` e a cópia a começar na app.
+
+Deixa a caixa e o disco ligados. **De manhã:**
+
+```bash
+sudo journalctl -u bastion-backup.service --since 01:55 --no-pager | grep -E "Queued|already|Nobody"
+ultima
+usb_restic snapshots --compact | tail -n 5
+```
+
+- [ ] `last_snapshot_at` é dessa noite (a hora está em UTC).
+- [ ] Em **Segurança**, a cópia aparece com «(agendada)».
+
+**Opcional, noutra noite:** desliga a caixa antes das 02:00 e liga-a de manhã. A cópia tem de começar em menos de uma hora.
+
+## 9. Disco em exFAT
+
+No Windows, com o disco ligado, abre a **Gestão de Discos**, apaga a partição e cria uma nova em **exFAT** com o nome `bastion-usb`. Liga-o à caixa:
+
+```bash
+findmnt -no FSTYPE,OPTIONS /media/bastion-usb || modinfo -n exfat
+```
+
+**Esperado:** `exfat`, com as mesmas quatro opções do passo 3. Se não montar e o `modinfo` falhar, o Ubuntu não trouxe o módulo exFAT: aponta-o, porque o README promete que funciona.
+
+- [ ] Uma cópia, uma verificação e um `sudo bastion-restore.sh` acabam bem.
+- [ ] Arranca o cabo a meio de outra cópia, como no passo 5. O resultado tem de ser o mesmo.
+
+## 10. A janela da app
+
+Com a app aberta no início e o rato parado, faz de «outro aparelho da rede» a partir da caixa:
+
+```bash
+curl -sS --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt --resolve bastion.local:8420:127.0.0.1 \
+  -H 'Content-Type: application/json' -d '{"action":"backup.schedule","params":{"enabled":false}}' \
+  https://bastion.local:8420/api/actions/propose
+```
+
+- [ ] O cartão aparece sozinho em cerca de um minuto e diz «**Desligar** as cópias automáticas».
+- [ ] O botão de confirmar aparece apagado durante cerca de 1 segundo. Escolhe **Cancelar**.
+- [ ] No assistente, sem o modelo local: «desliga as cópias automáticas» propõe desligar, e «as cópias automáticas estão ligadas?» pergunta e não propõe nada.
+- [ ] Em **Segurança**, «Guardar para Ler (Markdown)» grava em Transferências. Abre o ficheiro: não pode ter nomes, endereços nem chaves.
+
+## 11. Playbook Ansible
+
+O playbook **não instala uma caixa vazia** nem atualiza o código: isso é com o provisioner. Copia os scripts de cópias que vêm com o código da caixa, repõe as unidades e reinicia os dois serviços quando algo mudou. O teste apaga a unidade do disco, estraga um script e vê se o playbook repõe tudo:
+
+```bash
+sudo apt-get install -y ansible-core
+printf '[bastion_boxes]\nlocalhost ansible_connection=local\n' > ~/caixa.ini
+sudo systemctl disable --now 'media-bastion\x2dusb.mount'
+sudo rm '/usr/local/lib/systemd/system/media-bastion\x2dusb.mount'
+echo '# estragado' | sudo tee /usr/local/sbin/bastion-backup.sh
+systemctl show -p MainPID --value bastion-agent bastion-core
+ansible-playbook -i ~/caixa.ini --ask-become-pass /opt/bastion-os/deploy/ansible/playbook.yml
+systemctl is-enabled 'media-bastion\x2dusb.mount'
+sudo cmp /opt/bastion-os/deploy/scripts/bastion-backup.sh /usr/local/sbin/bastion-backup.sh && echo reposto
+systemctl show -p MainPID --value bastion-agent bastion-core
+ansible-playbook -i ~/caixa.ini --ask-become-pass /opt/bastion-os/deploy/ansible/playbook.yml
+```
+
+**Esperado:** `failed=0` nas duas vezes, `enabled`, `reposto`, dois números diferentes dos de antes, e `changed=0` na segunda. Depois de voltares a ligar o cabo, o disco monta sozinho.
+
+## 12. Limpar
+
+O restauro deixa as palavras-passe dos serviços em `/srv/bastion/restores/latest`, por isso apaga-o:
+
+```bash
+sudo rm -f /srv/bastion/apps/teste-canario.txt /srv/bastion/apps/teste-grande
+sudo rm -rf /srv/bastion/restores/latest
+rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini
+```
+
+O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.11`.
+
+## Resultados
+
+| Passo | O que prova | Bloqueia a `v1.11.0`? | Resultado |
+| :-: | :-- | :-: | :-- |
+| 1 | Instalar ou atualizar (Ubuntu: …) | Sim | |
+| 2 | Emparelhar e configurar | Sim | |
+| 3 | O disco monta sozinho e sem atalhos | Sim | |
+| 4 | Copiar, verificar e restaurar | Sim | |
+| 5 | Disco arrancado a meio (tempo até falhar: …) | Sim | |
+| 6 | Sem disco, sem cópia | Sim | |
+| 7 | Um serviço avariado não impede o resto | Sim | |
+| 8 | Uma noite inteira | Sim | |
+| 9 | exFAT | Só se o README continuar a prometê-lo | |
+| 10 | Cartões, assistente e diagnóstico | Sim | |
+| 11 | Playbook | Não | |
+
+**Se algo falhar**, guarda a versão do Ubuntu, o passo, o texto que a app mostrou, o diagnóstico em Markdown e a saída de `registo`. Lê o `registo` antes de o partilhares, porque pode ter nomes de ficheiros. Nunca partilhes `/etc/bastion/` (chave das cópias, código e segredo da caixa).
