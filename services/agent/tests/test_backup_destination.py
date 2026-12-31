@@ -236,8 +236,10 @@ def test_with_the_real_restic(tmp_path: Path) -> None:
     prune = [*restic, "forget", "--keep-last", "9", "--prune"]
     assert subprocess.run(prune, env=env, capture_output=True, check=False).returncode  # nosec B603
 
-    assert box.run("usb") == 0
-    assert box.last()["snapshots_count"] == 1  # one for each day
+    # One for each day, and the first one of all until there are six months of them.
+    for _ in range(2):
+        assert box.run("usb") == 0
+        assert box.last()["snapshots_count"] == 2
     assert not any((repository / "locks").iterdir())
 
     # Another key, or another box: neither replaced nor called good.
