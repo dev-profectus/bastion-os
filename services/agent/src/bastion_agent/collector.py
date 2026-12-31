@@ -42,6 +42,29 @@ def _read_linux_ram_mb(meminfo: Path = Path("/proc/meminfo")) -> tuple[int | Non
     return (total, total - avail)
 
 
+def _read_linux_cpu_times(stat: Path = Path("/proc/stat")) -> dict[str, int] | None:
+    """The time that all the processors spent idle, and in total, since the box started."""
+    try:
+        name, *fields = stat.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0].split()
+        # user nice system idle iowait irq softirq steal. What follows is already in "user".
+        times = [int(field) for field in fields[:8]]
+    except (OSError, ValueError):
+        return None
+    if name != "cpu" or len(times) < 5:
+        return None
+    return {"idle": times[3] + times[4], "total": sum(times)}
+
+
+def _cpu_percent(before: dict[str, int] | None, now: dict[str, int] | None) -> float | None:
+    """How busy the processors were between two snapshots; the first one cannot tell."""
+    if not before or not now:
+        return None
+    idle, total = now["idle"] - before["idle"], now["total"] - before["total"]
+    if total <= 0 or not 0 <= idle <= total:  # Linux warns that these may go backwards
+        return None
+    return round((1 - idle / total) * 100, 1)
+
+
 def _read_linux_cpu_temp() -> int | None:
     tz = Path("/sys/class/thermal/thermal_zone0/temp")
     if tz.is_file():
@@ -209,6 +232,7 @@ def collect_host_snapshot(
     # A folder with something in it is still the disk of the box: only a mounted drive counts.
     usb_connected = os.path.ismount("/media/bastion-usb")
 
+    cpu_times = _read_linux_cpu_times()
     last = before["apps"] if before else {}
     on, status = {}, {}
     for app_id in CERTIFIED_TEMPLATES:
@@ -220,11 +244,11 @@ def collect_host_snapshot(
         "collected_at": datetime.now(UTC).isoformat(),
         "compose_guard_available": find_compose_guard() is not None,
         "uptime_seconds": _read_linux_uptime_seconds(),
+        "cpu_times": cpu_times,
         "automatic_backups": automatic_backups(),
         "hardware": {
             "profile": f"BastionOS Live ({platform.machine()} · Linux)",
-            # Not measured yet: report unknown rather than a healthy-looking value.
-            "cpu_percent": None,
+            "cpu_percent": _cpu_percent(before.get("cpu_times") if before else None, cpu_times),
             "cpu_temp_c": _read_linux_cpu_temp(),
             "ram_total_mb": ram_total,
             "ram_used_mb": ram_used,
