@@ -92,7 +92,8 @@ def command_timeout(cmd: list[str]) -> int:
         return BACKUP_TIMEOUT
     if cmd[0] == VERIFY_SCRIPT:
         return VERIFY_TIMEOUT
-    if cmd[:3] == ["docker", "compose", "pull"]:
+    # Turning an app on for the first time downloads its image inside "up".
+    if cmd[:3] in (["docker", "compose", "pull"], ["docker", "compose", "up"]):
         return PULL_TIMEOUT
     return COMMAND_TIMEOUT
 
