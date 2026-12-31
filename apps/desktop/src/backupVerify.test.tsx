@@ -199,7 +199,9 @@ test.each([
   } as ActionProposal;
   await show({ pending: [pending] }, status);
 
-  fireEvent.click(screen.getByRole("button", { name: "Confirmar (1 Clique)" }));
+  const confirm = screen.getByRole("button", { name: "Confirmar (1 Clique)" }) as HTMLButtonElement;
+  await waitFor(() => expect(confirm.disabled).toBe(false), { timeout: 3000 });
+  fireEvent.click(confirm);
 
   expect(await screen.findByText(text)).toBeTruthy();
 });

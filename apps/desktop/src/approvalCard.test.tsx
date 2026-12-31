@@ -89,11 +89,58 @@ test("a factory reset announced as a routine restart is shown as what it is", as
   expect((confirm as HTMLButtonElement).disabled).toBe(true);
 });
 
+/** The button, once the cards have been still for long enough to be clicked on purpose. */
+async function confirmButton(name: string, index = 0) {
+  const button = () => screen.getAllByRole("button", { name })[index] as HTMLButtonElement;
+  await waitFor(() => expect(button().disabled).toBe(false), { timeout: 3000 });
+  return button();
+}
+
+test("a card that has just appeared or moved cannot be approved by a click on something else", async () => {
+  const first = proposal({ id: "act-1" });
+  const fetchMock = await show(first);
+  const confirm = () =>
+    screen.getAllByRole("button", { name: "Confirmar (1 Clique)" }) as HTMLButtonElement[];
+  const approved = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/approve"));
+  expect(confirm()[0].disabled).toBe(true);
+  await confirmButton("Confirmar (1 Clique)");
+
+  // Another device of the network proposes something, which goes where the first one was.
+  fetchMock.mockImplementation((url: string) =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify(
+          url.endsWith("/api/state")
+            ? stateWith([proposal({ id: "act-2", action: "app.disable" }), first])
+            : { chain_valid: true, count: 0, events: [] }
+        ),
+        { status: 200 }
+      )
+    )
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Cancelar" })[0]);
+  await waitFor(() => expect(confirm()).toHaveLength(2));
+  confirm().forEach((button) => fireEvent.click(button));
+  expect(approved()).toEqual([]);
+
+  fireEvent.click(await confirmButton("Confirmar (1 Clique)", 1));
+  await waitFor(() => expect(approved().map(([url]) => url)).toEqual([expect.stringMatching(/act-1/)]));
+});
+
+test.each([
+  [true, "Ligar as cópias automáticas (todas as noites)"],
+  [false, "Desligar as cópias automáticas"],
+  ["no", "Ligar ou desligar as cópias automáticas (todas as noites)"],
+])("the card says which way the automatic backups go: %s", async (enabled, title) => {
+  await show(proposal({ action: "backup.schedule", params: { enabled } }));
+  expect(screen.getByText(title)).toBeTruthy();
+});
+
 test("a red approval carries both confirmations even if the box called it yellow", async () => {
   const fetchMock = await show(proposal({ action: "backup.restore" }));
 
   screen.getAllByRole("checkbox").forEach((box) => fireEvent.click(box));
-  fireEvent.click(screen.getByRole("button", { name: "Confirmar com Biometria" }));
+  fireEvent.click(await confirmButton("Confirmar com Biometria"));
 
   await waitFor(() => {
     const call = fetchMock.mock.calls.find(([url]) => url.endsWith("/act-1/approve"));

@@ -80,7 +80,19 @@ const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> =
   },
 };
 
+/** One title for both would not say which of the two is about to be approved. */
+const SCHEDULE = {
+  on: {
+    pt: "Ligar as cópias automáticas (todas as noites)",
+    en: "Turn automatic backups on (every night)",
+  },
+  off: { pt: "Desligar as cópias automáticas", en: "Turn automatic backups off" },
+};
+
 /** The catalogued action, or null for a name this app does not know and must not sign. */
-export function knownAction(action: string) {
-  return Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : null;
+export function knownAction(action: string, params: Record<string, unknown>) {
+  if (!Object.hasOwn(ACTIONS, action)) return null;
+  const known = ACTIONS[action];
+  if (action !== "backup.schedule" || typeof params.enabled !== "boolean") return known;
+  return { ...known, ...(params.enabled ? SCHEDULE.on : SCHEDULE.off) };
 }

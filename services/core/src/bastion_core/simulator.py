@@ -149,6 +149,21 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     ),
 }
 
+# One title for both would not say which of the two the owner is about to approve.
+SCHEDULE_TITLES = {
+    True: ("Ligar as copias automaticas (todas as noites)", "Turn automatic backups on (nightly)"),
+    False: ("Desligar as copias automaticas", "Turn automatic backups off"),
+}
+
+
+def catalogued(action: str, params: dict[str, Any]) -> tuple[ActionTier, str, str]:
+    """The tier and the titles of an action of the catalogue, for what it is asked to do."""
+    entry = ACTION_CATALOG[action]
+    if action == "backup.schedule":
+        return (entry[0], *SCHEDULE_TITLES[params["enabled"] is True])
+    return entry
+
+
 # Green, so it runs without approval, yet it restarts a service just like app.restart: only the
 # core's own bounded watchdog may ask for it.
 WATCHDOG_SOURCE = "deterministic_watchdog"
@@ -1026,7 +1041,7 @@ class BastionSimulator:
             raise GuardrailError(problem)
         params = self._backup_params(action, params or {})
 
-        tier, title_pt, title_en = ACTION_CATALOG[action]
+        tier, title_pt, title_en = catalogued(action, params)
         proposal = ActionProposal(
             id=f"act-{secrets.token_hex(5)}",
             action=action,
@@ -1128,8 +1143,8 @@ class BastionSimulator:
         In sandbox nothing consumes the queue, and without a fixed agent secret the
         signatures do not survive a restart, so only a live box checks them.
         """
-        catalogued = ACTION_CATALOG.get(proposal.action)
-        if catalogued and catalogued[0] == proposal.tier and (signed or self.mode != "live"):
+        entry = ACTION_CATALOG.get(proposal.action)
+        if entry and entry[0] == proposal.tier and (signed or self.mode != "live"):
             return
         self.audit.record(
             actor="unauthenticated",

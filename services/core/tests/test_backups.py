@@ -300,6 +300,10 @@ def test_only_a_paired_computer_turns_them_on_and_off(box: LiveBox) -> None:
     for enabled in (True, False):
         params = {"enabled": enabled}
         proposal = box.propose("backup.schedule", params)
+        [card] = box.client.get("/api/state").json()["pending_actions"]
+        for title in (card["title_pt"], card["reason_pt"]):
+            assert title.startswith("Ligar as " if enabled else "Desligar as ")
+        assert card["title_en"].startswith(f"Turn automatic backups {'on' if enabled else 'off'}")
         assert box.client.post(f"/api/actions/{proposal}/approve", json={}).status_code == 403
         assert box.approve(proposal, "backup.schedule", {"enabled": not enabled}).status_code == 403
         assert box.approve(proposal, "backup.schedule", params).status_code == 200

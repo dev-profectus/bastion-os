@@ -501,7 +501,9 @@ test("an approval is signed for this box, this proposal and what the card shows"
   render(<App />);
   await screen.findByText(pending);
 
-  fireEvent.click(screen.getByRole("button", { name: /Confirmar/ }));
+  const confirm = screen.getByRole("button", { name: /Confirmar/ }) as HTMLButtonElement;
+  await waitFor(() => expect(confirm.disabled).toBe(false), { timeout: 3000 });
+  fireEvent.click(confirm);
 
   await waitFor(() =>
     expect(box.body("/api/actions/act-1/approve")).toMatchObject({

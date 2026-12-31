@@ -64,6 +64,9 @@ interface ChatMsg {
   proposal?: ActionProposal | null;
 }
 
+/** How long the cards have to stay where they are before a click can approve one of them. */
+const STEADY_MS = 1000;
+
 export default function App() {
   const [state, setState] = useState<ApplianceState | null>(null);
   const [audit, setAudit] = useState<AuditResponse | null>(null);
@@ -192,6 +195,25 @@ export default function App() {
 
   const verifying = Boolean(state?.backup.verify_running);
   const busy = verifying || Boolean(state?.backup.running);
+  // Whatever can move an approval card: the others, and what is shown above them. A device of the
+  // network may propose an action at the moment of a click that was meant for something else.
+  const cards = JSON.stringify([
+    state?.pending_actions.map((p) => p.id),
+    state?.recovery_kit_saved,
+    state?.paired_devices.length,
+    myKey,
+    toast,
+    error,
+    tab,
+    lang,
+  ]);
+  const [steadyCards, setSteadyCards] = useState("");
+  const steady = steadyCards === cards;
+  useEffect(() => {
+    const timer = setTimeout(() => setSteadyCards(cards), STEADY_MS);
+    return () => clearTimeout(timer);
+  }, [cards]);
+
   const inUse = Boolean(state?.wizard_completed);
   useEffect(() => {
     if (!inUse) return;
@@ -303,7 +325,7 @@ export default function App() {
 
   const handleApprove = async (p: ActionProposal) => {
     try {
-      const known = knownAction(p.action);
+      const known = knownAction(p.action, p.params);
       if (!known) return;
       const flags = redConfirm[confirmKey(p)] || { bio: false, dbl: false };
       const answer = await api.approveAction(
@@ -762,7 +784,7 @@ export default function App() {
               <ShieldAlert className="w-4 h-4" /> {t.pendingTitle}
             </h2>
             {state.pending_actions.map((p) => {
-              const known = knownAction(p.action);
+              const known = knownAction(p.action, p.params);
               const isRed = known?.tier !== "yellow";
               const flags = redConfirm[confirmKey(p)] || { bio: false, dbl: false };
               return (
@@ -804,7 +826,7 @@ export default function App() {
                       {known && (
                         <button
                           onClick={() => void handleApprove(p)}
-                          disabled={isRed && !(flags.bio && flags.dbl)}
+                          disabled={!steady || (isRed && !(flags.bio && flags.dbl))}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-40 flex items-center gap-1 ${
                             isRed
                               ? "bg-rose-500 hover:bg-rose-400 text-white"
