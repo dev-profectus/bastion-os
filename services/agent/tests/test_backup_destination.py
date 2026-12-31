@@ -283,17 +283,21 @@ def test_with_the_real_restic(tmp_path: Path) -> None:
     assert box.run("usb") == 0
     assert box.last()["snapshots_count"] == 1
 
-    # A backup that is killed leaves its lock, and then restic removes no old backups.
+    # A backup that is killed leaves its lock, and then restic removes no old backups. Until the
+    # lock has its final name, "<id>-tmp-<n>" is only a file that restic ignores.
+    def locked() -> bool:
+        return any("-tmp-" not in lock.name for lock in (repository / "locks").iterdir())
+
     killed = subprocess.Popen(  # nosec B603
         [*restic, "backup", "--stdin"], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL
     )
     for _ in range(200):
-        if any((repository / "locks").iterdir()):
+        if locked():
             break
         time.sleep(0.05)
     killed.send_signal(signal.SIGKILL)
     killed.wait(10)
-    assert any((repository / "locks").iterdir())
+    assert locked()
     prune = [*restic, "forget", "--keep-last", "9", "--prune"]
     assert subprocess.run(prune, env=env, capture_output=True, check=False).returncode  # nosec B603
 
