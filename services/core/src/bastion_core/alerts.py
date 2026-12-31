@@ -14,6 +14,7 @@ from bastion_core.diagnostics import _number
 from bastion_core.models import (
     Alert,
     AlertSeverity,
+    AlertsReport,
     ApplianceState,
     AppStatus,
     DiskHealth,
@@ -61,6 +62,13 @@ def evaluate(
     """
     found = [*_readings(state, now, collected_at, working), *_checks(state, now)]
     return sorted(found, key=lambda alert: WORST_FIRST.index(alert.severity))
+
+
+def report(alerts: list[Alert], *, now: datetime) -> AlertsReport:
+    counts = {severity: 0 for severity in WORST_FIRST}
+    for alert in alerts:
+        counts[alert.severity] += 1
+    return AlertsReport(generated_at=now.replace(microsecond=0), counts=counts, alerts=alerts)
 
 
 def _readings(

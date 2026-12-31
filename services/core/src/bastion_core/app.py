@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from bastion_core import __version__
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
+from bastion_core.alerts import report as alerts_report
 from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.diagnostics import to_markdown
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
@@ -19,6 +21,7 @@ from bastion_core.identity import SIGNATURE_HEADER, SignedResponses
 from bastion_core.limits import BodyLimit, RequestLimiter
 from bastion_core.models import (
     ActionProposal,
+    AlertsReport,
     ApplianceState,
     AppManifest,
     ApproveActionRequest,
@@ -210,6 +213,11 @@ def create_app(
     @api.get("/api/state", response_model=ApplianceState)
     def get_state() -> ApplianceState:
         return engine.get_state()
+
+    @api.get("/api/alerts", response_model=AlertsReport)
+    def get_alerts() -> AlertsReport:
+        """What is wrong with the box right now, without names, addresses or paths."""
+        return alerts_report(engine.get_state().alerts, now=datetime.now(UTC))
 
     @api.get("/api/catalog", response_model=list[AppManifest])
     def get_catalog() -> list[AppManifest]:

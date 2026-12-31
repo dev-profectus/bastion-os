@@ -236,6 +236,12 @@ class Alert(BaseModel):
     en: str
 
 
+class AlertsReport(BaseModel):
+    generated_at: datetime
+    counts: dict[AlertSeverity, int]
+    alerts: list[Alert]
+
+
 class ApplianceState(BaseModel):
     version: str = "1.11.0"
     mode: str = "sandbox"
@@ -255,7 +261,7 @@ class ApplianceState(BaseModel):
     apps: dict[str, AppRuntimeState]
     backup: BackupState
     pending_actions: list[ActionProposal] = Field(default_factory=list)
-    alerts: list[dict[str, str]] = Field(default_factory=list)
+    alerts: list[Alert] = Field(default_factory=list)
 
 
 class BoxIdentityResponse(BaseModel):

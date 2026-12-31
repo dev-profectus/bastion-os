@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
+from test_queue_integrity import Box
 
 from bastion_core.alerts import evaluate
+from bastion_core.app import create_app
 from bastion_core.models import (
     ApplianceState,
     AppRuntimeState,
@@ -247,3 +252,65 @@ def test_the_worst_comes_first() -> None:
         ("backup_overdue", "warning"),
         ("verify_never", "info"),
     ]
+
+
+def test_the_sandbox_shows_them_and_clears_them() -> None:
+    client = TestClient(create_app())
+    assert client.get("/api/alerts").json()["alerts"] == []
+
+    for fault in ("crash_app", "fill_disk"):
+        reply = client.post("/api/sandbox/fault", json={"fault": fault, "target_app": "adguard"})
+        assert reply.status_code == 200
+    report = client.get("/api/alerts").json()
+    assert set(report) == {"generated_at", "counts", "alerts"}
+    assert report["counts"] == {"critical": 1, "warning": 1, "info": 0}
+    assert report["alerts"] == [
+        {
+            "code": "service_down",
+            "severity": "critical",
+            "service": "adguard",
+            "value": None,
+            "pt": "O servico adguard esta ligado mas nao esta a funcionar.",
+            "en": "The adguard service is turned on but is not working.",
+        },
+        {
+            "code": "disk_full",
+            "severity": "warning",
+            "service": None,
+            "value": 89.6,
+            "pt": "O disco esta a 90% da capacidade.",
+            "en": "The disk is 90% full.",
+        },
+    ]
+    assert client.get("/api/state").json()["alerts"] == report["alerts"]
+
+    client.post("/api/sandbox/fault", json={"fault": "clear_alerts"})
+    assert client.get("/api/alerts").json()["alerts"] == []
+
+
+def test_a_live_box_reads_them_from_the_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = tmp_path / "snapshot.json"
+    monkeypatch.setenv("BASTION_SNAPSHOT_PATH", str(snapshot))
+    box = Box(tmp_path / "live.db")
+
+    def codes(age: timedelta, status: str = "running") -> set[str]:
+        collected = (datetime.now(UTC) - age).isoformat()
+        hardware = {"ram_total_mb": 8000, "ram_used_mb": 7500, "disks": []}
+        vault = {"id": "vaultwarden", "enabled": True, "status": status, "version": "1.38.0"}
+        said = {"collected_at": collected, "hardware": hardware, "apps": {"vaultwarden": vault}}
+        snapshot.write_text(json.dumps(said), encoding="utf-8")
+        return {alert["code"] for alert in box.client.get("/api/alerts").json()["alerts"]}
+
+    assert codes(timedelta(seconds=15)) == {"ram_high"}
+    assert codes(timedelta(seconds=15), "unhealthy") == {"ram_high", "service_down"}
+    assert codes(timedelta(hours=1)) == {"ram_high", "readings_stale"}
+
+    # The agent writes nothing until its job ends. One that nobody has taken yet is no excuse.
+    job = box.propose("backup.verify", {})
+    assert box.approve(job, "backup.verify").status_code == 200
+    assert codes(timedelta(hours=1)) == {"ram_high", "readings_stale"}
+    box.sql("UPDATE action_queue SET status = 'running' WHERE id = ?", job)
+    assert codes(timedelta(hours=1)) == {"ram_high"}
+    assert codes(timedelta(hours=8)) == {"ram_high", "readings_stale"}

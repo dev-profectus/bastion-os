@@ -21,6 +21,7 @@ def _assert_headers(resp) -> None:  # type: ignore[no-untyped-def]
     [
         "/api/health",
         "/api/state",
+        "/api/alerts",
         "/api/catalog",
         "/api/queue",
         "/api/audit",

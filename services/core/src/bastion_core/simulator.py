@@ -21,6 +21,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from bastion_core import __version__
+from bastion_core.alerts import evaluate
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
 from bastion_core.crypto import (
@@ -303,7 +304,6 @@ class BastionSimulator:
         self.wizard_completed = False
         self.emergency_kit_printed = False
         self.paired_devices: list[PairedDevice] = []
-        self.alerts: list[dict[str, str]] = []
         self.hardware = HardwareSnapshot(
             cpu_temp_c=41,
             raid_status="HEALTHY (RAID-1)",
@@ -673,7 +673,7 @@ class BastionSimulator:
                 )
                 for app_id, runtime in self.apps.items()
             }
-        return ApplianceState(
+        state = ApplianceState(
             mode=self.mode,
             telemetry=telemetry,
             box_name=self.box_name,
@@ -689,8 +689,14 @@ class BastionSimulator:
             apps=apps,
             backup=self.backup,
             pending_actions=pending,
-            alerts=list(self.alerts),
         )
+        state.alerts = evaluate(
+            state,
+            now=datetime.now(UTC),
+            collected_at=self._agent_report.collected_at,
+            working=any(p.status == ActionStatus.RUNNING for p in self._proposals.values()),
+        )
+        return state
 
     def diagnostics(self) -> Diagnostics:
         with self._engine_lock:
@@ -1366,13 +1372,6 @@ class BastionSimulator:
                 raise GuardrailError(f"Unknown app: {app_id}")
             self.apps[app_id].enabled = True
             self.apps[app_id].status = AppStatus.UNHEALTHY
-            self.alerts.append(
-                {
-                    "severity": "warning",
-                    "pt": f"O servico {app_id} deixou de responder.",
-                    "en": f"Service {app_id} stopped responding.",
-                }
-            )
         elif fault == "toggle_usb":
             self.hardware.usb_backup_connected = not self.hardware.usb_backup_connected
             self.hardware.usb_backup_label = (
@@ -1383,17 +1382,13 @@ class BastionSimulator:
         elif fault == "fill_disk":
             for disk in self.hardware.disks:
                 disk.used_gb = 448.0
-            self.alerts.append(
-                {
-                    "severity": "warning",
-                    "pt": "O disco interno atingiu 90% da capacidade.",
-                    "en": "Internal storage reached 90% capacity.",
-                }
-            )
         elif fault == "clear_alerts":
-            self.alerts.clear()
             for disk in self.hardware.disks:
                 disk.used_gb = 42.5
+            for app in self.apps.values():
+                if app.status == AppStatus.UNHEALTHY:
+                    app.status = AppStatus.RUNNING
+                    app.needs_attention = False
         else:
             raise GuardrailError(f"Unknown sandbox fault: {fault}")
 
@@ -1420,13 +1415,6 @@ class BastionSimulator:
             self._heal_history[app_id] = recent
             if len(recent) >= MAX_AUTO_HEAL_PER_WINDOW:
                 runtime.needs_attention = True
-                self.alerts.append(
-                    {
-                        "severity": "high",
-                        "pt": f"Limite de auto-recuperacao em {app_id}. Requer atencao humana.",
-                        "en": f"Auto-heal limit reached for {app_id}. Human attention required.",
-                    }
-                )
                 continue
 
             self._heal_history[app_id].append(now)

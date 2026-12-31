@@ -67,7 +67,14 @@ UNSAFE_PARAMS = {
     "list": '{"app_id":["nextcloud"]}',
     "too long": json.dumps({"app_id": "a" * 2000}),
 }
-READS = ("/api/state", "/api/queue", "/api/audit", "/api/audit/export", "/api/metrics")
+READS = (
+    "/api/state",
+    "/api/alerts",
+    "/api/queue",
+    "/api/audit",
+    "/api/audit/export",
+    "/api/metrics",
+)
 
 
 @pytest.mark.parametrize("params", UNSAFE_PARAMS.values(), ids=UNSAFE_PARAMS.keys())
