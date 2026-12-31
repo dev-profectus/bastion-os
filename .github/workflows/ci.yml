@@ -302,12 +302,21 @@ jobs:
           fail-on: none
           format: summary
           step-summary: "false"
+      - name: Score of Syncthing
+        id: syncthing
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps/syncthing/docker-compose.yml
+          min-score: "100"
+          format: summary
+          step-summary: "false"
       - name: Manifest scores match the scanner
         env:
           ADGUARD: ${{ steps.adguard.outputs.score }}
           NEXTCLOUD: ${{ steps.nextcloud.outputs.score }}
           VAULTWARDEN: ${{ steps.vaultwarden.outputs.score }}
           UPTIME_KUMA: ${{ steps.uptime_kuma.outputs.score }}
+          SYNCTHING: ${{ steps.syncthing.outputs.score }}
         run: |
           python - <<'PY'
           import json, os, pathlib
@@ -321,7 +330,7 @@ jobs:
         run: |
           # The runner's resolver already owns :53.
           sudo sed -i 's/"53:53/"15353:53/' "$APPS/adguard/docker-compose.yml"
-          for app in adguard nextcloud vaultwarden uptime-kuma; do
+          for app in adguard nextcloud vaultwarden uptime-kuma syncthing; do
             cd "$APPS/$app"
             docker compose up -d --wait --wait-timeout 300
             docker compose down
