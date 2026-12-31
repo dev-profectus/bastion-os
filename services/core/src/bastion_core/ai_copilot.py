@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from typing import Any
 
 import httpx
@@ -28,6 +29,38 @@ DANGEROUS_PATTERN = re.compile(
 )
 DOMAIN_PATTERN = re.compile(r"\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,})\b", re.IGNORECASE)
 MINUTES_PATTERN = re.compile(r"\b(\d{1,3})\s*(?:min|minutos?|minutes?)\b", re.IGNORECASE)
+
+# What is said about the automatic backups, without accents. "Para" is also a preposition, so it
+# only counts as "stop" where it cannot be one.
+REMINDER = re.compile(r"\b(nao|don'?t|do not)( te| se)? (esque\w+|forget)( de| to)?\b")
+OFF = re.compile(
+    r"\bdeslig(a|ar|as|o|ue|uem)\b|\bdes(ativ|activ|program|agend)\w+|\bcancel\w*|\bsuspend\w*"
+    r"|\bpaus[aeo]\w*|\binterromp\w*|\b(acab|termin|remov|elimin)\w*|\bdeix\w* de\b|\bsem\b"
+    r"|\bpar(ar|e|em)\b|\bpara (com|de)\b|^\W*para\b|\b(turn|switch|shut)\b.*\b(off|down)\b"
+    r"|\bstop\w*|\bdisabl\w*|\bdeactivat\w*|\bremove\b|\bend\b|\bquit\b|\bwithout\b"
+    r"|\b(no more|no longer)\b"
+)
+ON = re.compile(
+    r"\blig(a|ar|as|o|ue|uem)\b|\b(re)?ac?tiv(a|ar|e|em|o)\b|\bcomec\w*|\binici\w*"
+    r"|\b(turn|switch)\b(?! (off|down)).*\bon\b|\b(re)?enable\b|\bactivate\b|\bstart\b"
+)
+ASKED = re.compile(
+    r"\b(quer|queria|gostav|precis|agend|program)\w*|\bfa(z|zer|zes|ca|cas|cam)\b"
+    r"|\b(want|need|like|make|do|schedule|set ?up)\b"
+)
+NEGATED = re.compile(r"\b(nao|nunca|not|never|dont|don't)\b")
+
+
+def _wants_automatic(message: str) -> bool | None:
+    """Whether the automatic backups are asked for or refused, or None when that is not clear."""
+    said = unicodedata.normalize("NFKD", message.lower().replace("\u2019", "'"))
+    said = REMINDER.sub(" ", "".join(c for c in said if not unicodedata.combining(c)))
+    off, on, negated = OFF.search(said), ON.search(said), NEGATED.search(said)
+    if off:
+        return None if on or negated else False
+    if on or ASKED.search(said):
+        return not negated
+    return None
 
 
 class ChatRequest(BaseModel):
@@ -158,8 +191,12 @@ class LocalAICopilot:
 
     def _deterministic_intent(self, message: str) -> tuple[str, str, dict[str, Any] | None]:
         low = message.lower()
+        about_backups = any(k in low for k in ("copia", "cópia", "backup", "salvaguarda"))
 
-        if any(k in low for k in ("pausa", "pause", "desligar anuncios", "desativar escudo")):
+        if not about_backups and any(
+            k in low
+            for k in ("pausa", "pause", "desligar anuncios", "desativar escudo", "desligar escudo")
+        ):
             mins_match = MINUTES_PATTERN.search(low)
             minutes = int(mins_match.group(1)) if mins_match else 10
             return (
@@ -197,7 +234,6 @@ class LocalAICopilot:
                 {"action": "backup.restore", "params": {}},
             )
 
-        about_backups = any(k in low for k in ("copia", "cópia", "backup", "salvaguarda"))
         if about_backups and any(
             k in low for k in ("verific", "integridade", "confere", "verify", "integrity", "check")
         ):
@@ -212,13 +248,21 @@ class LocalAICopilot:
         if about_backups and any(
             k in low for k in ("automatic", "automátic", "todas as noites", "every night")
         ):
-            off = any(k in low for k in ("deslig", "desativ", "turn off", "stop"))
+            enabled = _wants_automatic(message)
+            if enabled is None:
+                return (
+                    "Nao percebi se queres ligar ou desligar as copias automaticas. Escreve "
+                    '"liga as copias automaticas" ou "desliga as copias automaticas".',
+                    "I am not sure whether you want the automatic backups on or off. Write "
+                    '"turn on the automatic backups" or "turn off the automatic backups".',
+                    None,
+                )
             return (
-                f"Posso {'desligar' if off else 'ligar'} as copias automaticas de todas as "
+                f"Posso {'ligar' if enabled else 'desligar'} as copias automaticas de todas as "
                 "noites. Confirma no cartao abaixo.",
-                f"I can turn the nightly automatic backups {'off' if off else 'on'}. "
+                f"I can turn the nightly automatic backups {'on' if enabled else 'off'}. "
                 "Please confirm below.",
-                {"action": "backup.schedule", "params": {"enabled": not off}},
+                {"action": "backup.schedule", "params": {"enabled": enabled}},
             )
 
         if about_backups:

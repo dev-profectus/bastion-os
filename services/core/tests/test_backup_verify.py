@@ -262,3 +262,47 @@ def test_the_assistant_tells_checking_from_copying(message: str, action: str) ->
     body = {"message": message, "language": "pt", "prefer_ollama": False}
     reply = _sandbox().post("/api/ai/chat", json=body).json()
     assert (reply["proposal"]["action"], reply["proposal"]["status"]) == (action, "pending")
+
+
+@pytest.mark.parametrize(
+    "message, enabled",
+    [
+        ("Liga as cópias automáticas no disco USB", True),
+        ("Quero cópias automáticas todas as noites", True),
+        ("Não te esqueças de ligar as cópias automáticas", True),
+        ("Muda o disco para as copias automaticas e ativa-as", True),
+        ("Turn my automatic backups on", True),
+        ("make a backup every night please", True),
+        ("don't forget to enable the automatic backups", True),
+        ("Desliga as cópias automáticas", False),
+        ("Quero desligar as copias automaticas", False),
+        ("Para com as cópias automáticas", False),
+        ("Para as copias automaticas", False),
+        ("Não quero cópias automáticas", False),
+        ("Cancela as cópias automáticas", False),
+        ("Deixa de fazer copias todas as noites", False),
+        ("Pausa as copias automaticas", False),
+        ("Turn my automatic backups off", False),
+        ("Disable the automatic backups", False),
+        ("Cancel automatic backups", False),
+        ("I don’t want automatic backups", False),
+        ("Do not make automatic backups", False),
+        ("No more automatic backups", False),
+        # Neither, or both: it asks, and proposes nothing.
+        ("As cópias automáticas estão ligadas?", None),
+        ("My automatic backups are not working", None),
+        ("Não desligues as cópias automáticas", None),
+        ("Don't stop the automatic backups", None),
+        ("Liga ou desliga as copias automaticas", None),
+    ],
+)
+def test_the_assistant_never_proposes_the_opposite(message: str, enabled: bool | None) -> None:
+    body = {"message": message, "language": "en", "prefer_ollama": False}
+    reply = _sandbox().post("/api/ai/chat", json=body).json()
+    if enabled is None:
+        assert reply["proposal"] is None
+        assert "on or off" in reply["reply"]
+        return
+    assert reply["proposal"]["action"] == "backup.schedule"
+    assert reply["proposal"]["params"] == {"enabled": enabled}
+    assert ("backups on." if enabled else "backups off.") in reply["reply"]
