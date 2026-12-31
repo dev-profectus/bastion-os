@@ -124,6 +124,52 @@ jobs:
           playbook
           grep -q " changed=0 " "$RUNNER_TEMP/play"
           test "$(both MainPID)" = "$new_agent $new_core"
+      - name: That box tells a service that went down from one that is turned off, over TLS
+        run: |
+          api() {
+            sudo curl -fsS --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt \
+              --resolve bastion.local:8420:127.0.0.1 "${@:2}" "https://bastion.local:8420/api/$1"
+          }
+          down() {
+            api alerts | python -c "import json, sys; print(*sorted(a['service'] for a in json.load(sys.stdin)['alerts'] if a['code'] == 'service_down'))" \
+              || echo "no answer"
+          }
+          expect() {  # the agent looks at the containers every 15 seconds
+            for _ in $(seq 45); do
+              if test "$(down)" = "$1"; then return; fi
+              sleep 1
+            done
+            api alerts; sudo docker ps -a; return 1
+          }
+          expect ""
+          # What Docker really says of one that ended and of one that fails its own check.
+          sudo docker run --name bastion-vaultwarden busybox:1.37 true
+          sudo docker run -d --name bastion-syncthing --health-cmd false --health-interval 1s --health-retries 1 busybox:1.37 sleep 600
+          expect "syncthing vaultwarden"
+
+          api metrics --dump-header "$RUNNER_TEMP/headers" > "$RUNNER_TEMP/metrics"
+          grep -qi '^cache-control: no-store' "$RUNNER_TEMP/headers"
+          grep -qi '^x-content-type-options: nosniff' "$RUNNER_TEMP/headers"
+          if grep -F "$(hostname)" "$RUNNER_TEMP/metrics"; then exit 1; fi
+          pip install -q prometheus-client
+          python - "$RUNNER_TEMP/metrics" <<'PY'
+          import pathlib, sys
+          from prometheus_client.parser import text_string_to_metric_families
+          text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+          families = text_string_to_metric_families(text)
+          seen = {(s.name, *s.labels.values()): s.value for f in families for s in f.samples}
+          print(*seen.items(), sep="\n")
+          for service, enabled in (("vaultwarden", 1), ("syncthing", 1), ("nextcloud", 0)):
+              assert seen["bastion_service_enabled", service] == enabled
+              assert seen["bastion_service_up", service] == 0
+          assert seen["bastion_alerts", "critical"] >= 2
+          assert seen["bastion_snapshot_age_seconds",] < 60 < seen["bastion_uptime_seconds",]
+          for name in (("bastion_cpu_percent",), ("bastion_ram_percent",), ("bastion_disk_used_percent", "0")):
+              assert 0 <= seen[name] <= 100
+          PY
+
+          sudo docker rm -f bastion-vaultwarden bastion-syncthing
+          expect ""
 
   python-agent:
     name: Host Agent (Pytest & Ruff, ${{ matrix.os }})
