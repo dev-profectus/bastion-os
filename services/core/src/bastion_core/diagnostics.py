@@ -25,7 +25,7 @@ from bastion_core.models import (
 
 VERSION = r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$"
 Version = Annotated[str, StringConstraints(pattern=VERSION)]
-ServiceId = Literal["adguard", "nextcloud", "uptime-kuma", "vaultwarden"]
+ServiceId = Literal["adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"]
 MAX_NUMBER = 10**12
 
 

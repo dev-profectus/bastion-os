@@ -119,14 +119,13 @@ def test_no_two_apps_share_a_port_of_the_box_or_a_user() -> None:
 CATALOG = Path(__file__).resolve().parents[3] / "catalog"
 
 
-@pytest.mark.parametrize("app_id", sorted(p.stem for p in CATALOG.glob("*.json")))
+@pytest.mark.parametrize("app_id", sorted(CERTIFIED_TEMPLATES))
 def test_the_catalogue_the_template_and_the_telemetry_agree(tmp_path: Path, app_id: str) -> None:
     manifest = json.loads((CATALOG / f"{app_id}.json").read_text(encoding="utf-8"))
     assert manifest["version"] in CERTIFIED_TEMPLATES[app_id]
     apps = collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
     assert apps[app_id]["version"] == manifest["version"]
-    # Nothing is offered that the agent has no stack for.
-    assert {p.stem for p in CATALOG.glob("*.json")} <= set(CERTIFIED_TEMPLATES) == set(apps)
+    assert {p.stem for p in CATALOG.glob("*.json")} == set(CERTIFIED_TEMPLATES) == set(apps)
 
 
 def test_the_box_gets_the_compose_guard_that_ci_checks_the_stacks_with() -> None:

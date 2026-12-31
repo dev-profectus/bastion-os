@@ -1,0 +1,27 @@
+{
+  "id": "syncthing",
+  "category": "files",
+  "certified": true,
+  "compose_guard_score": 100,
+  "version": "2.2.0",
+  "ram_idle_mb": 60,
+  "ram_peak_mb": 512,
+  "ports_internal": [8384],
+  "ui": {
+    "pt": {
+      "name": "Sincronizacao de Pastas",
+      "short_description": "Mantem as mesmas pastas iguais nos teus computadores e telemoveis, com uma copia na caixa.",
+      "primary_action": "Instalar Sincronizacao",
+      "secondary_action": "Parar e Remover"
+    },
+    "en": {
+      "name": "Folder Sync",
+      "short_description": "Keeps the same folders alike on your computers and phones, with a copy on the box.",
+      "primary_action": "Install Folder Sync",
+      "secondary_action": "Stop and Remove"
+    }
+  },
+  "health_endpoint": "/rest/noauth/health",
+  "backup_paths": ["/data/syncthing/data"],
+  "allowed_actions": ["app.enable", "app.disable", "app.restart", "app.update"]
+}

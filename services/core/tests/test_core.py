@@ -15,7 +15,7 @@ def test_health_and_closed_catalog() -> None:
     assert client.get("/api/health").json()["status"] == "ok"
     catalog = client.get("/api/catalog").json()
     ids = {item["id"] for item in catalog}
-    assert ids == {"nextcloud", "adguard", "vaultwarden", "uptime-kuma"}
+    assert ids == {"nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing"}
     assert all(item["certified"] is True for item in catalog)
 
 

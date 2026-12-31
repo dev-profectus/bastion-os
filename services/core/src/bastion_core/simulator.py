@@ -365,6 +365,12 @@ class BastionSimulator:
                 status=AppStatus.STOPPED,
                 version=self.manifests["uptime-kuma"].version,
             ),
+            "syncthing": AppRuntimeState(
+                id="syncthing",
+                enabled=False,
+                status=AppStatus.STOPPED,
+                version=self.manifests["syncthing"].version,
+            ),
         }
         if self.mode == "live":
             for runtime in self.apps.values():
