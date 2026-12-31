@@ -4,8 +4,8 @@
 # the other one instead. Without a place, it goes where the last backup went.
 # Exit status, which bastion-agent turns into the result the owner sees:
 #   0 done, 3 the USB drive is not connected, 4 there is no room, 5 the backups do not open,
-#   6 the data of an app could not be copied whole, 7 some files could not be read,
-#   8 it took too long, 1 anything else.
+#   6 the data of an app could not be copied whole, and everything else was, 7 some files could not
+#   be read, 8 it took too long, 1 anything else.
 set -euo pipefail
 umask 077  # the dumps hold whole databases
 
@@ -15,7 +15,8 @@ STATE_DIR="/var/lib/bastion"
 BACKUPS_DIR="$STATE_DIR/backups"
 STATUS_FILE="$STATE_DIR/backup-status.json"
 APPS_DIR="${BASTION_APPS_ROOT:-/srv/bastion/apps}"
-TIME_LIMIT="${BASTION_BACKUP_LIMIT:-330m}"           # bastion-agent gives up after 6 hours
+TIME_LIMIT="${BASTION_BACKUP_LIMIT:-20400}"  # seconds for all of it: bastion-agent waits 6 hours
+APP_LIMIT="${BASTION_APP_LIMIT:-1800}"       # seconds for the data of one app
 RESERVE_KB="${BASTION_BACKUP_RESERVE_KB:-2097152}"  # 2 GiB, left free on the disk
 
 TARGET="${1:-}"
@@ -32,11 +33,34 @@ usb_ready() {
   mountpoint -q "$USB_DIR" && ls "$USB_DIR" >/dev/null 2>&1
 }
 
+same_drive() {
+  usb_ready && [[ "$USB_DIR" -ef /proc/self/fd/8 ]]
+}
+
+# Nothing here may wait for ever, or no other action of the box would run: bounded SECONDS COMMAND...
+# Interrupted, restic removes its lock; ended in any other way, it does not. In the foreground, all
+# of it is one group of processes, which bastion-agent can end at once.
+bounded() {
+  local limit="$1" left=$((TIME_LIMIT - SECONDS))
+  shift
+  if ((left < limit)); then limit=$left; fi
+  if ((limit <= 0)); then return 124; fi
+  timeout --foreground --signal=INT --kill-after=60s "$limit" "$@"
+}
+
+repo() {
+  bounded "$TIME_LIMIT" restic "$@"
+}
+
 finish() {
   local code=$?
   rm -f "$DUMP.tmp"  # a dump is renamed once whole: a failed one keeps the last good copy
-  if [[ "$code" != 0 && "$TARGET" == "usb" ]] && ! usb_ready; then
+  if [[ "$code" != 0 && "$TARGET" == "usb" ]] && ! same_drive; then
     exit 3  # whatever failed, failed because the drive went away
+  fi
+  if [[ "$code" != 0 ]] && ((SECONDS >= TIME_LIMIT)); then
+    echo "The backup took too long" >&2
+    exit 8
   fi
   # What another command exited with would mean something else here.
   [[ "$code" == 0 || "$code" == "$REASON" ]] || exit 1
@@ -47,7 +71,7 @@ finish() {
 exec 9>/run/bastion-backup.lock
 if ! flock --nonblock 9; then
   echo "Waiting for another backup or check to end" >&2
-  flock 9
+  flock --timeout "$TIME_LIMIT" 9 || fail 8 "The other one did not end"
 fi
 
 if [[ -z "$TARGET" && -f "$STATUS_FILE" ]]; then
@@ -70,7 +94,11 @@ trap finish EXIT
 if [[ "$TARGET" == "usb" ]]; then
   # An empty folder there is the disk of the box, not a drive.
   usb_ready || fail 3 "The USB drive is not connected"
-  export RESTIC_REPOSITORY="$USB_DIR/bastion-restic"
+  # Held open until the end. When a drive goes away, what is left at its place is a folder of the
+  # box, and restic makes there whatever it misses: through this, it can only get errors.
+  exec 8<"$USB_DIR"
+  same_drive || fail 3 "The USB drive was disconnected"
+  export RESTIC_REPOSITORY="/proc/self/fd/8/bastion-restic"
 else
   export RESTIC_REPOSITORY="./restic-repo"
 fi
@@ -87,24 +115,45 @@ free_kb() {
   df --output=avail -k "$RESTIC_REPOSITORY" | tail -n 1 | tr -d ' '
 }
 
-# Room for the data as it is now, less what the backups already take: a disk that fills up half way
-# stops the whole box, when it is the one of the box.
-GROWTH=$(($(size_kb "$APPS_DIR") - $(size_kb "$RESTIC_REPOSITORY")))
-if (($(free_kb) < RESERVE_KB + (GROWTH > 0 ? GROWTH : 0))); then
+# Room for what the data grew since it was last copied there: a disk that fills up half way stops
+# the whole box, when it is the one of the box. The size of the backups does not tell, because they
+# are compressed.
+DATA_KB="$(size_kb "$APPS_DIR")"
+if [[ ! -f "$RESTIC_REPOSITORY/config" ]]; then
+  COPIED_KB=0
+elif [[ -s "copied-$TARGET" ]]; then
+  COPIED_KB="$(<"copied-$TARGET")"
+elif [[ -f "$STATUS_FILE" ]] && grep -q "\"target\": \"$TARGET\"" "$STATUS_FILE"; then
+  COPIED_KB="$DATA_KB"  # a whole one, made by a version that did not write it down
+else
+  COPIED_KB="$(size_kb "$RESTIC_REPOSITORY")"  # the first one was cut short
+fi
+GROWTH=$((DATA_KB - COPIED_KB))
+FREE_KB="$(free_kb)" || fail 1 "The free space could not be read"
+if ((FREE_KB < RESERVE_KB + (GROWTH > 0 ? GROWTH : 0))); then
   fail 4 "There is no room for the backup"
 fi
 
 if [[ ! -f "$RESTIC_REPOSITORY/config" ]]; then
-  restic init --quiet || fail 5 "The backups could not be started there"
+  repo init --quiet || fail 5 "The backups could not be started there"
 fi
 # Left by a backup that was cut short, such a lock stops the ones after it. This only removes the
 # ones whose process has ended.
-restic unlock --quiet || true
-restic snapshots --quiet >/dev/null || fail 5 "The backups do not open"
+repo unlock --quiet || true
+repo snapshots --quiet >/dev/null || fail 5 "The backups do not open"
+
+# An app that cannot be copied whole does not leave the others without a backup. Its files go in as
+# they are, the backup counts as failed, and the good ones before it all stay.
+BROKEN=""
+broken() {
+  BROKEN+=" $1"
+  echo "$2" >&2
+}
 
 RUNNING=""
 if command -v docker >/dev/null; then
-  RUNNING="$(docker ps --format '{{.Names}}')" || fail 6 "Docker does not say what is running"
+  RUNNING="$(bounded 60 docker ps --format '{{.Names}}')" \
+    || broken docker "Docker does not say what is running"
 fi
 running() {
   grep -qx "$1" <<<"$RUNNING"
@@ -114,55 +163,76 @@ running() {
 # first, and only that one is kept. Stopped, its own files are whole.
 EXCLUDES=()
 mkdir -p dumps
-if running bastion-nextcloud-db; then
-  MYSQL_PWD="$(cat "$APPS_DIR/nextcloud/secrets/nc_db_pass")" || fail 6 "No database password"
-  export MYSQL_PWD
-  docker exec -e MYSQL_PWD bastion-nextcloud-db mariadb-dump -unextcloud nextcloud \
-    | gzip -c > "$DUMP.tmp" || fail 6 "The database of Nextcloud could not be copied"
-  unset MYSQL_PWD
+dump_nextcloud() {
+  local -x MYSQL_PWD
+  MYSQL_PWD="$(cat "$APPS_DIR/nextcloud/secrets/nc_db_pass")" || return 1
+  bounded "$APP_LIMIT" docker exec -e MYSQL_PWD bastion-nextcloud-db \
+    mariadb-dump -unextcloud nextcloud | gzip -c > "$DUMP.tmp" || return 1
   mv "$DUMP.tmp" "$DUMP"
-  EXCLUDES+=(--exclude "$APPS_DIR/nextcloud/db")
+}
+if running bastion-nextcloud-db; then
+  if dump_nextcloud; then
+    EXCLUDES+=(--exclude "$APPS_DIR/nextcloud/db")
+  else
+    rm -f "$DUMP.tmp"
+    broken nextcloud "The database of Nextcloud could not be copied"
+  fi
 elif running bastion-nextcloud; then
-  fail 6 "Nextcloud is running without its database"
+  broken nextcloud "Nextcloud is running without its database"
 fi
 
 # Vaultwarden makes its copy beside the database (data/db_<date>.sqlite3). Everything runs in the
 # container, as its own user: nothing here follows what it put in its folder.
 if running bastion-vaultwarden; then
-  docker exec bastion-vaultwarden sh -c 'rm -f /data/db_*.sqlite3 && exec /vaultwarden backup' \
-    >/dev/null || fail 6 "The vault could not be copied"
-  EXCLUDES+=(--exclude "$APPS_DIR/vaultwarden/data/db.sqlite3*")
+  if bounded "$APP_LIMIT" docker exec bastion-vaultwarden \
+    sh -c 'rm -f /data/db_*.sqlite3 && exec /vaultwarden backup' >/dev/null; then
+    EXCLUDES+=(--exclude "$APPS_DIR/vaultwarden/data/db.sqlite3*")
+  else
+    broken vaultwarden "The vault could not be copied"
+  fi
 fi
 
 # The monitor writes to its database all the time. A new one may have none yet.
 if running bastion-uptime-kuma; then
-  docker exec bastion-uptime-kuma sh -c 'cd /app/data && rm -f kuma-backup.db &&
+  if bounded "$APP_LIMIT" docker exec bastion-uptime-kuma \
+    sh -c 'cd /app/data && rm -f kuma-backup.db &&
     { [ ! -f kuma.db ] || exec sqlite3 -cmd ".timeout 10000" kuma.db "$1"; }' \
-    sh "VACUUM INTO 'kuma-backup.db'" >/dev/null || fail 6 "The monitor could not be copied"
-  EXCLUDES+=(--exclude "$APPS_DIR/uptime-kuma/data/kuma.db*")
+    sh "VACUUM INTO 'kuma-backup.db'" >/dev/null; then
+    EXCLUDES+=(--exclude "$APPS_DIR/uptime-kuma/data/kuma.db*")
+  else
+    broken uptime-kuma "The monitor could not be copied"
+  fi
 fi
 
+TAGS=()
+if [[ -n "$BROKEN" ]]; then TAGS=(--tag incomplete); fi
 CODE=0
-# Interrupted, restic removes its lock; ended in any other way, it does not.
-timeout --signal=INT --kill-after=60s "$TIME_LIMIT" \
-  restic backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" --quiet || CODE=$?
+repo backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" "${TAGS[@]}" --quiet || CODE=$?
 case "$CODE" in
   0) ;;
   3) fail 7 "Some files could not be read, so the backup is not complete" ;;
-  124 | 137) fail 8 "The backup took too long" ;;
   *)
-    if (($(free_kb) < 102400)); then
+    if FREE_KB="$(free_kb)" && ((FREE_KB < 102400)); then
       fail 4 "The disk filled up"
     fi
     fail 1 "The backup failed"
     ;;
 esac
 
-# The data is safe by now, so the date below is true even if the old backups stay.
-CLEANED=1
-restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune --quiet || CLEANED=0
+echo "$DATA_KB" > copied.tmp
+mv copied.tmp "copied-$TARGET"
+[[ -z "$BROKEN" ]] || fail 6 "Everything else was copied, but not whole:$BROKEN"
 
-SNAP_COUNT="$(restic snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+# The data is safe by now, so the date below is true even if the old backups stay. By tags, so that
+# an incomplete one never takes the place of the good one of its day.
+CLEANED=1
+repo forget --group-by host,paths,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6 \
+  --prune --quiet || CLEANED=0
+
+SNAP_COUNT="$(repo snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+if [[ "$TARGET" == "usb" ]]; then
+  same_drive || fail 3 "The USB drive was disconnected"
+fi
 NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 cat > status.json <<JSON

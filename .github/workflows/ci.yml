@@ -129,7 +129,9 @@ jobs:
           plug_in
           options="$(findmnt -no OPTIONS /media/bastion-usb)"
           echo "$options"
-          for option in nosuid nodev noexec; do grep -qw "$option" <<<"$options"; done
+          for option in nosuid nodev noexec nosymfollow; do grep -qw "$option" <<<"$options"; done
+          sudo ln -s /etc/hostname /media/bastion-usb/link
+          if sudo cat /media/bastion-usb/link; then exit 1; fi
           backup 0 usb
           backup 0  # by hand, to where the last one went
           sudo cat /var/lib/bastion/backup-status.json
@@ -138,7 +140,22 @@ jobs:
           backup 4 usb
           sudo rm /media/bastion-usb/something-else
 
+          # The drive goes away in the middle of a backup: nothing may be written at its place.
+          sudo sh -c 'head -c 1G /dev/urandom > /srv/bastion/apps/vaultwarden/data/large'
+          good="$(sudo cat /var/lib/bastion/backup-status.json)"
+          backup 3 usb &
+          pulled_out=$!
+          sudo timeout 60 sh -c \
+            'until [ "$(du -sm /media/bastion-usb/bastion-restic | cut -f 1)" -gt 100 ]; do sleep 0.1; done'
+          sudo pkill -STOP -x restic
           sudo systemctl stop "$unit"
+          sudo pkill -CONT -x restic
+          wait "$pulled_out"
+          sudo ls -lA /media/bastion-usb
+          test -z "$(sudo ls -A /media/bastion-usb)"
+          test "$good" = "$(sudo cat /var/lib/bastion/backup-status.json)"
+          sudo rm /srv/bastion/apps/vaultwarden/data/large
+
           sudo losetup -d "$drive"
           backup 3 usb
           if sudo bash deploy/scripts/bastion-restore.sh; then exit 1; fi

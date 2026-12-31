@@ -382,7 +382,12 @@ def test_the_provisioner_installs_the_timer_and_never_turns_it_on() -> None:
 def test_the_drive_is_mounted_where_the_scripts_look_for_it() -> None:
     unit = _unit("bastion-usb.mount")
     where = unit["Mount"]["Where"]
-    assert set(unit["Mount"]["Options"].split(",")) == {"nosuid", "nodev", "noexec"}
+    assert set(unit["Mount"]["Options"].split(",")) == {
+        "nosuid",
+        "nodev",
+        "noexec",
+        "nosymfollow",
+    }
     assert unit["Install"]["WantedBy"] == "dev-disk-by\\x2dlabel-bastion\\x2dusb.device"
     for name in ("backup", "restore", "verify"):
         script = (DEPLOY / "scripts" / f"bastion-{name}.sh").read_text(encoding="utf-8")

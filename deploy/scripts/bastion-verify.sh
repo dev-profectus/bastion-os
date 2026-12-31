@@ -17,6 +17,11 @@ unavailable() {
   exit 3
 }
 
+# Without a drive mounted there, that folder is one of the box.
+usb_ready() {
+  mountpoint -q /media/bastion-usb && [[ -d "$USB_REPO" ]]
+}
+
 # See bastion-backup.sh. The agent runs one job at a time, so this one was started by hand.
 exec 9>/run/bastion-backup.lock
 if ! flock --nonblock 9; then
@@ -29,7 +34,7 @@ TARGET=""
 if [[ -f "$STATUS_FILE" ]]; then
   TARGET="$(sed -n 's/.*"target": "\([a-z]*\)".*/\1/p' "$STATUS_FILE")"
 fi
-if [[ "$TARGET" != "local" && -d "$USB_REPO" ]]; then
+if [[ "$TARGET" != "local" ]] && usb_ready; then
   export RESTIC_REPOSITORY="$USB_REPO"
 elif [[ "$TARGET" == "usb" ]]; then
   unavailable "The last backup went to the USB drive, which is not connected"
@@ -50,6 +55,9 @@ timeout --kill-after=30s "$TIME_LIMIT" \
   restic check --read-data-subset=5% --no-lock --no-cache --quiet || CODE=$?
 if [[ "$CODE" != 0 && ! -f "$RESTIC_REPOSITORY/config" ]]; then
   unavailable "The backups went away during the check"
+fi
+if [[ "$RESTIC_REPOSITORY" == "$USB_REPO" ]] && ! usb_ready; then
+  unavailable "The USB drive was disconnected during the check"
 fi
 case "$CODE" in
   0) echo "BastionOS Restic check OK" ;;

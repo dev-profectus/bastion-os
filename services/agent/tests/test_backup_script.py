@@ -101,10 +101,11 @@ exit "$DUMP_EXIT"
     assert calls[copied].endswith("/vaultwarden backup") and copied < saved
     assert live in calls[saved]
 
-    # Without that copy there is no backup worth calling healthy.
+    # Without that copy the file itself goes in, and the backup is not called good.
     log.unlink()
-    assert _run(tmp_path, script, "", 1) != 0
-    assert "restic backup" not in log.read_text(encoding="utf-8")
+    assert _run(tmp_path, script, "", 1) == 6
+    [saved] = [c for c in log.read_text(encoding="utf-8").splitlines() if "restic backup" in c]
+    assert live not in saved and "--tag incomplete" in saved
 
     # Stopped, the file itself is whole, so it is the one that goes in.
     log.unlink()
@@ -155,8 +156,9 @@ exec sh -c "$asked" "$@"
     assert f"--exclude {data}/kuma.db*" in saved
 
     log.unlink()
-    assert _run(tmp_path, script, "", 1) != 0
-    assert "restic backup" not in log.read_text(encoding="utf-8")
+    assert _run(tmp_path, script, "", 1) == 6
+    [saved] = [c for c in log.read_text(encoding="utf-8").splitlines() if "restic backup" in c]
+    assert "kuma.db*" not in saved and "--tag incomplete" in saved
 
 
 def test_a_backup_waits_for_the_check_that_is_reading(tmp_path: Path) -> None:

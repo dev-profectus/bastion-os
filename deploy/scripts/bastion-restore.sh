@@ -14,7 +14,8 @@ TARGET=""
 if [[ -f "$STATUS_FILE" ]]; then
   TARGET="$(sed -n 's/.*"target": "\([a-z]*\)".*/\1/p' "$STATUS_FILE")"
 fi
-if [[ "$TARGET" != "local" && -d "$USB_REPO" ]]; then
+# Without a drive mounted there, that folder is one of the box.
+if [[ "$TARGET" != "local" && -d "$USB_REPO" ]] && mountpoint -q /media/bastion-usb; then
   export RESTIC_REPOSITORY="$USB_REPO"
 elif [[ "$TARGET" == "usb" ]]; then
   echo "The last backup went to the USB drive, which is not connected" >&2

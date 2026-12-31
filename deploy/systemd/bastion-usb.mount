@@ -5,7 +5,8 @@ Description=USB drive for the BastionOS backups
 [Mount]
 What=/dev/disk/by-label/bastion-usb
 Where=/media/bastion-usb
-Options=nosuid,nodev,noexec
+# No links: a drive that somebody prepared must not lead root to other folders of the box.
+Options=nosuid,nodev,noexec,nosymfollow
 # A drive that was pulled out must not stay there as if it were still connected.
 LazyUnmount=true
 

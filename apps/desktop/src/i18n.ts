@@ -55,7 +55,7 @@ export const copy: Record<Language, Record<string, string>> = {
     backup_unreadable:
       "As cópias que lá estão não abrem com a chave desta caixa. Não as apagues: usa outro disco.",
     backup_app:
-      "Não foi possível copiar os dados de um dos serviços. Confirma que estão todos a funcionar e tenta de novo.",
+      "Os dados de um dos serviços não foram copiados, o resto foi. Confirma que estão todos a funcionar e tenta de novo.",
     backup_incomplete:
       "Houve ficheiros que não se conseguiram ler, por isso a cópia ficou incompleta. Tenta de novo.",
     backup_timeout: "Demorou demasiado e foi interrompida. Tenta de novo.",
@@ -233,7 +233,7 @@ export const copy: Record<Language, Record<string, string>> = {
     backup_unreadable:
       "The backups that are there do not open with the key of this box. Keep them, and use another drive.",
     backup_app:
-      "The data of one of the services could not be copied. Make sure they are all working and try again.",
+      "The data of one of the services was not copied, the rest was. Make sure they are all working and try again.",
     backup_incomplete:
       "Some files could not be read, so the backup is not complete. Try again.",
     backup_timeout: "It took too long and was stopped. Try again.",

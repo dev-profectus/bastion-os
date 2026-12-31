@@ -31,6 +31,7 @@ echo "$RESTIC_REPOSITORY $*" >> "$LOG"
 case "$1" in
   snapshots) [ -z "$NO_SNAPSHOT" ] && echo '[{"id":"abc"}]'; exit "${SNAPSHOTS_EXIT:-0}";;
   check) [ -z "$PULLED_OUT" ] || rm -r "$RESTIC_REPOSITORY"
+    [ -z "$UNMOUNTED" ] || rm "$UNMOUNTED"
     sleep "${CHECK_SLEEP:-0}"; exit "${CHECK_EXIT:-0}";;
 esac
 """
@@ -108,6 +109,9 @@ def test_the_check_has_its_own_time_limit() -> None:
 def _script(tmp_path: Path) -> Path:
     script = _box(tmp_path, "bastion-verify.sh")
     (tmp_path / "bin" / "restic").write_text(RESTIC, encoding="utf-8")
+    mountpoint = tmp_path / "bin" / "mountpoint"
+    mountpoint.write_text(f'#!/bin/sh\n[ -e "{tmp_path}/drive" ]\n', encoding="utf-8")
+    mountpoint.chmod(0o755)
     return script
 
 
@@ -201,6 +205,14 @@ def test_it_checks_the_copy_that_the_last_backup_went_to(tmp_path: Path) -> None
     assert not log.exists()
 
     usb = _usb(tmp_path)
+    assert _run(tmp_path, script) == 3  # a folder of the box, not the drive
+    assert not log.exists()
+
+    drive = tmp_path / "drive"
+    drive.touch()
+    assert _run(tmp_path, script, UNMOUNTED=str(drive)) == 3  # what was read may not be the drive
+    log.unlink()
+    drive.touch()
     assert _run(tmp_path, script) == 0
     assert log.read_text(encoding="utf-8").startswith(f"{usb} ")
 

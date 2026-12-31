@@ -177,7 +177,7 @@ BACKUP_OUTCOMES = {
     "unplugged": ("o disco USB nao estava ligado", "the USB drive was not connected"),
     "full": ("nao havia espaco no destino", "there was no room for it"),
     "unreadable": ("as copias que la estao nao abrem", "the backups that are there do not open"),
-    "app": ("nao foi possivel copiar uma aplicacao", "an app could not be copied"),
+    "app": ("uma aplicacao nao foi copiada, o resto foi", "all was copied except for one app"),
     "incomplete": ("houve ficheiros que nao se leram", "some files could not be read"),
     "timeout": ("excedeu o tempo limite", "it took too long"),
     "error": ("nao foi possivel concluir", "it could not be completed"),

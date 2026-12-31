@@ -15,22 +15,30 @@ from test_backup_script import _box, _env, _run, pytestmark  # noqa: F401
 
 needs_restic = pytest.mark.skipif(not shutil.which("restic"), reason="needs restic")
 
-# Each command of restic can be told how to end; "backup" can also take the drive away.
-RESTIC = """#!/bin/sh
+# Where the backups on the drive are, however its folder ends up.
+USB_REPO = "/proc/self/fd/8/bastion-restic"
+# Like systemd when the drive goes away: its files only stay for who has them open, and at its place
+# is the empty folder of the box.
+PULL_OUT = 'if [ -e "$DRIVE" ]; then mv "$USB" "$USB.gone"; mkdir "$USB"; rm "$DRIVE"; fi'
+# Each command of restic can be told how to end. Like the real one, it makes the folders it misses.
+RESTIC = f"""#!/bin/sh
 echo "$RESTIC_REPOSITORY $*" >> "$LOG"
 case "$*" in *--json*) echo '[1, 2]';; esac
 case "$1" in
-  init) exit "${INIT_EXIT:-0}";;
-  snapshots) exit "${SNAPSHOTS_EXIT:-0}";;
-  backup) [ -z "$PULLED_OUT" ] || rm "$DRIVE"
-    sleep "${BACKUP_SLEEP:-0}"; exit "${BACKUP_EXIT:-0}";;
-  forget) exit "${FORGET_EXIT:-0}";;
+  init) [ -n "$INIT_EXIT" ] || echo > "$RESTIC_REPOSITORY/config"; exit "${{INIT_EXIT:-0}}";;
+  snapshots) exit "${{SNAPSHOTS_EXIT:-0}}";;
+  backup) [ "$PULLED_OUT" != backup ] || {{ {PULL_OUT}; }}
+    mkdir -p "$RESTIC_REPOSITORY/data" && echo > "$RESTIC_REPOSITORY/data/pack"
+    [ -z "$BACKUP_SLEEP" ] || exec sleep "$BACKUP_SLEEP"
+    exit "${{BACKUP_EXIT:-0}}";;
+  forget) exit "${{FORGET_EXIT:-0}}";;
 esac
 """
 DOCKER = """#!/bin/sh
 echo "docker $*" >> "$LOG"
 if [ "$1" = ps ]; then printf '%s\\n' $CONTAINERS; exit "${PS_EXIT:-0}"; fi
-exit "${EXEC_EXIT:-0}"
+case "$*" in *"${HANGS:-nothing hangs}"*) exec sleep 20;; esac
+case "$*" in *"${ONLY:-}"*) exit "${EXEC_EXIT:-0}";; esac
 """
 
 
@@ -57,7 +65,8 @@ class Appliance:
 
     def run(self, *place: str, **extra: str) -> int:
         self.log.write_text("", encoding="utf-8")
-        env = {"LOG": str(self.log), "DRIVE": str(self.drive), "CONTAINERS": "", **extra}
+        env = {"LOG": str(self.log), "DRIVE": str(self.drive), "USB": str(self.usb)}
+        env |= {"CONTAINERS": "", **extra}
         if place:
             return _run(self.root, self.script, "", 0, *place, **env)
         return subprocess.run(  # nosec B603
@@ -93,7 +102,8 @@ def test_without_the_drive_nothing_goes_to_the_disk_of_the_box(box: Appliance) -
 
     box.plug_in()
     assert box.run("usb") == 0
-    assert box.calls("backup")[0].startswith(f"{box.usb}/bastion-restic ")
+    assert box.calls("backup")[0].startswith(f"{USB_REPO} ")
+    assert (box.usb / "bastion-restic" / "data" / "pack").exists()
     assert (box.last()["target"], box.last()["snapshots_count"]) == ("usb", 2)
 
 
@@ -111,7 +121,7 @@ def test_by_hand_it_goes_where_the_last_one_went(box: Appliance) -> None:
     assert box.log.read_text(encoding="utf-8") == ""
 
     box.plug_in()
-    for place, repository in (("usb", f"{box.usb}/bastion-restic "), ("local", "./restic-repo ")):
+    for place, repository in (("usb", f"{USB_REPO} "), ("local", "./restic-repo ")):
         assert box.run(place) == 0
         assert box.run() == 0
         assert box.calls("backup")[0].startswith(repository)
@@ -124,7 +134,7 @@ def test_by_hand_it_goes_where_the_last_one_went(box: Appliance) -> None:
         ({"SNAPSHOTS_EXIT": "1"}, 5),
         ({"BACKUP_EXIT": "1"}, 1),
         ({"BACKUP_EXIT": "3"}, 7),
-        ({"BACKUP_SLEEP": "20", "BASTION_BACKUP_LIMIT": "1s"}, 8),
+        ({"BACKUP_SLEEP": "20", "BASTION_BACKUP_LIMIT": "2"}, 8),
         ({"PS_EXIT": "1"}, 6),
         ({"CONTAINERS": "bastion-nextcloud"}, 6),  # its database is not
         # What the command in the container exited with is not one of the reasons of the script.
@@ -142,10 +152,41 @@ def test_the_script_tells_the_failures_apart(
     assert box.calls("forget") == []  # nor is any older one removed
 
 
-def test_a_drive_pulled_out_half_way_is_not_blamed_on_the_backup(box: Appliance) -> None:
+@pytest.mark.parametrize("code", ["0", "1"])
+@pytest.mark.parametrize("when", ["measuring", "backup"])
+def test_a_drive_pulled_out_half_way_leaves_nothing_in_the_box(
+    box: Appliance, when: str, code: str
+) -> None:
+    """At its place there is a folder of the box again, where restic went on and ended well."""
+    box._tool("du", f'#!/bin/sh\n[ "$PULLED_OUT" != measuring ] || {{ {PULL_OUT}; }}\necho 8\n')
     box.plug_in()
-    assert box.run("usb", PULLED_OUT="1", BACKUP_EXIT="1") == 3
+    assert box.run("usb", PULLED_OUT=when, BACKUP_EXIT=code) == 3
     assert not box.status.exists()
+    assert list(box.usb.iterdir()) == []
+
+
+def test_a_broken_app_does_not_leave_the_others_without_a_backup(box: Appliance) -> None:
+    apps = {"CONTAINERS": "bastion-nextcloud-db bastion-vaultwarden bastion-uptime-kuma"}
+    left_out = {
+        "bastion-nextcloud-db": "nextcloud/db",
+        "bastion-vaultwarden": "vaultwarden/data/db.sqlite3*",
+        "bastion-uptime-kuma": "uptime-kuma/data/kuma.db*",
+    }
+    assert box.run("local", **apps) == 0
+    good = box.status.read_bytes()
+    for broken in left_out:
+        refuses = {"ONLY": broken, "EXEC_EXIT": "1"}
+        for how in (refuses, {"HANGS": broken, "BASTION_APP_LIMIT": "1"}):
+            assert box.run("local", **apps, **how) == 6
+            [saved] = box.calls(f"backup {box.root}/apps ")
+            assert "--tag incomplete" in saved
+            for app, files in left_out.items():
+                # Without a whole copy of its database, what there is goes in.
+                assert (f"--exclude {box.root}/apps/{files}" in saved) is (app != broken)
+            assert box.calls("forget") == []
+            assert box.status.read_bytes() == good
+    dumps = box.root / "state" / "backups" / "dumps"
+    assert [dump.name for dump in dumps.iterdir()] == ["nextcloud-db.sql.gz"]
 
 
 def test_a_backup_is_good_even_if_the_old_ones_stay(box: Appliance) -> None:
@@ -153,16 +194,31 @@ def test_a_backup_is_good_even_if_the_old_ones_stay(box: Appliance) -> None:
     assert box.last()["last_status"] == "healthy"
 
 
-def test_the_data_has_to_fit_before_anything_is_written(box: Appliance) -> None:
-    photo = box.root / "apps" / "nextcloud" / "photo"
-    photo.write_bytes(os.urandom(3 * 2**20))
-    box._tool("df", "#!/bin/sh\necho Avail\necho 2048\n")
-    assert box.run("local", BASTION_BACKUP_RESERVE_KB="0") == 4
-    assert box.calls("") == []
+def test_there_has_to_be_room_for_what_the_data_grew(box: Appliance) -> None:
+    """Not for all of it: compressed, the backups take less than the data that is in them."""
+    box._tool("du", '#!/bin/sh\ncase "$2" in *restic-repo) echo 10;; *) echo "$DATA";; esac\n')
+    box._tool("df", '#!/bin/sh\necho Avail\necho "$FREE"\n')
 
-    # It is in the backups already: this time there is nothing to add.
-    shutil.copy(photo, box.root / "state" / "backups" / "restic-repo" / "pack")
-    assert box.run("local", BASTION_BACKUP_RESERVE_KB="0") == 0
+    def run(data: int, free: int) -> int:
+        return box.run("local", DATA=str(data), FREE=str(free), BASTION_BACKUP_RESERVE_KB="50")
+
+    assert run(1000, 1049) == 4
+    assert box.calls("") == []
+    assert run(1000, 1050) == 0
+    assert run(1000, 50) == 0
+    assert run(1200, 249) == 4
+    assert run(1200, 250) == 0
+    assert run(300, 49) == 4  # what is kept free is always kept
+
+    backups = box.root / "state" / "backups"
+    (backups / "copied-local").unlink()  # a version that did not write it down
+    assert run(5000, 50) == 0
+    (backups / "copied-local").unlink()
+    box.status.unlink()  # and one that was cut short: it has 10 of the data
+    assert run(1000, 1039) == 4
+    assert run(1000, 1040) == 0
+    box._tool("df", "#!/bin/sh\nexit 1\n")
+    assert run(1000, 0) == 1
 
 
 def test_the_locks_go_first_and_the_retention_last(box: Appliance) -> None:
@@ -172,6 +228,7 @@ def test_the_locks_go_first_and_the_retention_last(box: Appliance) -> None:
     assert order == ["init", "unlock", "snapshots", "backup", "forget", "snapshots"]
     [forget] = box.calls("forget")
     assert "--keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune" in forget
+    assert "--group-by host,paths,tags" in forget  # incomplete ones do not push good ones out
 
 
 def test_a_stopped_nextcloud_is_copied_with_its_own_database(box: Appliance) -> None:
@@ -194,6 +251,10 @@ def test_a_restore_reads_the_place_of_the_last_backup(tmp_path: Path) -> None:
     assert box.log.read_text(encoding="utf-8") == ""
 
     repository.mkdir(parents=True)
+    assert box.run() == 1  # a folder of the box, not the drive
+    assert box.log.read_text(encoding="utf-8") == ""
+
+    box.plug_in()
     assert box.run() == 0
     assert box.calls("restore")[0].startswith(f"{repository} ")
 
