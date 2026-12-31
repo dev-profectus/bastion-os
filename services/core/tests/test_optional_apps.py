@@ -12,7 +12,6 @@ from test_queue_integrity import Box
 
 from bastion_core.app import create_app
 
-MONITOR = {"app_id": "uptime-kuma"}
 optional_apps = pytest.mark.parametrize("app_id", ["uptime-kuma", "syncthing"])
 
 
@@ -30,12 +29,23 @@ def test_the_app_is_off_unless_it_is_chosen(app_id: str) -> None:
         assert client.get("/api/state").json()["apps"][app_id]["status"] == status
 
 
-@pytest.mark.parametrize("message", ["Reiniciar o monitor", "Restart Uptime Kuma"])
-def test_the_assistant_knows_the_monitor_by_name(message: str) -> None:
+@pytest.mark.parametrize(
+    "message, app_id, name",
+    [
+        ("Reiniciar o monitor", "uptime-kuma", "Monitor de Servicos"),
+        ("Restart Uptime Kuma", "uptime-kuma", "Monitor de Servicos"),
+        ("Reiniciar o Syncthing", "syncthing", "Sincronizacao de Pastas"),
+        ("Podes reiniciar a sincroniza\u00e7\u00e3o", "syncthing", "Sincronizacao de Pastas"),
+        ("Restart the folder sync", "syncthing", "Sincronizacao de Pastas"),
+        ("Reiniciar a cloud, que nao sincroniza", "nextcloud", "Os Meus Ficheiros"),
+    ],
+)
+def test_the_assistant_knows_the_apps_by_name(message: str, app_id: str, name: str) -> None:
     body = {"message": message, "language": "pt", "prefer_ollama": False}
     reply = TestClient(create_app()).post("/api/ai/chat", json=body).json()
-    assert (reply["proposal"]["action"], reply["proposal"]["params"]) == ("app.restart", MONITOR)
-    assert "Monitor de Servicos" in reply["reply"]
+    proposal = reply["proposal"]
+    assert (proposal["action"], proposal["params"]) == ("app.restart", {"app_id": app_id})
+    assert name in reply["reply"]
 
 
 @optional_apps

@@ -278,6 +278,8 @@ class LocalAICopilot:
             is_shield = any(w in low for w in ("escudo", "shield", "anuncio"))
             is_vault = any(w in low for w in ("cofre", "vault", "palavras-passe", "password"))
             is_monitor = any(w in low for w in ("monitor", "uptime", "kuma"))
+            # The cloud synchronises files too: when it is named, it is the one that is meant.
+            is_sync = "cloud" not in low and any(w in low for w in ("sync", "sincroniz"))
             app_id = (
                 "adguard"
                 if is_shield
@@ -285,6 +287,8 @@ class LocalAICopilot:
                 if is_vault
                 else "uptime-kuma"
                 if is_monitor
+                else "syncthing"
+                if is_sync
                 else "nextcloud"
             )
             ui = self.engine.manifests[app_id].ui
