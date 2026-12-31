@@ -38,6 +38,7 @@ A review of the above, on 2026-12-31. Each finding is described in [`SECURITY_AU
 - **P2:** a running Nextcloud without its database, or without the password for it, was backed up as if it were whole. It is now a failed backup. With Nextcloud stopped, the files of its database go in too, instead of only the last copy.
 - **P3:** a restore used the USB drive when there was one, even if the last backup had gone to the disk of the box.
 - **P3:** any user of the box could read the password of the Nextcloud database in the list of processes during a backup.
+- **P2:** the Ansible playbook brought the new units to a box and left the old backup scripts. The one of 1.10.1 ignores the place it is given: asked for the USB drive with none connected, it copied to the disk of the box and ended well. The playbook now installs the scripts that come with the code of the box, and restarts the agent as well as the core. It still needs a box that the provisioner has installed, and does not update its code.
 - **P2:** installing an app gave up after 180 seconds, with the image still downloading, so the first installation failed on a slow connection. It now has the 30 minutes that an update has.
 
 ### Changed

@@ -408,6 +408,17 @@ def test_the_provisioner_installs_the_timer_and_never_turns_it_on() -> None:
     assert playbook.count("bastion-backup.timer") == 1  # copied
 
 
+def test_the_provisioner_and_the_playbook_install_every_script() -> None:
+    provisioner = (DEPLOY / "provision-appliance.sh").read_text(encoding="utf-8")
+    playbook = (DEPLOY / "ansible" / "playbook.yml").read_text(encoding="utf-8")
+    names = [path.name for path in (DEPLOY / "scripts").iterdir()]
+    assert len(names) == 3
+    for name in names:
+        source = f'"$REPO_DIR/deploy/scripts/{name}"'
+        assert f"install -m 0750 {source} /usr/local/sbin/{name}\n" in provisioner
+        assert f"        - {name}\n" in playbook
+
+
 def test_the_drive_is_mounted_where_the_scripts_look_for_it() -> None:
     unit = _unit("bastion-usb.mount")
     where = unit["Mount"]["Where"]

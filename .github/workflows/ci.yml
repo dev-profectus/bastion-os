@@ -82,6 +82,48 @@ jobs:
           test "$(automatic)" = True
           sudo systemctl disable --now bastion-backup.timer
           test "$(automatic)" = False
+      - name: The playbook gives an old box the new scripts and restarts its services
+        run: |
+          cd /opt/bastion-os
+          sudo python3 -m venv services/agent/.venv
+          sudo services/agent/.venv/bin/pip install -q -e services/agent
+          sudo apt-get update -qq && sudo apt-get install -y -qq avahi-daemon
+          echo "BASTION_PAIRING_CODE=BSTN-$(openssl rand -hex 4)" | sudo tee -a /etc/bastion/core.env > /dev/null
+
+          # Without its first task: the docker.io of Ubuntu would replace the Docker of the runner.
+          playbook() {
+            sudo "$(command -v ansible-playbook)" --inventory bastion_boxes, --connection local \
+              --start-at-task "Create unprivileged *" deploy/ansible/playbook.yml > "$RUNNER_TEMP/play" \
+              || { cat "$RUNNER_TEMP/play"; return 1; }
+            tail -n 3 "$RUNNER_TEMP/play"
+          }
+          both() { systemctl show --property "$1" --value bastion-agent bastion-core | xargs; }
+          healthy() {
+            sleep 5  # one that cannot start would have tried again by now
+            test "$(both ActiveState) $(both NRestarts)" = "active active 0 0" \
+              && sudo curl -fsS --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt --output /dev/null \
+                --resolve bastion.local:8420:127.0.0.1 https://bastion.local:8420/api/health \
+              || { sudo journalctl --no-pager -n 60 -u bastion-agent -u bastion-core; return 1; }
+          }
+
+          playbook
+          healthy
+          echo "# from before the update" | sudo tee /usr/local/sbin/bastion-backup.sh > /dev/null
+          read -r agent core <<< "$(both MainPID)"
+          playbook
+          for script in deploy/scripts/*.sh; do
+            sudo cmp "$script" "/usr/local/sbin/$(basename "$script")"
+            test "$(sudo stat -c '%a %U:%G' "/usr/local/sbin/$(basename "$script")")" = "750 root:root"
+          done
+          healthy
+          read -r new_agent new_core <<< "$(both MainPID)"
+          test "$new_agent" != "$agent"
+          test "$new_core" != "$core"
+
+          # With nothing new, it leaves a backup that is running alone.
+          playbook
+          grep -q " changed=0 " "$RUNNER_TEMP/play"
+          test "$(both MainPID)" = "$new_agent $new_core"
 
   python-agent:
     name: Host Agent (Pytest & Ruff, ${{ matrix.os }})

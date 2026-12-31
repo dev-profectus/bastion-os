@@ -1,7 +1,10 @@
 ---
+# For a box that provision-appliance.sh has installed: the code, what it depends on and the keys come
+# from there. To update the code of a box, run the provisioner again, not only this.
 - name: Provision BastionOS Sovereign Appliance (Intel N100 / Ubuntu LTS)
   hosts: bastion_boxes
   become: true
+  force_handlers: true  # the next run changes nothing, so it would not restart them either
   vars:
     bastion_repo_dir: /opt/bastion-os
     # Set bastion_weekly_verify to true or false to turn the weekly check of the backups on or off.
@@ -32,6 +35,22 @@
         dest: /etc/avahi/services/bastion.service
         mode: "0644"
 
+    # From the box and not from here: they have to be the ones that its agent knows. An older
+    # bastion-backup.sh ignores the place it is given, and copies to another one without a word.
+    - name: Install the backup scripts
+      ansible.builtin.copy:
+        src: "{{ bastion_repo_dir }}/deploy/scripts/{{ item }}"
+        remote_src: true
+        dest: "/usr/local/sbin/{{ item }}"
+        owner: root
+        group: root
+        mode: "0750"
+      loop:
+        - bastion-backup.sh
+        - bastion-restore.sh
+        - bastion-verify.sh
+      notify: Restart the agent and the core
+
     - name: Deploy hardened systemd units
       ansible.builtin.copy:
         src: "../systemd/{{ item }}"
@@ -45,7 +64,7 @@
         # Off until the owner turns it on in the app, with a signature.
         - bastion-backup.service
         - bastion-backup.timer
-      notify: Restart the core
+      notify: Restart the agent and the core
 
     # In this folder, an entry for the same place in /etc/fstab wins over it.
     - name: Create the folder for the unit of the USB drive
@@ -88,9 +107,13 @@
       when: bastion_weekly_verify is defined
 
   handlers:
-    # A running core would keep the old unit, and with it plain HTTP.
-    - name: Restart the core
+    # Running ones would keep the old units and the old code. A job that is running then is
+    # reported as interrupted, as it is when the provisioner runs.
+    - name: Restart the agent and the core
       ansible.builtin.systemd:
-        name: bastion-core
+        name: "{{ item }}"
         state: restarted
         daemon_reload: true
+      loop:
+        - bastion-agent
+        - bastion-core
