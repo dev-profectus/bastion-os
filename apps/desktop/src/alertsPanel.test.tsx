@@ -16,9 +16,47 @@ const alert = (over: Partial<Alert>): Alert => ({
   ...over,
 });
 
+const panel = () => screen.queryByRole("region", { name: "Avisos da Caixa" });
+
 test("a box with nothing wrong has no panel", () => {
   const { container } = render(<AlertsPanel t={copy.pt} alerts={[]} />);
-  expect(container.innerHTML).toBe("");
+  expect(panel()).toBeNull();
+  expect(container.textContent).toBe("");
+});
+
+test("a screen reader hears of a new alert, and not of each figure that moves", () => {
+  const { rerender } = render(<AlertsPanel t={copy.pt} alerts={[]} />);
+  // It has to be there before, or the first alert is not announced.
+  const spoken = screen.getByRole("status");
+  const show = (...alerts: Alert[]) => {
+    rerender(<AlertsPanel t={copy.pt} alerts={alerts} />);
+    expect(screen.getByRole("status")).toBe(spoken);
+    return spoken.firstChild;
+  };
+  const stale = show(alert({ code: "readings_stale", value: 11 }));
+  expect(stale?.textContent).toBe("Avisos da caixa: 1");
+  expect(panel()?.contains(spoken)).toBe(false);
+  // Every minute, for as long as the box is quiet.
+  expect(show(alert({ code: "readings_stale", value: 12 }))).toBe(stale);
+  // Another one in its place is news, even if there are as many as before.
+  expect(show(alert({ code: "ram_high", value: 95 }))).not.toBe(stale);
+  expect(show()).toBeNull();
+});
+
+test.each([
+  ["pt", "critical", "Grave:"],
+  ["pt", "warning", "Atenção:"],
+  ["pt", "info", "Para saber:"],
+  ["en", "critical", "Serious:"],
+  // Names that every object has are not a severity either.
+  ["en", "constructor", "Attention:"],
+  ["en", "__proto__", "Attention:"],
+] as const)("how serious it is does not depend on the colour: %s %s", (lang, severity, word) => {
+  render(<AlertsPanel t={copy[lang]} alerts={[alert({ severity, value: 90 })]} />);
+  const [row] = screen.getAllByRole("listitem");
+  expect(row.textContent?.startsWith(`${word} `)).toBe(true);
+  expect(row.className).toMatch(/ border-\w+-\d+\/?\d* text-\w+-\d+$/);
+  expect(row.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
 });
 
 test.each<[Partial<Alert>, RegExp, RegExp]>([
@@ -66,11 +104,11 @@ test("the panel keeps the order of the box and shows none of its text", () => {
     />
   );
   const rows = screen.getAllByRole("listitem");
-  expect(rows.map((row) => row.dataset.severity)).toEqual([
-    "critical",
-    "warning",
-    "info",
-    "apocalyptic",
+  expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual([
+    "Grave:",
+    "Atenção:",
+    "Para saber:",
+    "Atenção:",
   ]);
   expect(document.body.textContent).not.toMatch(/Texto da caixa|Liga para/);
   // One that this app does not know looks like a warning, and never like good news.

@@ -161,7 +161,7 @@ test("an alert changes the headline and shows below what waits for an approval",
   stubApi();
   render(<App />);
   expect(await screen.findByText("A tua caixa precisa de atenção")).toBeTruthy();
-  const panel = screen.getByRole("status", { name: "Avisos da Caixa" });
+  const panel = screen.getByRole("region", { name: "Avisos da Caixa" });
   expect(panel.textContent).toContain("O disco está a 95%");
   // The same figure as in the card of the hardware.
   expect(screen.getByText(/90\/100 GB \(95%\)/)).toBeTruthy();
