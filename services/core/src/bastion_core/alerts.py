@@ -107,7 +107,7 @@ def _checks(state: ApplianceState, now: datetime) -> Iterator[Alert]:
 
 
 def _resources(state: ApplianceState) -> Iterator[Alert]:
-    # The fullest one: the box has a single disk, or two that hold the same.
+    # The fullest one: the box has a single disk, two that hold the same, or one for the apps.
     disk = max((p for d in state.hardware.disks if (p := disk_percent(d)) is not None), default=0)
     if disk > DISK_WARNING:
         yield Alert(

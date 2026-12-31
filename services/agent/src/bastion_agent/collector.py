@@ -254,6 +254,31 @@ def automatic_backups(units: Path = Path("/etc/systemd/system")) -> bool | None:
     return (units / "timers.target.wants" / "bastion-backup.timer").is_symlink()
 
 
+def _disks(data_root: Path, apps_root: Path) -> list[dict[str, Any]]:
+    """The disk of the system, and the one of the apps when they have their own."""
+    places = {"System / Data": data_root}
+    try:
+        if os.stat(apps_root).st_dev != os.stat(data_root).st_dev:
+            places["Apps"] = apps_root
+    except OSError:
+        pass  # there is no folder of the apps yet
+    disks = []
+    for slot, place in places.items():
+        disk = shutil.disk_usage(str(place))
+        disks.append(
+            {
+                "slot": slot,
+                "model": "Local Storage",
+                "size_gb": round(disk.total / (1024**3)),
+                "used_gb": round(disk.used / (1024**3), 1),
+                "free_gb": round(disk.free / (1024**3), 1),
+                "temp_c": None,
+                "smart_status": "UNKNOWN",
+            }
+        )
+    return disks
+
+
 def collect_host_snapshot(
     data_root: Path = Path("/"),
     *,
@@ -263,7 +288,6 @@ def collect_host_snapshot(
 ) -> dict[str, Any]:
     """What the box is doing now. `before` is the last snapshot, for what Docker does not say."""
     ram_total, ram_used = _read_linux_ram_mb()
-    disk = shutil.disk_usage(str(data_root))
     docker_map = _collect_docker_states()
     resolved_apps = apps_root or Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
     resolved_state = state_dir or Path("/var/lib/bastion")
@@ -293,17 +317,7 @@ def collect_host_snapshot(
             "ollama_loaded": False,
             "ollama_model": os.environ.get("BASTION_OLLAMA_MODEL", "llama3.2:3b"),
             "raid_status": "UNKNOWN",
-            "disks": [
-                {
-                    "slot": "System / Data",
-                    "model": "Local Storage",
-                    "size_gb": round(disk.total / (1024**3)),
-                    "used_gb": round(disk.used / (1024**3), 1),
-                    "free_gb": round(disk.free / (1024**3), 1),
-                    "temp_c": None,
-                    "smart_status": "UNKNOWN",
-                }
-            ],
+            "disks": _disks(data_root, resolved_apps),
             "usb_backup_connected": usb_connected,
             "usb_backup_label": "bastion-usb" if usb_connected else None,
         },

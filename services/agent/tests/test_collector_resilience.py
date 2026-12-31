@@ -280,3 +280,35 @@ def test_the_last_snapshot_is_not_trusted_for_anything_else(
     apps = _agent_starts(monkeypatch, tmp_path)
     assert set(apps) == set(collector.CERTIFIED_TEMPLATES)
     assert set(apps.values()) == {(False, "stopped")}
+
+
+@pytest.mark.parametrize("own_disk, expected", [(False, [10.0]), (True, [10.0, 95.0])])
+def test_the_disk_of_the_apps_is_measured_when_they_have_their_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, own_disk: bool, expected: list[float]
+) -> None:
+    # It is the one that fills up. Measuring only the other one, no alert would come.
+    apps = tmp_path / "apps"
+    apps.mkdir()
+    gib, real = 1024**3, os.stat
+
+    class Usage:
+        def __init__(self, place: str) -> None:
+            self.used = (95 if Path(place) == apps else 10) * gib
+            self.total, self.free = 100 * gib, 100 * gib - self.used
+
+    def device(place: Any, **options: Any) -> Any:
+        found = real(place, **options)
+        if Path(place) != apps:
+            return found
+        other = found.st_dev + own_disk
+        return os.stat_result((*found[:2], other, *found[3:10]))
+
+    monkeypatch.setattr(collector.shutil, "disk_usage", Usage)
+    monkeypatch.setattr(collector.os, "stat", device)
+    disks = collector._disks(tmp_path, apps)
+    assert [disk["used_gb"] for disk in disks] == expected
+    assert len({disk["slot"] for disk in disks}) == len(disks)
+
+
+def test_a_box_without_a_folder_of_apps_still_has_a_disk(tmp_path: Path) -> None:
+    assert len(collector._disks(tmp_path, tmp_path / "missing")) == 1

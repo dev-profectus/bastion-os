@@ -37,6 +37,7 @@ import {
 import { knownAction } from "./actions";
 import { AlertsPanel, isPressing } from "./AlertsPanel";
 import { AuditCheck } from "./AuditCheck";
+import { fullestDisk } from "./disk";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
 import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
 import { DiagnosticsExport } from "./DiagnosticsExport";
@@ -664,10 +665,7 @@ export default function App() {
   const ramTotal = state.hardware.ram_total_mb;
   const ramKnown = !waiting && ramUsed !== null && ramTotal !== null && ramTotal > 0;
   const ramPct = ramKnown ? Math.round((ramUsed / ramTotal) * 100) : 0;
-  const disk = state.hardware.disks[0];
-  // Linux keeps a part of the disk for root, so it is full for the apps before it is 100% used.
-  const diskSize = disk && (typeof disk.free_gb === "number" ? disk.used_gb + disk.free_gb : disk.size_gb);
-  const diskPct = disk && diskSize ? Math.round((disk.used_gb / diskSize) * 100) : 0;
+  const disk = fullestDisk(state.hardware.disks);
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
   const verified = state.backup.last_verify_status;
@@ -1113,7 +1111,7 @@ export default function App() {
                 <div className="flex items-center justify-between text-xs text-slate-400">
                   <span>
                     <HardDrive className="w-3.5 h-3.5 inline mr-1" />
-                    {state.hardware.raid_status === "UNKNOWN" ? t.diskHealthUnknown : state.hardware.raid_status} · {disk ? `${disk.used_gb.toFixed(0)}/${disk.size_gb} GB (${diskPct}%)` : ""}
+                    {state.hardware.raid_status === "UNKNOWN" ? t.diskHealthUnknown : state.hardware.raid_status} · {disk ? `${disk.used.toFixed(0)}/${disk.size} GB (${disk.percent}%)` : ""}
                   </span>
                   <span>
                     Ollama{state.hardware.ollama_model ? ` (${state.hardware.ollama_model})` : ""}:{" "}
