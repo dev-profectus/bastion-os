@@ -27,7 +27,7 @@ jobs:
       - name: Run Pytest
         working-directory: services/core
         run: pytest -v
-      - name: The weekly check queues one job from inside the sandbox of its unit
+      - name: Each timer queues one job from inside the sandbox of its unit
         run: |
           # What the provisioner sets up, as far as this unit needs it.
           sudo useradd --system --no-create-home --shell /usr/sbin/nologin bastion
@@ -39,27 +39,39 @@ jobs:
           sudo install -d -g bastion -m 0750 /etc/bastion
           printf 'BASTION_MODE=live\nBASTION_DB_PATH=/var/lib/bastion/core.db\nBASTION_AGENT_SECRET=%s\n' \
             "$(openssl rand -hex 32)" | sudo tee /etc/bastion/core.env > /dev/null
-          sudo cp deploy/systemd/bastion-verify.service deploy/systemd/bastion-verify.timer /etc/systemd/system/
+          sudo cp deploy/systemd/bastion-{verify,backup}.{service,timer} /etc/systemd/system/
           sudo systemctl daemon-reload
-          sudo systemd-analyze verify --recursive-errors=no bastion-verify.service bastion-verify.timer
+          sudo systemd-analyze verify --recursive-errors=no bastion-{verify,backup}.{service,timer}
 
           as_core() { sudo -u bastion services/core/.venv/bin/python -c "$1"; }
-          as_core "from bastion_core.store import BastionStore; BastionStore('/var/lib/bastion/core.db', agent_secret='x')"
+          store="from bastion_core.store import BastionStore; store = BastionStore('/var/lib/bastion/core.db', agent_secret='x')"
+          as_core "$store"
           jobs() {
-            as_core "import sqlite3; print(sqlite3.connect('/var/lib/bastion/core.db').execute('SELECT action, status, source FROM action_queue').fetchall())"
+            as_core "import sqlite3; print(sqlite3.connect('/var/lib/bastion/core.db').execute('SELECT action, params_json, status, source FROM action_queue ORDER BY created_at').fetchall())"
           }
-          ask() { sudo systemctl start bastion-verify.service || { sudo journalctl -u bastion-verify.service; exit 1; }; }
-          ask
+          ask() { sudo systemctl start "bastion-$1.service" || { sudo journalctl -u "bastion-$1.service"; exit 1; }; }
+          ask verify
+          ask backup
           jobs
-          test "$(jobs)" = "[]"  # no backup yet
+          test "$(jobs)" = "[]"  # no backup yet, and nobody chose where to
           echo '{}' | sudo tee /var/lib/bastion/backup-status.json > /dev/null
-          ask
-          ask
+          as_core "$store; store.save_kv('appliance_state', {'wizard_completed': True, 'backup': {'target': 'usb'}})"
+          ask verify
+          ask verify
+          ask backup
+          ask backup
           jobs
-          test "$(jobs)" = "[('backup.verify', 'approved', 'schedule')]"
+          test "$(jobs)" = "[('backup.verify', '{}', 'approved', 'schedule'), ('backup.run_now', '{\"target\":\"usb\"}', 'approved', 'schedule')]"
 
-          sudo systemctl enable --now bastion-verify.timer
-          systemctl list-timers bastion-verify.timer --no-pager | grep bastion-verify.service
+          automatic() { PYTHONPATH=services/agent/src python3 -c "from bastion_agent.collector import automatic_backups; print(automatic_backups())"; }
+          test "$(automatic)" = False
+          for timer in verify backup; do  # as bastion-agent does with the second
+            sudo systemctl enable --now "bastion-$timer.timer"
+            systemctl list-timers "bastion-$timer.timer" --no-pager | grep "bastion-$timer.service"
+          done
+          test "$(automatic)" = True
+          sudo systemctl disable --now bastion-backup.timer
+          test "$(automatic)" = False
 
   python-agent:
     name: Host Agent (Pytest & Ruff)
@@ -80,6 +92,64 @@ jobs:
       - name: Run Pytest
         working-directory: services/agent
         run: pytest -v
+      - name: A drive with the right name is mounted, backed up to and restored from
+        run: |
+          # What the provisioner sets up, as far as the backups need it.
+          unit="$(systemd-escape --path --suffix=mount /media/bastion-usb)"
+          test "$unit" = 'media-bastion\x2dusb.mount'  # as the playbook has it
+          sudo install -D -m 0644 deploy/systemd/bastion-usb.mount "/usr/local/lib/systemd/system/$unit"
+          sudo systemctl daemon-reload
+          sudo systemctl enable "$unit"
+          sudo install -d -m 0750 /etc/bastion
+          openssl rand -hex 32 | sudo tee /etc/bastion/restic.key > /dev/null
+          sudo install -d /srv/bastion/apps/vaultwarden/data
+          echo precious | sudo tee /srv/bastion/apps/vaultwarden/data/file > /dev/null
+          backup() {  # what it should exit with, then its arguments
+            local expected="$1" code=0
+            shift
+            sudo bash deploy/scripts/bastion-backup.sh "$@" || code=$?
+            echo "backup $*: $code"
+            test "$code" = "$expected"
+          }
+
+          backup 3 usb
+          sudo test ! -e /var/lib/bastion/backups/restic-repo
+
+          truncate -s 4G /tmp/drive.img
+          mkfs.ext4 -q -L bastion-usb /tmp/drive.img
+          plug_in() {
+            drive="$(sudo losetup --find --show /tmp/drive.img)"
+            for _ in $(seq 40); do
+              if mountpoint -q /media/bastion-usb; then return 0; fi
+              sleep 0.5
+            done
+            systemctl status "$unit" --no-pager
+            return 1
+          }
+          plug_in
+          options="$(findmnt -no OPTIONS /media/bastion-usb)"
+          echo "$options"
+          for option in nosuid nodev noexec; do grep -qw "$option" <<<"$options"; done
+          backup 0 usb
+          backup 0  # by hand, to where the last one went
+          sudo cat /var/lib/bastion/backup-status.json
+          sudo bash deploy/scripts/bastion-verify.sh
+          sudo fallocate -l 2G /media/bastion-usb/something-else
+          backup 4 usb
+          sudo rm /media/bastion-usb/something-else
+
+          sudo systemctl stop "$unit"
+          sudo losetup -d "$drive"
+          backup 3 usb
+          if sudo bash deploy/scripts/bastion-restore.sh; then exit 1; fi
+          plug_in
+          sudo bash deploy/scripts/bastion-restore.sh
+          test "$(sudo cat /srv/bastion/restores/latest/srv/bastion/apps/vaultwarden/data/file)" = precious
+
+          # Whoever already mounts something there keeps doing it.
+          echo 'LABEL=another /media/bastion-usb ext4 noauto 0 0' | sudo tee -a /etc/fstab > /dev/null
+          sudo systemctl daemon-reload
+          test "$(systemctl show --property FragmentPath --value "$unit")" = "/run/systemd/generator/$unit"
 
   catalog-check:
     name: Certified Catalog Verification
