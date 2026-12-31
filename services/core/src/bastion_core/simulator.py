@@ -4,9 +4,11 @@ import copy
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
+import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -61,6 +63,8 @@ from bastion_core.models import (
 )
 from bastion_core.recovery import Kits
 from bastion_core.store import BastionStore
+
+logger = logging.getLogger(__name__)
 
 ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     "system.diagnose": (
@@ -422,7 +426,11 @@ class BastionSimulator:
                 outcome = str(proposal.result_message).partition(":")[0]
                 if outcome not in JOB_OUTCOMES[proposal.action] or outcome == "ok":
                     outcome = "error"
-            self._record_result(proposal, outcome, actor="bastion-agent")
+            try:
+                self._record_result(proposal, outcome, actor="bastion-agent")
+            except sqlite3.Error as exc:
+                # The next time, then: a full disk is no reason not to say how the box is.
+                logger.warning("The result of %s could not be recorded: %s", proposal.id, exc)
         self.backup.verify_running = "backup.verify" in unfinished
         self.backup.running = "backup.run_now" in unfinished
         # The last one recorded, not the latest date: after one made with a wrong clock, that

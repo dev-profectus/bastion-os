@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -97,6 +98,30 @@ def _healthy(target: str, at: datetime | str | None = None) -> dict:
         "encrypted_aes256": True,
         "snapshots_count": 4,
     }
+
+
+def test_a_full_disk_does_not_hide_how_the_box_is(
+    box: LiveBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The result could not be recorded, and every reading of the state answered 500."""
+    box.ask("backup.run_now", {"target": "usb"})
+    [job] = box.jobs()
+    box.agent_answers(job, "failed", "full: x")
+    store = box.app.state.engine.store
+    real = store.save_audit_event
+
+    def full(_event: object) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(store, "save_audit_event", full)
+    for _ in range(2):
+        assert (box.backup()["running"], box.backup()["last_run"]) == (False, None)
+        assert box.results() == []
+
+    monkeypatch.setattr(store, "save_audit_event", real)
+    assert box.backup()["last_run"]["outcome"] == "full"
+    assert len(box.results()) == 1
+    assert box.restarted()["last_run"]["outcome"] == "full"
 
 
 # --- where they go -------------------------------------------------------------------------------
