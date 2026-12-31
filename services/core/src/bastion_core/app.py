@@ -151,7 +151,9 @@ def create_app(
     @api.get("/api/metrics")
     def get_metrics() -> Response:
         """Read-only Prometheus text metrics (zero PII, zero secrets)."""
-        text = metrics.render(engine.get_state(), engine.audit.verify_persisted())
+        state, agent = engine.reading()
+        audit = engine.audit.verify_persisted()
+        text = metrics.render(state, agent, audit, now=datetime.now(UTC))
         return Response(text, headers={"Content-Type": metrics.CONTENT_TYPE})
 
     @api.get("/api/state", response_model=ApplianceState)

@@ -698,9 +698,13 @@ class BastionSimulator:
         )
         return state
 
+    @_one_at_a_time
+    def reading(self) -> tuple[ApplianceState, AgentReport]:
+        """The state, with what the same snapshot says about the agent."""
+        return self.get_state(), self._agent_report
+
     def diagnostics(self) -> Diagnostics:
-        with self._engine_lock:
-            state, agent = self.get_state(), self._agent_report
+        state, agent = self.reading()
         # Walking the whole chain takes a while: the rest of the box does not wait for it.
         audit = self.audit.verify_persisted()
         return build(core_version=__version__, state=state, audit=audit, agent=agent)
