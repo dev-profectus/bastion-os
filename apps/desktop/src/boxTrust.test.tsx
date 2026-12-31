@@ -395,7 +395,10 @@ test("pairing keeps the box and the setup is signed for that pairing", async () 
   });
 });
 
-test("the vault is off in the setup until it is chosen, and then it is signed for", async () => {
+test.each([
+  ["vaultwarden", /Cofre de Palavras-passe/, /não aceita registos novos/],
+  ["uptime-kuma", /Monitor de Serviços/, /Cria já a conta/],
+])("%s is off in the setup until it is chosen, and then it is signed for", async (id, name, hint) => {
   const app = (id: string) => ({
     id,
     enabled: false,
@@ -407,7 +410,7 @@ test("the vault is off in the setup until it is chosen, and then it is signed fo
     extra: {},
   });
   const apps = Object.fromEntries(
-    ["nextcloud", "adguard", "vaultwarden"].map((id) => [id, app(id)])
+    ["nextcloud", "adguard", "vaultwarden", "uptime-kuma"].map((id) => [id, app(id)])
   );
   const box = new Box(CODE, stateOf({ wizard_completed: false, paired: false, apps }));
   network({ [REAL]: box });
@@ -415,18 +418,18 @@ test("the vault is off in the setup until it is chosen, and then it is signed fo
   await askForCode();
   typeCode(CODE);
 
-  const vault = await screen.findByRole("checkbox", { name: /Cofre de Palavras-passe/ });
-  expect((vault as HTMLInputElement).checked).toBe(false);
-  expect(screen.queryByText(/não aceita registos novos/)).toBeNull();
-  fireEvent.click(vault);
-  expect(screen.getByText(/não aceita registos novos/)).toBeTruthy();
+  const choice = await screen.findByRole("checkbox", { name });
+  expect((choice as HTMLInputElement).checked).toBe(false);
+  expect(screen.queryByText(hint)).toBeNull();
+  fireEvent.click(choice);
+  expect(screen.getByText(hint)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Entrar na Minha Cloud" }));
 
   await waitFor(() =>
     expect(invoked.find((i) => i.command === "sign_wizard")?.args).toMatchObject({
-      enableApps: ["nextcloud", "adguard", "vaultwarden"],
+      enableApps: ["nextcloud", "adguard", id],
     })
   );
 });

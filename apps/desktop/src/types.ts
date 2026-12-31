@@ -54,6 +54,15 @@ export interface BackupState {
   last_verify_status?: "never" | "ok" | "damaged" | "error";
   last_verified_at?: string | null;
   verify_running?: boolean;
+  /** The last checks, newest first. Boxes up to 1.10 omit it. */
+  verify_history?: VerifyRecord[];
+}
+
+export interface VerifyRecord {
+  finished_at: string;
+  outcome: "ok" | "damaged" | "unavailable" | "timeout" | "error";
+  /** Asked for by the weekly timer of the box. */
+  scheduled: boolean;
 }
 
 export interface ActionProposal {

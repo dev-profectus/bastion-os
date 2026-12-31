@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   Bot,
   CheckCircle2,
   Cpu,
@@ -34,8 +35,11 @@ import {
 } from "./api";
 import { knownAction } from "./actions";
 import { AuditCheck } from "./AuditCheck";
+import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
+import { DiagnosticsExport } from "./DiagnosticsExport";
 import { KitSheet, RecoverForm } from "./EmergencyKit";
 import { copy } from "./i18n";
+import { OptionalApp } from "./OptionalApp";
 import type {
   ActionProposal,
   ApplianceState,
@@ -533,9 +537,10 @@ export default function App() {
                 [
                   ["nextcloud", t.filesTitle, t.filesDesc],
                   ["adguard", t.shieldTitle, t.shieldDesc],
-                  ["vaultwarden", t.vaultTitle, t.vaultDesc],
+                  ["vaultwarden", t.vaultTitle, t.vaultDesc, t.vaultHint],
+                  ["uptime-kuma", t.monitorTitle, t.monitorDesc, t.monitorHint],
                 ] as const
-              ).filter(([id]) => !state || id in state.apps).map(([id, title, desc]) => {
+              ).filter(([id]) => !state || id in state.apps).map(([id, title, desc, hint]) => {
                 const checked = selectedApps.includes(id);
                 return (
                   <label
@@ -559,8 +564,8 @@ export default function App() {
                     <div>
                       <div className="font-medium text-sm">{title}</div>
                       <div className="text-xs text-slate-400">{desc}</div>
-                      {id === "vaultwarden" && checked && (
-                        <div className="mt-1.5 text-xs text-amber-200">{t.vaultHint}</div>
+                      {hint && checked && (
+                        <div className="mt-1.5 text-xs text-amber-200">{hint}</div>
                       )}
                     </div>
                   </label>
@@ -624,7 +629,6 @@ export default function App() {
   const ramPct = ramKnown ? Math.round((ramUsed / ramTotal) * 100) : 0;
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
-  const vault = state.apps.vaultwarden;
   const verified = state.backup.last_verify_status;
   const when = (iso?: string | null) =>
     iso
@@ -641,7 +645,7 @@ export default function App() {
     !state.paired_devices.some((device) => device.public_key === myKey);
   const kitMissing = state.recovery_kit_saved === false && !replaced;
   const needsAttention =
-    verified === "damaged" ||
+    checkFailed(state.backup) ||
     Object.values(state.apps).some((a) => a.status === "unhealthy" || a.needs_attention);
 
   return (
@@ -995,58 +999,36 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Password Vault Card */}
-              <div className="md:col-span-2 p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-emerald-400" />
-                    <h2 className="font-semibold">{t.vaultTitle}</h2>
-                    {vault && (
-                      <span
-                        className={`text-xs px-2.5 py-1 rounded-full font-medium ${
-                          vault.status === "running"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : vault.status === "unhealthy"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        {vault.status}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-400">{t.vaultDesc}</p>
-                  {(!vault || vault.enabled) && (
-                    <p className="text-xs text-slate-400">{vault ? t.vaultHint : t.vaultMissing}</p>
-                  )}
-                </div>
-                {vault && (
-                  <div className="flex gap-2 shrink-0">
-                    {vault.enabled && (
-                      <button
-                        onClick={() => void propose("app.restart", { app_id: "vaultwarden" })}
-                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium"
-                      >
-                        {t.vaultRestart}
-                      </button>
-                    )}
-                    <button
-                      onClick={() =>
-                        void propose(vault.enabled ? "app.disable" : "app.enable", {
-                          app_id: "vaultwarden",
-                        })
-                      }
-                      className={`px-4 py-2 rounded-xl text-xs font-semibold ${
-                        vault.enabled
-                          ? "bg-slate-800 hover:bg-slate-700"
-                          : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
-                      }`}
-                    >
-                      {vault.enabled ? t.vaultDisable : t.vaultEnable}
-                    </button>
-                  </div>
-                )}
-              </div>
+              <OptionalApp
+                id="vaultwarden"
+                app={state.apps.vaultwarden}
+                icon={KeyRound}
+                text={{
+                  title: t.vaultTitle,
+                  desc: t.vaultDesc,
+                  hint: t.vaultHint,
+                  missing: t.vaultMissing,
+                  enable: t.vaultEnable,
+                  disable: t.vaultDisable,
+                  restart: t.appRestart,
+                }}
+                onPropose={(action, params) => void propose(action, params)}
+              />
+              <OptionalApp
+                id="uptime-kuma"
+                app={state.apps["uptime-kuma"]}
+                icon={Activity}
+                text={{
+                  title: t.monitorTitle,
+                  desc: t.monitorDesc,
+                  hint: t.monitorHint,
+                  missing: t.monitorMissing,
+                  enable: t.monitorEnable,
+                  disable: t.monitorDisable,
+                  restart: t.appRestart,
+                }}
+                onPropose={(action, params) => void propose(action, params)}
+              />
             </div>
 
             {/* N100 Hardware & Backups */}
@@ -1079,72 +1061,51 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Usb className="w-4 h-4 text-emerald-400" />
-                    <span>{t.backupTitle}</span>
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    Target: <strong className="text-slate-200">{state.backup.target}</strong> ·
-                    Snapshots: <strong className="text-slate-200">{state.backup.snapshots_count}</strong>
-                    {state.backup.target === "usb" && (
-                      <>
-                        {" · "}
-                        {state.hardware.usb_backup_connected ? "USB ligado" : "USB desligado"}
-                      </>
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    {t.lastBackup}: {when(state.backup.last_snapshot_at)}
-                  </div>
-                  {verified && (
-                    <div className="text-xs text-slate-400" data-testid="last-verify">
-                      {t.lastVerify}:{" "}
-                      {verifying ? (
-                        <span className="text-sky-300">{t.verifyRunning}</span>
-                      ) : verified === "never" ? (
-                        t.verifyNever
-                      ) : (
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-sm font-semibold">
+                      <Usb className="w-4 h-4 text-emerald-400" />
+                      <span>{t.backupTitle}</span>
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Target: <strong className="text-slate-200">{state.backup.target}</strong> ·
+                      Snapshots: <strong className="text-slate-200">{state.backup.snapshots_count}</strong>
+                      {state.backup.target === "usb" && (
                         <>
-                          {when(state.backup.last_verified_at)} ·{" "}
-                          <span
-                            className={
-                              verified === "ok"
-                                ? "text-emerald-300"
-                                : verified === "damaged"
-                                  ? "text-rose-300"
-                                  : "text-amber-300"
-                            }
-                          >
-                            {verified === "ok"
-                              ? t.verifyOk
-                              : verified === "damaged"
-                                ? t.verifyDamaged
-                                : t.verifyError}
-                          </span>
+                          {" · "}
+                          {state.hardware.usb_backup_connected ? "USB ligado" : "USB desligado"}
                         </>
                       )}
                     </div>
-                  )}
-                </div>
-                <div className="flex flex-col gap-2 shrink-0">
-                  <button
-                    onClick={() => void api.proposeAction("backup.run_now").then(refresh)}
-                    className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold"
-                  >
-                    {t.runBackupNow}
-                  </button>
-                  {verified && (
+                    <div className="text-xs text-slate-400">
+                      {t.lastBackup}: {when(state.backup.last_snapshot_at)}
+                    </div>
+                    <LastCheck t={t} backup={state.backup} when={when} />
+                  </div>
+                  <div className="flex flex-col gap-2 shrink-0">
                     <button
-                      onClick={() => void propose("backup.verify")}
-                      disabled={verifying || state.backup.snapshots_count === 0}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium"
+                      onClick={() => void api.proposeAction("backup.run_now").then(refresh)}
+                      className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold"
                     >
-                      {t.verifyBackup}
+                      {t.runBackupNow}
                     </button>
-                  )}
+                    {verified && (
+                      <button
+                        onClick={() => void propose("backup.verify")}
+                        disabled={verifying || state.backup.snapshots_count === 0}
+                        className={`px-4 py-2 rounded-xl disabled:opacity-40 text-xs font-medium ${
+                          verified === "ok"
+                            ? "bg-slate-800 hover:bg-slate-700"
+                            : "bg-amber-400 hover:bg-amber-300 text-slate-950"
+                        }`}
+                      >
+                        {t.verifyBackup}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {!waiting && <BackupCheck t={t} backup={state.backup} when={when} />}
               </div>
             </div>
 
@@ -1406,6 +1367,7 @@ export default function App() {
                 </button>
               )}
             </section>
+            <DiagnosticsExport t={t} />
             <div className="space-y-2">
               {audit.events.map((ev) => (
                 <div

@@ -19,10 +19,11 @@ const stateWith = (over: {
   backup?: Partial<BackupState>;
   apps?: Record<string, AppRuntimeState>;
   pending?: ActionProposal[];
+  telemetry?: "live" | "waiting";
 }) => ({
   version: "1.9.0",
   mode: "live",
-  telemetry: "live",
+  telemetry: over.telemetry ?? "live",
   box_name: "Bastion Casa",
   box_fingerprint: "SHA256:TEST",
   language: "pt",
@@ -88,8 +89,8 @@ afterEach(() => {
 
 test.each([
   ["ok", /27\/12\/(20)?26.*ok$/, "Tudo a funcionar sem problemas"],
-  ["damaged", /27\/12\/(20)?26.*erro: há dados estragados/, "A tua caixa precisa de atenção"],
-  ["error", /27\/12\/(20)?26.*erro: não foi possível concluir/, "Tudo a funcionar sem problemas"],
+  ["damaged", /27\/12\/(20)?26.*dados estragados$/, "A tua caixa precisa de atenção"],
+  ["error", /27\/12\/(20)?26.*não concluída$/, "A tua caixa precisa de atenção"],
 ] as const)("a check that ended %s shows its result and its date", async (result, text, header) => {
   await show({
     backup: { last_verify_status: result, last_verified_at: "2026-12-27T12:00:00Z" },
@@ -97,6 +98,58 @@ test.each([
 
   expect(screen.getByTestId("last-verify").textContent).toMatch(text);
   expect(screen.getByText(header)).toBeTruthy();
+});
+
+test.each([
+  ["never checked", { last_verify_status: "never" }, /nunca foram verificadas/],
+  ["there is none", { last_verify_status: "never", snapshots_count: 0 }, /não há nenhuma cópia/],
+  ["not completed", { last_verify_status: "error" }, /não se sabe se as cópias estão boas/],
+  ["damaged", { last_verify_status: "damaged" }, /Não apagues os originais/],
+  // Checking again does not make the damaged ones good.
+  ["damaged", { last_verify_status: "damaged", verify_running: true }, /Não apagues os originais/],
+] as const)("backups that are not known to be good are warned about: %s", async (_why, backup, text) => {
+  await show({ backup });
+  expect(screen.getByTestId("backup-warning").textContent).toMatch(text);
+});
+
+test.each([
+  ["they are good", { last_verify_status: "ok" }],
+  ["the first check is running", { last_verify_status: "never", verify_running: true }],
+  ["it is being tried again", { last_verify_status: "error", verify_running: true }],
+  ["the box is too old to check", {}],
+] as const)("there is no warning when %s", async (_when, backup) => {
+  await show({ backup });
+  expect(screen.queryByTestId("backup-warning")).toBeNull();
+  expect(screen.getByText("Tudo a funcionar sem problemas")).toBeTruthy();
+});
+
+test("a box that has not reported yet is not said to have no backups", async () => {
+  await show({ backup: { last_verify_status: "never", snapshots_count: 0 }, telemetry: "waiting" });
+  expect(screen.queryByTestId("backup-warning")).toBeNull();
+});
+
+test("the last checks are listed in the order of the box, with the weekly ones marked", async () => {
+  await show({
+    backup: {
+      last_verify_status: "ok",
+      last_verified_at: "2026-12-27T04:10:00Z",
+      verify_history: [
+        { finished_at: "2026-12-27T12:00:00Z", outcome: "ok", scheduled: true },
+        { finished_at: "2026-12-20T12:00:00Z", outcome: "unavailable", scheduled: true },
+        { finished_at: "2026-12-19T12:00:00Z", outcome: "timeout", scheduled: false },
+        { finished_at: "2026-12-18T12:00:00Z", outcome: "new" as "error", scheduled: false },
+      ],
+    },
+  });
+
+  expect(screen.getByText("Verificações anteriores (4)")).toBeTruthy();
+  const list = screen.getAllByRole("listitem", { hidden: true }).map((item) => item.textContent);
+  expect(list).toEqual([
+    expect.stringMatching(/^27\/12.* · ok · semanal$/),
+    expect.stringMatching(/^20\/12.* · sem acesso às cópias · semanal$/),
+    expect.stringMatching(/^19\/12.* · demorou demasiado$/),
+    expect.stringMatching(/^18\/12.* · não concluída$/),
+  ]);
 });
 
 test("the button only proposes the check, which still has to be approved", async () => {
@@ -123,11 +176,13 @@ test("a running check says so instead of repeating the last result", async () =>
   expect(screen.getByTestId("last-verify").textContent).toBe("Última verificação: a verificar…");
 });
 
-test("a box that does not know the check or the vault is not offered them", async () => {
+test("a box that does not know the check, the vault or the monitor is not offered them", async () => {
   await show({});
   expect(screen.queryByRole("button", { name: "Verificar Cópias" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Ativar Cofre/ })).toBeNull();
   expect(screen.getByText(/ainda não tem o cofre/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Instalar" })).toBeNull();
+  expect(screen.getByText(/ainda não tem o monitor/)).toBeTruthy();
 });
 
 test.each([
@@ -167,4 +222,28 @@ test("the vault is turned on, restarted and turned off through proposals", async
       { action: "app.disable", params },
     ])
   );
+});
+
+test("the monitor is installed, restarted and removed through proposals", async () => {
+  const monitor = (over: Partial<AppRuntimeState> = {}) => ({
+    "uptime-kuma": vault({ id: "uptime-kuma", version: "2.5.14", ...over }),
+  });
+  const params = { app_id: "uptime-kuma" };
+  const off = await show({ apps: monitor() });
+  expect(screen.queryByText(/Cria já a conta/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Instalar" }));
+  await waitFor(() => expect(proposed(off)).toEqual([{ action: "app.enable", params }]));
+  cleanup();
+
+  const on = await show({ apps: monitor({ enabled: true, status: "running" }) });
+  expect(screen.getByText(/Cria já a conta.*os dados e o programa ficam guardados/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Reiniciar" }));
+  fireEvent.click(screen.getByRole("button", { name: "Parar e Remover" }));
+  await waitFor(() =>
+    expect(proposed(on)).toEqual([
+      { action: "app.restart", params },
+      { action: "app.disable", params },
+    ])
+  );
+  expect(on.mock.calls.some(([url]) => url.endsWith("/approve"))).toBe(false);
 });

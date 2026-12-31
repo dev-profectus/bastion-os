@@ -33,7 +33,9 @@ export interface DeviceIdentity {
 
 /** What went wrong with the box itself; the app says it in its own words, not in the box's. */
 export class BoxError extends Error {
-  constructor(readonly code: "unproven" | "refused" | "kitRefused" | "silent" | "outdated") {
+  constructor(
+    readonly code: "unproven" | "refused" | "kitRefused" | "silent" | "outdated" | "noDiagnostics"
+  ) {
     super(code);
   }
 }
@@ -285,6 +287,8 @@ interface PairedBox {
   box_proof: string;
 }
 
+export type ReportFormat = "md" | "json";
+
 type DeviceSignature = { device_public_key?: string; signature?: string };
 
 /** Signed by the key of this computer; the browser demo has none, and the sandbox asks for none. */
@@ -345,6 +349,13 @@ export const api = {
     });
     if (!answer.ok) throw new Error("Failed to generate Emergency Kit PDF");
     return new Blob([answer.body], { type: answer.type });
+  },
+  /** What the box says about itself without secrets or personal data, as it wrote it. */
+  getDiagnostics: async (format: ReportFormat): Promise<Uint8Array<ArrayBuffer>> => {
+    const answer = await send(`/api/diagnostics?format=${format}`);
+    if (answer.status === 404) throw new BoxError("noDiagnostics"); // a box up to 1.10
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    return answer.body;
   },
   proposeAction: (action: string, params: Record<string, unknown> = {}) =>
     req<ActionProposal>("/api/actions/propose", {
@@ -444,11 +455,26 @@ export async function saveAndOpenEmergencyKitPdf(
     const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
     return await native<string>("save_and_open_pdf", { bytes, filename });
   }
+  downloadInBrowser(blob, filename);
+  return null;
+}
+
+/** Where it was saved, under a name the native side chooses; null in the browser demo. */
+export async function saveDiagnostics(
+  report: Uint8Array<ArrayBuffer>,
+  format: ReportFormat
+): Promise<string | null> {
+  if (inTauri())
+    return await native<string>("save_diagnostics", { bytes: Array.from(report), format });
+  downloadInBrowser(new Blob([report]), `BastionOS-diagnostics.${format}`);
+  return null;
+}
+
+function downloadInBrowser(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
-  return null;
 }

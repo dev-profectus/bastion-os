@@ -129,6 +129,10 @@ describe.skipIf(!python)("a real box", () => {
     const kit = await api.downloadEmergencyKitPdf(paired.recovery_key!, "pt", "usb");
     expect(kit.type).toBe("application/pdf");
     expect(kit.size).toBeGreaterThan(1000);
+    const report = new TextDecoder().decode(await api.getDiagnostics("json"));
+    expect(JSON.parse(report).report).toBe("bastionos-diagnostics");
+    for (const secret of [paper, CODE, device_public_key, owner.box_name, kept[0]])
+      expect(report).not.toContain(secret);
 
     expect(await connect(BOX)).toBe("trusted");
     expect(await seenInTheMiddle()).toEqual(before);
@@ -139,6 +143,7 @@ describe.skipIf(!python)("a real box", () => {
     leadsTo = ports.middle;
     await expect(api.getState()).rejects.toThrow("unproven");
     await expect(api.downloadEmergencyKitPdf("BSTN-TEST-ONLY", "pt")).rejects.toThrow("unproven");
+    await expect(api.getDiagnostics("md")).rejects.toThrow("unproven");
     expect(await connect(BOX)).toBe("unknown");
     await expect(api.getState()).rejects.toThrow("unproven");
 

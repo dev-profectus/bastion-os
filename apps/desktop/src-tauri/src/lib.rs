@@ -6,7 +6,7 @@ use rand::rngs::OsRng;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -305,6 +305,54 @@ fn open_explorer_folder(path_hint: String) -> Result<String, String> {
     Ok(sandbox_dir.to_string_lossy().into_owned())
 }
 
+/// The downloads of this user, or their home folder when there is no such folder in it.
+fn downloads_dir() -> PathBuf {
+    let base = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let downloads = base.join("Downloads");
+    if downloads.is_dir() {
+        downloads
+    } else {
+        base
+    }
+}
+
+/// Saves the report beside the ones before it, never over one, and only as text or data: the bytes
+/// come from the box, so the window chooses neither the name nor any other extension.
+fn save_report(dir: &Path, format: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    if !matches!(format, "md" | "json") {
+        return Err("Invalid report format".to_string());
+    }
+    for n in 1..1000 {
+        let copy = if n == 1 {
+            String::new()
+        } else {
+            format!(" ({})", n)
+        };
+        let dest = dir.join(format!("BastionOS-diagnostics{}.{}", copy, format));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+        {
+            Ok(mut file) => {
+                file.write_all(bytes).map_err(|e| e.to_string())?;
+                return Ok(dest);
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {}", dest.display(), e)),
+        }
+    }
+    Err("Too many reports in the same folder".to_string())
+}
+
+#[tauri::command]
+fn save_diagnostics(bytes: Vec<u8>, format: String) -> Result<String, String> {
+    save_report(&downloads_dir(), &format, &bytes).map(|dest| dest.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn save_and_open_pdf(bytes: Vec<u8>, filename: String) -> Result<String, String> {
     let safe_name: String = filename
@@ -317,13 +365,7 @@ fn save_and_open_pdf(bytes: Vec<u8>, filename: String) -> Result<String, String>
         "BastionOS-Emergency-Kit.pdf".to_string()
     };
 
-    let base = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    let downloads = base.join("Downloads");
-    let target_dir = if downloads.is_dir() { downloads } else { base };
-    let dest = target_dir.join(final_name);
+    let dest = downloads_dir().join(final_name);
 
     fs::write(&dest, bytes).map_err(|e| e.to_string())?;
 
@@ -351,7 +393,8 @@ pub fn run() {
             tls::box_key,
             tls::box_request,
             open_explorer_folder,
-            save_and_open_pdf
+            save_and_open_pdf,
+            save_diagnostics
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bastion desktop application");
@@ -439,6 +482,28 @@ mod tests {
         fs::write(&file, "[").unwrap();
         assert!(add_box_key(&file, key).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "[");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_report_is_never_saved_over_another_nor_as_something_that_runs() {
+        let dir = std::env::temp_dir().join(format!("bastion-report-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let first = save_report(&dir, "md", b"one").unwrap();
+        let second = save_report(&dir, "md", b"two").unwrap();
+        let data = save_report(&dir, "json", b"{}").unwrap();
+
+        assert_eq!(first, dir.join("BastionOS-diagnostics.md"));
+        assert_eq!(second, dir.join("BastionOS-diagnostics (2).md"));
+        assert_eq!(data, dir.join("BastionOS-diagnostics.json"));
+        assert_eq!(fs::read(&first).unwrap(), b"one");
+        assert_eq!(fs::read(&second).unwrap(), b"two");
+        for format in ["", "exe", "MD", "md.bat", "/../../x.md", "json\0"] {
+            assert!(save_report(&dir, format, b"no").is_err(), "{format:?}");
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        assert!(save_report(&dir.join("missing"), "md", b"no").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
