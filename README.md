@@ -163,6 +163,7 @@ To update an installed appliance, follow the steps at the end of [`SECURITY_AUDI
 - [x] **`v1.9.0`** — TLS 1.3 between the desktop and the box, pinned to the box's own key, and an Emergency Kit that really recovers the box. **Apps up to `1.8.0` do not open an updated box, and Kits printed before do not recover it** (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box)).
 - [x] **`v1.10.0`** — A password vault (Vaultwarden) in the certified catalogue, and `backup.verify`, which reads the backups back with `restic check` after a signed approval.
 - [x] **`v1.10.1`** — Security release: no root writes through links swapped by an app, changes of the box kept whole or not at all, idle connections closed, and approvals that name the box (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B14–B23).
+- [x] **`v1.11.0`** — Backups every night, turned on by the owner with a signature, a USB drive that the box mounts by itself, failures that show in the app, a service monitor (Uptime Kuma) and diagnostics to share (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B24–B32).
 
 ## License
 

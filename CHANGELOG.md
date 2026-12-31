@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-31
+
 Update the box before the desktop app, and run the provisioner again: the backup scripts changed, and there are new systemd units.
 
 **Look at the backups after updating.** They now only go to the place that was chosen in the setup. If that was the USB drive and it was not connected, the box had been copying to its own disk without saying so: from now on it makes no backup, and says why. If it was the cloud, which never existed, the app asks for another place.
