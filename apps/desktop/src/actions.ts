@@ -58,6 +58,11 @@ const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> =
     pt: "Alterar destino das cópias de segurança",
     en: "Change backup destination",
   },
+  "backup.schedule": {
+    tier: "yellow",
+    pt: "Ligar ou desligar as cópias automáticas (todas as noites)",
+    en: "Turn automatic backups on or off (every night)",
+  },
   "backup.restore": {
     tier: "red",
     pt: "Restaurar cópia de segurança (sobrescreve dados)",

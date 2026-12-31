@@ -30,7 +30,9 @@ class Computer {
     const message =
       command === "sign_kit"
         ? `recovery.${a.step}:${a.boxPublicKey}:${a.kit ?? "none"}`
-        : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
+        : command === "sign_approval"
+          ? `approve:${a.boxPublicKey}:${a.proposalId}:${a.action}:${a.paramsSha256}`
+          : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
     const signature = bytesToHex(ed25519.sign(utf8ToBytes(message), this.secret));
     return { device_public_key: this.device_public_key, signature };
   }
@@ -190,5 +192,21 @@ describe.skipIf(!python)("a real box", () => {
     const next = await api.renewKit();
     expect((await api.confirmKit(next.recovery_kit)).recovery_kit).toBe(next.recovery_kit);
     expect(await seenInTheMiddle()).toEqual(before);
+  });
+
+  test("the box takes what the owner signs about the backups, and nothing else", async () => {
+    const ask = async (action: string, params = {}) => {
+      const asked = await api.proposeAction(action, params);
+      return { ...asked, approve: (signed = asked.params) => api.approveAction(asked.id, action, signed, true, true) };
+    };
+    const nightly = await ask("backup.schedule", { enabled: true });
+    await expect(nightly.approve({ enabled: false })).rejects.toThrow(/signature/);
+    expect((await nightly.approve()).status).toBe("approved");
+
+    expect((await (await ask("backup.change_target", { target: "local" })).approve()).status).toBe("executed");
+    const backup = await ask("backup.run_now");
+    expect(backup.params).toEqual({ target: "local" });
+    expect((await backup.approve()).status).toBe("approved");
+    expect((await api.getState()).backup).toMatchObject({ target: "local", running: true });
   });
 });

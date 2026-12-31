@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bot,
@@ -36,6 +36,7 @@ import {
 import { knownAction } from "./actions";
 import { AuditCheck } from "./AuditCheck";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
+import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
 import { DiagnosticsExport } from "./DiagnosticsExport";
 import { KitSheet, RecoverForm } from "./EmergencyKit";
 import { copy } from "./i18n";
@@ -111,19 +112,24 @@ export default function App() {
     err instanceof BoxError ? t[err.code] : err instanceof Error ? err.message : fallback;
 
   // Answers that arrive after the app moved to another box are dropped.
-  const refresh = useCallback(async () => {
+  const lost = useRef(false);
+  const load = useCallback(async (byItself: boolean) => {
     const asked = getConnection();
     try {
       const [s, a] = await Promise.all([api.getState(), api.getAudit()]);
       if (asked !== getConnection()) return;
       setState(s);
       setAudit(a);
-      setError(null);
+      // What went wrong with something the owner did stays there until the next thing they do.
+      if (!byItself || lost.current) setError(null);
+      lost.current = false;
     } catch (err) {
       if (asked !== getConnection()) return;
+      lost.current = true;
       setError(problem(err, "Failed to reach bastion-core"));
     }
   }, [lang]);
+  const refresh = useCallback(() => load(false), [load]);
 
   const refreshAiStatus = useCallback(async () => {
     const asked = getConnection();
@@ -185,11 +191,14 @@ export default function App() {
   }, []);
 
   const verifying = Boolean(state?.backup.verify_running);
+  const busy = verifying || Boolean(state?.backup.running);
+  const inUse = Boolean(state?.wizard_completed);
   useEffect(() => {
-    if (!verifying) return;
-    const timer = setInterval(() => void refresh(), 15_000);
+    if (!inUse) return;
+    // The box also works while nobody looks: an app left open must not go on showing yesterday.
+    const timer = setInterval(() => void load(true), busy ? 15_000 : 60_000);
     return () => clearInterval(timer);
-  }, [verifying, refresh]);
+  }, [inUse, busy, load]);
 
   const handlePair = async () => {
     try {
@@ -575,7 +584,7 @@ export default function App() {
               <div className="pt-2">
                 <div className="text-xs text-slate-400 mb-2">{t.backupTitle}</div>
                 <div className="grid grid-cols-2 gap-3">
-                  {(["usb", "cloud"] as const).map((tgt) => (
+                  {PLACES.map((tgt) => (
                     <button
                       key={tgt}
                       type="button"
@@ -586,10 +595,13 @@ export default function App() {
                           : "bg-slate-950 border-slate-800 text-slate-300"
                       }`}
                     >
-                      {tgt === "usb" ? t.backupUsb : t.backupCloud}
+                      {tgt === "usb" ? t.backupUsb : t.backupLocal}
                     </button>
                   ))}
                 </div>
+                {backupTarget === "local" && (
+                  <div className="mt-2 text-xs text-amber-200">{t.localHint}</div>
+                )}
               </div>
               <button
                 onClick={() => setWizStep(3)}
@@ -646,6 +658,7 @@ export default function App() {
   const kitMissing = state.recovery_kit_saved === false && !replaced;
   const needsAttention =
     checkFailed(state.backup) ||
+    (!waiting && backupProblem(t, state.backup) !== "") ||
     Object.values(state.apps).some((a) => a.status === "unhealthy" || a.needs_attention);
 
   return (
@@ -1069,26 +1082,27 @@ export default function App() {
                       <span>{t.backupTitle}</span>
                     </div>
                     <div className="text-xs text-slate-400">
-                      Target: <strong className="text-slate-200">{state.backup.target}</strong> ·
-                      Snapshots: <strong className="text-slate-200">{state.backup.snapshots_count}</strong>
+                      {t.backupPlace}:{" "}
+                      <strong className="text-slate-200">{t[`place_${state.backup.target}`]}</strong>
                       {state.backup.target === "usb" && (
-                        <>
-                          {" · "}
-                          {state.hardware.usb_backup_connected ? "USB ligado" : "USB desligado"}
-                        </>
-                      )}
+                        <> ({state.hardware.usb_backup_connected ? t.usbOn : t.usbOff})</>
+                      )}{" "}
+                      · Snapshots:{" "}
+                      <strong className="text-slate-200">{state.backup.snapshots_count}</strong>
                     </div>
-                    <div className="text-xs text-slate-400">
+                    <div className="text-xs text-slate-400" data-testid="last-backup">
                       {t.lastBackup}: {when(state.backup.last_snapshot_at)}
+                      {state.backup.last_target && ` · ${t[`place_${state.backup.last_target}`]}`}
                     </div>
                     <LastCheck t={t} backup={state.backup} when={when} />
                   </div>
                   <div className="flex flex-col gap-2 shrink-0">
                     <button
-                      onClick={() => void api.proposeAction("backup.run_now").then(refresh)}
-                      className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold"
+                      onClick={() => void propose("backup.run_now")}
+                      disabled={!canBackUp(state.backup)}
+                      className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-500/30 text-emerald-300 text-xs font-semibold"
                     >
-                      {t.runBackupNow}
+                      {state.backup.running ? t.backupRunning : t.runBackupNow}
                     </button>
                     {verified && (
                       <button
@@ -1105,6 +1119,13 @@ export default function App() {
                     )}
                   </div>
                 </div>
+                {!waiting && (
+                  <BackupPlan
+                    t={t}
+                    backup={state.backup}
+                    onPropose={(action, params) => void propose(action, params)}
+                  />
+                )}
                 {!waiting && <BackupCheck t={t} backup={state.backup} when={when} />}
               </div>
             </div>

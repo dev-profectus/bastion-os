@@ -50,12 +50,36 @@ export interface BackupState {
   last_status: string;
   encrypted_aes256: boolean;
   snapshots_count: number;
+  /** How the last backup that was asked for ended. Boxes up to 1.10.1 omit these. */
+  last_run?: BackupRun | null;
+  /** Where the last one went; `target` is where the owner wants them. */
+  last_target?: BackupTarget | null;
+  running?: boolean;
+  /** The last good one is more than 7 days old. */
+  overdue?: boolean;
+  /** One every night; null while the box cannot say. */
+  automatic?: boolean | null;
   /** Boxes up to 1.9.0 omit these. "error": the check could not be completed. */
   last_verify_status?: "never" | "ok" | "damaged" | "error";
   last_verified_at?: string | null;
   verify_running?: boolean;
   /** The last checks, newest first. Boxes up to 1.10 omit it. */
   verify_history?: VerifyRecord[];
+}
+
+export interface BackupRun {
+  finished_at: string;
+  outcome:
+    | "ok"
+    | "unplugged"
+    | "full"
+    | "unreadable"
+    | "app"
+    | "incomplete"
+    | "timeout"
+    | "error";
+  /** Asked for by the nightly timer of the box. */
+  scheduled: boolean;
 }
 
 export interface VerifyRecord {

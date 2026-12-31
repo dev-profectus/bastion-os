@@ -395,6 +395,29 @@ test("pairing keeps the box and the setup is signed for that pairing", async () 
   });
 });
 
+test("the setup only offers places that exist, and signs for the one chosen", async () => {
+  const box = new Box(CODE, stateOf({ wizard_completed: false, paired: false }));
+  network({ [REAL]: box });
+  render(<App />);
+  await askForCode();
+  typeCode(CODE);
+
+  const local = await screen.findByRole("button", { name: "Disco da Própria Caixa" });
+  expect(screen.queryByRole("button", { name: /Cloud Encriptada/ })).toBeNull();
+  expect(screen.queryByText(/perdem-se se o disco avariar/)).toBeNull();
+  fireEvent.click(local);
+  expect(screen.getByText(/perdem-se se o disco avariar/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Entrar na Minha Cloud" }));
+
+  await screen.findByText("Bastion Casa");
+  expect(invoked.filter((i) => i.command === "sign_wizard").at(-1)?.args).toMatchObject({
+    backupTarget: "local",
+  });
+  expect(box.body("/api/wizard/complete")).toMatchObject({ backup_target: "local" });
+});
+
 test.each([
   ["vaultwarden", /Cofre de Palavras-passe/, /não aceita registos novos/],
   ["uptime-kuma", /Monitor de Serviços/, /Cria já a conta/],
