@@ -284,6 +284,17 @@ def test_agent_blocks_adguard_rule_injection_payloads(tmp_path: Path) -> None:
     assert results == {"job-nl": "failed", "job-opt": "failed"}
 
 
+def test_the_snapshot_says_what_the_apps_can_still_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Linux keeps a part of the disk for root, so what is used and what is free are not all of it.
+    size = type("Usage", (), {"total": 100 * 2**30, "used": 90 * 2**30, "free": 5 * 2**30})
+    monkeypatch.setattr("bastion_agent.collector.shutil.disk_usage", lambda _path: size)
+    snap = collect_host_snapshot(data_root=tmp_path, apps_root=tmp_path, state_dir=tmp_path)
+    [disk] = snap["hardware"]["disks"]
+    assert (disk["size_gb"], disk["used_gb"], disk["free_gb"]) == (100, 90.0, 5.0)
+
+
 def test_missing_compose_guard_warns_in_live_mode_and_reports_telemetry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

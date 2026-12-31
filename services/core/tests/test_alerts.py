@@ -1,0 +1,216 @@
+"""What raises an alert, from which figure on, and what must not raise any."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from bastion_core.alerts import evaluate
+from bastion_core.models import (
+    ApplianceState,
+    AppRuntimeState,
+    AppStatus,
+    BackupState,
+    BackupTarget,
+    DiskHealth,
+    HardwareSnapshot,
+)
+
+NOW = datetime(2027, 1, 15, 12, 0, tzinfo=UTC)
+
+
+def state(
+    *,
+    disks: list[DiskHealth] | None = None,
+    ram: tuple[Any, Any] = (4000, 16000),
+    apps: dict[str, AppRuntimeState] | None = None,
+    backup: dict[str, Any] | None = None,
+    **fields: Any,
+) -> ApplianceState:
+    """A live box with nothing wrong, except for what is asked for."""
+    good = {
+        "target": BackupTarget.USB,
+        "last_snapshot_at": NOW - timedelta(hours=10),
+        "snapshots_count": 3,
+        "last_verify_status": "ok",
+    }
+    hardware = HardwareSnapshot(disks=disks or [disk(50, 50)])
+    hardware.ram_used_mb, hardware.ram_total_mb = ram
+    return ApplianceState(
+        **{
+            "mode": "live",
+            "telemetry": "live",
+            "box_fingerprint": "test",
+            "wizard_completed": True,
+            "hardware": hardware,
+            "apps": apps or {},
+            "backup": BackupState(**{**good, **(backup or {})}),
+            **fields,
+        }
+    )
+
+
+def disk(used: float, free: float | None, size: int = 100) -> DiskHealth:
+    return DiskHealth(slot="a", model="a", size_gb=size, used_gb=used, free_gb=free)
+
+
+def app(enabled: bool, status: str, app_id: str = "nextcloud") -> dict[str, AppRuntimeState]:
+    known = AppRuntimeState(id=app_id, enabled=enabled, status=AppStatus(status), version="1.0.0")
+    return {app_id: known}
+
+
+def seen(box: ApplianceState) -> list[tuple[str, str]]:
+    return [(alert.code, alert.severity) for alert in evaluate(box, now=NOW)]
+
+
+def test_a_box_with_nothing_wrong_raises_nothing() -> None:
+    assert seen(state(apps=app(True, "running"))) == []
+
+
+@pytest.mark.parametrize(
+    "used, free, expected",
+    [
+        (85.0, 15.0, []),
+        (85.1, 14.9, [("disk_full", "warning")]),
+        (95.0, 5.0, [("disk_full", "warning")]),
+        (95.1, 4.9, [("disk_full", "critical")]),
+        (100.0, 0.0, [("disk_full", "critical")]),
+        # From an agent that does not say what is free.
+        (85.0, None, []),
+        (86.0, None, [("disk_full", "warning")]),
+        # Linux keeps 5% for root: at 95 of 100 GB, the apps have nothing left.
+        (95.0, 0.0, [("disk_full", "critical")]),
+        (82.0, 13.0, [("disk_full", "warning")]),
+        # Not readings.
+        (101.0, None, []),
+        (-1.0, None, []),
+        (float("nan"), 1.0, []),
+        (float("inf"), float("inf"), []),
+    ],
+)
+def test_the_disk(used: float, free: float | None, expected: list[tuple[str, str]]) -> None:
+    assert seen(state(disks=[disk(used, free)])) == expected
+
+
+def test_of_several_disks_only_the_fullest_one_counts() -> None:
+    [alert] = evaluate(state(disks=[disk(10, 90), disk(97, 3), disk(90, 10)]), now=NOW)
+    assert (alert.severity, alert.value) == ("critical", 97.0)
+    assert (alert.pt, alert.en) == (
+        "O disco esta a 97% da capacidade.",
+        "The disk is 97% full.",
+    )
+
+
+@pytest.mark.parametrize(
+    "used, total, expected",
+    [
+        (900, 1000, []),
+        (901, 1000, [("ram_high", "warning")]),
+        (1000, 1000, [("ram_high", "warning")]),
+        (None, 1000, []),
+        (900, None, []),
+        (0, 0, []),
+        (10**400, 1000, []),  # valid JSON, and too long for a division
+        (1, 10**400, []),
+    ],
+)
+def test_the_memory(used: Any, total: Any, expected: list[tuple[str, str]]) -> None:
+    assert seen(state(ram=(used, total))) == expected
+
+
+@pytest.mark.parametrize(
+    "enabled, status, expected",
+    [
+        (True, "running", []),
+        (True, "unhealthy", [("service_down", "critical")]),
+        (True, "stopped", [("service_down", "critical")]),
+        (False, "stopped", []),
+    ],
+)
+def test_the_services(enabled: bool, status: str, expected: list[tuple[str, str]]) -> None:
+    assert seen(state(apps=app(enabled, status))) == expected
+
+
+def test_each_service_that_is_down_is_named_and_an_unknown_one_is_not() -> None:
+    down = {
+        **app(True, "unhealthy", "vaultwarden"),
+        **app(True, "stopped", "adguard"),
+        **app(True, "stopped", "made-up-by-somebody"),
+    }
+    assert [alert.service for alert in evaluate(state(apps=down), now=NOW)] == [
+        "adguard",
+        "vaultwarden",
+    ]
+
+
+@pytest.mark.parametrize(
+    "backup, expected",
+    [
+        ({"last_snapshot_at": None, "snapshots_count": 0}, [("backup_missing", "warning")]),
+        ({"last_snapshot_at": None, "snapshots_count": 0, "running": True}, []),
+        ({"overdue": True}, [("backup_overdue", "warning")]),
+        ({"last_verify_status": "damaged"}, [("verify_damaged", "critical")]),
+        # Until it ends well, what is known is that they are damaged.
+        (
+            {"last_verify_status": "damaged", "verify_running": True},
+            [("verify_damaged", "critical")],
+        ),
+        ({"last_verify_status": "error"}, [("verify_unfinished", "warning")]),
+        ({"last_verify_status": "error", "verify_running": True}, []),
+        ({"last_verify_status": "never"}, [("verify_never", "info")]),
+        ({"last_verify_status": "never", "verify_running": True}, []),
+    ],
+)
+def test_the_backups(backup: dict[str, Any], expected: list[tuple[str, str]]) -> None:
+    assert seen(state(backup={"last_verify_status": "ok", **backup})) == expected
+
+
+@pytest.mark.parametrize(
+    "age, value, text",
+    [
+        (timedelta(days=9, hours=23), 9, "A ultima copia de seguranca tem 9 dias."),
+        (
+            timedelta(days=-3),
+            None,
+            "A ultima copia de seguranca tem uma data errada: nao se sabe de quando e.",
+        ),
+    ],
+)
+def test_how_old_the_last_backup_is(age: timedelta, value: int | None, text: str) -> None:
+    late = {"last_snapshot_at": (NOW - age).replace(tzinfo=None), "overdue": True}
+    [alert] = evaluate(state(backup=late), now=NOW)
+    assert (alert.value, alert.pt) == (value, text)
+
+
+def test_before_the_setup_ends_no_backup_is_missing() -> None:
+    fresh = {"last_snapshot_at": None, "snapshots_count": 0, "last_verify_status": "never"}
+    assert seen(state(backup=fresh, wizard_completed=False)) == []
+
+
+def test_without_a_snapshot_only_what_the_core_knows_by_itself_counts() -> None:
+    old = state(
+        telemetry="waiting",
+        disks=[disk(99, 1)],
+        ram=(99, 100),
+        apps=app(True, "stopped"),
+        backup={"overdue": True, "last_verify_status": "damaged"},
+    )
+    assert seen(old) == [("verify_damaged", "critical")]
+
+
+def test_the_worst_comes_first() -> None:
+    everything = state(
+        disks=[disk(90, 10)],
+        ram=(99, 100),
+        apps=app(True, "stopped"),
+        backup={"overdue": True, "last_verify_status": "never"},
+    )
+    assert seen(everything) == [
+        ("service_down", "critical"),
+        ("disk_full", "warning"),
+        ("ram_high", "warning"),
+        ("backup_overdue", "warning"),
+        ("verify_never", "info"),
+    ]

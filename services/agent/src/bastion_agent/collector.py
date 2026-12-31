@@ -237,6 +237,7 @@ def collect_host_snapshot(
                     "model": "Local Storage",
                     "size_gb": round(disk.total / (1024**3)),
                     "used_gb": round(disk.used / (1024**3), 1),
+                    "free_gb": round(disk.free / (1024**3), 1),
                     "temp_c": None,
                     "smart_status": "UNKNOWN",
                 }

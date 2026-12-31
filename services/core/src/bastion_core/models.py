@@ -7,6 +7,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+# The certified apps by name, for what must not repeat an id that somebody else made up.
+ServiceId = Literal["adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"]
+
 
 class Language(StrEnum):
     PT = "pt"
@@ -80,6 +83,8 @@ class DiskHealth(BaseModel):
     model: str
     size_gb: int
     used_gb: float
+    # What the apps can still use; None from an agent up to 1.11.0, which does not say.
+    free_gb: float | None = None
     temp_c: int | None = None
     smart_status: str = "UNKNOWN"
 
@@ -205,6 +210,29 @@ class PairedDevice(BaseModel):
     public_key: str = ""
     biometric_bound: bool = True
     paired_at: datetime
+
+
+AlertSeverity = Literal["info", "warning", "critical"]
+AlertCode = Literal[
+    "disk_full",
+    "ram_high",
+    "service_down",
+    "backup_missing",
+    "backup_overdue",
+    "verify_damaged",
+    "verify_unfinished",
+    "verify_never",
+]
+
+
+class Alert(BaseModel):
+    code: AlertCode
+    severity: AlertSeverity
+    service: ServiceId | None = None
+    # Percent for the disk and the memory, days for a backup.
+    value: float | None = None
+    pt: str
+    en: str
 
 
 class ApplianceState(BaseModel):
