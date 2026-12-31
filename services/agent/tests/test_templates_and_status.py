@@ -90,13 +90,28 @@ def test_the_monitor_only_answers_on_the_box_and_never_sees_docker(tmp_path: Pat
     assert (tmp_path / "uptime-kuma" / "data").is_dir()
 
 
+def test_the_sync_only_answers_on_the_box_and_opens_no_port_to_the_network(tmp_path: Path) -> None:
+    body = render_certified_compose("syncthing", tmp_path).read_text(encoding="utf-8")
+    assert "image: syncthing/syncthing:2.2.0\n" in body
+    assert 'user: "10003:10003"' in body and "    read_only: true\n" in body
+    assert "    security_opt:\n      - no-new-privileges:true\n" in body
+    assert "mem_limit: 512m" in body and "/rest/noauth/health" in body
+    # The one port there is: neither the one of the other devices nor that of the local discovery.
+    ports = body.split("    ports:\n")[1].split("    volumes:\n")[0]
+    assert ports == '      - "127.0.0.1:8384:8384"\n'
+    assert "docker.sock" not in body and "cap_add" not in body and "network_mode" not in body
+    # All that it writes is in its own folder.
+    assert body.count("    volumes:\n      - ./data:/var/syncthing\n") == 1
+    assert (tmp_path / "syncthing" / "data").is_dir()
+
+
 def test_no_two_apps_share_a_port_of_the_box_or_a_user() -> None:
     ports = [
         line.split(":")[-2]
         for body in CERTIFIED_TEMPLATES.values()
         for line in re.findall(r'^      - "([\d.:]+)(?:/tcp)?"$', body, re.MULTILINE)
     ]
-    assert len(ports) >= 5 and len(ports) == len(set(ports))
+    assert len(ports) >= 6 and len(ports) == len(set(ports))
     owners = [uid for folders in DATA_OWNERS.values() for uid in folders.values()]
     assert len(owners) == len(set(owners))
 
@@ -104,13 +119,14 @@ def test_no_two_apps_share_a_port_of_the_box_or_a_user() -> None:
 CATALOG = Path(__file__).resolve().parents[3] / "catalog"
 
 
-@pytest.mark.parametrize("app_id", sorted(CERTIFIED_TEMPLATES))
+@pytest.mark.parametrize("app_id", sorted(p.stem for p in CATALOG.glob("*.json")))
 def test_the_catalogue_the_template_and_the_telemetry_agree(tmp_path: Path, app_id: str) -> None:
     manifest = json.loads((CATALOG / f"{app_id}.json").read_text(encoding="utf-8"))
     assert manifest["version"] in CERTIFIED_TEMPLATES[app_id]
     apps = collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
     assert apps[app_id]["version"] == manifest["version"]
-    assert {p.stem for p in CATALOG.glob("*.json")} == set(CERTIFIED_TEMPLATES) == set(apps)
+    # Nothing is offered that the agent has no stack for.
+    assert set(apps) == {p.stem for p in CATALOG.glob("*.json")} <= set(CERTIFIED_TEMPLATES)
 
 
 def test_the_box_gets_the_compose_guard_that_ci_checks_the_stacks_with() -> None:

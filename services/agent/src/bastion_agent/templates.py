@@ -200,6 +200,40 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       retries: 3
       start_period: 60s
 """,
+    "syncthing": """services:
+  syncthing:
+    image: syncthing/syncthing:2.2.0
+    container_name: bastion-syncthing
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 256
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # The image starts as root and becomes 1000, the first person who has an account on the box.
+    user: "10003:10003"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Only its page. The port of the other devices (22000) stays closed: the box calls them.
+    ports:
+      - "127.0.0.1:8384:8384"
+    volumes:
+      - ./data:/var/syncthing
+    healthcheck:
+      test: ["CMD", "curl", "-fkLsS", "http://127.0.0.1:8384/rest/noauth/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+""",
 }
 
 
@@ -208,6 +242,7 @@ DATA_OWNERS: dict[str, dict[str, int]] = {
     "nextcloud": {"db": 999, "data": 33},
     "vaultwarden": {"data": 10001},
     "uptime-kuma": {"data": 10002},
+    "syncthing": {"data": 10003},
 }
 
 
