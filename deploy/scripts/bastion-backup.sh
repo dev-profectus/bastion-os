@@ -205,6 +205,13 @@ if running bastion-uptime-kuma; then
   fi
 fi
 
+# Syncthing makes its index again by reading the folders, and copied while it runs it would not be
+# whole. What is still arriving has a temporary name, and is gone before the backup gets to it.
+EXCLUDES+=(
+  --exclude "$APPS_DIR/syncthing/data/config/index-*"
+  --exclude "$APPS_DIR/syncthing/data/**/.syncthing.*.tmp"
+)
+
 TAGS=()
 if [[ -n "$BROKEN" ]]; then TAGS=(--tag incomplete); fi
 CODE=0

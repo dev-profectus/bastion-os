@@ -268,6 +268,44 @@ def test_a_restore_reads_the_place_of_the_last_backup(tmp_path: Path) -> None:
 
 
 @needs_restic
+def test_the_synced_folders_are_kept_and_their_index_is_not(tmp_path: Path) -> None:
+    box = Appliance(tmp_path)
+    (tmp_path / "bin" / "restic").unlink()
+    (tmp_path / "key").write_text("test-only", encoding="utf-8")
+    kept = [
+        "syncthing/data/config/config.xml",
+        "syncthing/data/config/key.pem",
+        "syncthing/data/Photos/2026/beach.jpg",
+        "syncthing/data/Photos/.stversions/beach~20260102-030405.jpg",
+        "syncthing/data/Photos/index-v2/notes.txt",
+        "nextcloud/data/.syncthing.report.tmp",
+    ]
+    left_out = [
+        "syncthing/data/config/index-v2/main.db",
+        "syncthing/data/config/index-v0.14.0.db/000001.log",
+        "syncthing/data/.syncthing.top.jpg.tmp",
+        "syncthing/data/Photos/2026/.syncthing.beach.jpg.tmp",
+    ]
+    for name in (*kept, *left_out):
+        path = tmp_path / "apps" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding="utf-8")
+
+    assert box.run("local") == 0
+
+    env = {**os.environ, "RESTIC_PASSWORD_FILE": str(tmp_path / "key")}
+    repository = str(tmp_path / "state" / "backups" / "restic-repo")
+    listed = subprocess.run(  # nosec B603
+        ["restic", "-r", repository, "--no-cache", "ls", "latest"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert {name for name in (*kept, *left_out) if f"{tmp_path}/apps/{name}" in listed} == set(kept)
+
+
+@needs_restic
 def test_with_the_real_restic(tmp_path: Path) -> None:
     box = Appliance(tmp_path)
     (tmp_path / "bin" / "restic").unlink()
