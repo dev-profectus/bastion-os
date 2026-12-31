@@ -60,10 +60,10 @@ def _env(root: Path, content: str, code: int) -> dict[str, str]:
     }
 
 
-def _run(root: Path, script: Path, content: str, code: int) -> int:
+def _run(root: Path, script: Path, content: str, code: int, *place: str, **extra: str) -> int:
     return subprocess.run(  # nosec B603
-        ["bash", str(script)],
-        env=_env(root, content, code),
+        ["bash", str(script), *(place or ("local",))],
+        env={**_env(root, content, code), **extra},
         capture_output=True,
         timeout=60,
         check=False,
@@ -168,7 +168,7 @@ def test_a_backup_waits_for_the_check_that_is_reading(tmp_path: Path) -> None:
     with (tmp_path / "run" / "bastion-backup.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         backup = subprocess.Popen(  # nosec B603
-            ["bash", str(script)],
+            ["bash", str(script), "local"],
             env=_env(tmp_path, "good", 0),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
