@@ -394,6 +394,32 @@ jobs:
           assert db.execute("SELECT count(*) FROM user").fetchone() == (0,)
           PY
           docker compose down
+      - name: Folder sync only answers on the box, has no privileges, and keeps its identity
+        run: |
+          cd "$APPS/syncthing"
+          docker compose up -d --wait --wait-timeout 300
+          test "$(docker port bastion-syncthing)" = "8384/tcp -> 127.0.0.1:8384"
+          # Neither its page nor the ports of the other devices are open to the network.
+          if sudo ss -Hltnu | awk '{print $5}' | grep -E ':(8384|22000|21027)$' | grep -v '^127\.0\.0\.1:'; then exit 1; fi
+          curl -sS --fail http://127.0.0.1:8384/rest/noauth/health | grep '"OK"'
+          curl -sS --fail http://127.0.0.1:8384/ | grep -i '<title'
+
+          test "$(docker exec bastion-syncthing id -u)" = 10003
+          test "$(docker exec bastion-syncthing awk '/^Cap(Eff|Prm|Bnd)/ {print $2}' /proc/1/status | sort -u)" = 0000000000000000
+          if docker exec bastion-syncthing touch /written; then exit 1; fi
+          docker exec bastion-syncthing touch /var/syncthing/written
+
+          # What a backup holds is enough to start again as the same device: it leaves the index out.
+          identity() { docker exec bastion-syncthing syncthing device-id; }
+          first="$(identity)"
+          test "${#first}" = 63
+          docker compose down
+          sudo test -d data/config/index-v2
+          sudo rm -r data/config/index-v2
+          docker compose up -d --wait --wait-timeout 300
+          test "$(identity)" = "$first"
+          sudo test -d data/config/index-v2
+          docker compose down
       - name: Container logs on failure
         if: failure()
         run: |
