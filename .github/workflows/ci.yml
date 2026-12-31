@@ -27,6 +27,39 @@ jobs:
       - name: Run Pytest
         working-directory: services/core
         run: pytest -v
+      - name: The weekly check queues one job from inside the sandbox of its unit
+        run: |
+          # What the provisioner sets up, as far as this unit needs it.
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin bastion
+          sudo cp -r . /opt/bastion-os
+          cd /opt/bastion-os
+          sudo python3 -m venv services/core/.venv
+          sudo services/core/.venv/bin/pip install -q -e services/core
+          sudo install -d -g bastion -m 0775 /var/lib/bastion
+          sudo install -d -g bastion -m 0750 /etc/bastion
+          printf 'BASTION_MODE=live\nBASTION_DB_PATH=/var/lib/bastion/core.db\nBASTION_AGENT_SECRET=%s\n' \
+            "$(openssl rand -hex 32)" | sudo tee /etc/bastion/core.env > /dev/null
+          sudo cp deploy/systemd/bastion-verify.service deploy/systemd/bastion-verify.timer /etc/systemd/system/
+          sudo systemctl daemon-reload
+          sudo systemd-analyze verify --recursive-errors=no bastion-verify.service bastion-verify.timer
+
+          as_core() { sudo -u bastion services/core/.venv/bin/python -c "$1"; }
+          as_core "from bastion_core.store import BastionStore; BastionStore('/var/lib/bastion/core.db', agent_secret='x')"
+          jobs() {
+            as_core "import sqlite3; print(sqlite3.connect('/var/lib/bastion/core.db').execute('SELECT action, status, source FROM action_queue').fetchall())"
+          }
+          ask() { sudo systemctl start bastion-verify.service || { sudo journalctl -u bastion-verify.service; exit 1; }; }
+          ask
+          jobs
+          test "$(jobs)" = "[]"  # no backup yet
+          echo '{}' | sudo tee /var/lib/bastion/backup-status.json > /dev/null
+          ask
+          ask
+          jobs
+          test "$(jobs)" = "[('backup.verify', 'approved', 'schedule')]"
+
+          sudo systemctl enable --now bastion-verify.timer
+          systemctl list-timers bastion-verify.timer --no-pager | grep bastion-verify.service
 
   python-agent:
     name: Host Agent (Pytest & Ruff)

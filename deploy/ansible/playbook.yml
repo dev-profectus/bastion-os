@@ -4,6 +4,8 @@
   become: true
   vars:
     bastion_repo_dir: /opt/bastion-os
+    # Set bastion_weekly_verify to true or false to turn the weekly check of the backups on or off.
+    # It runs without the signature of a computer, so without the variable it stays as it is: off.
   tasks:
     - name: Ensure base packages are installed
       ansible.builtin.apt:
@@ -38,6 +40,8 @@
       loop:
         - bastion-core.service
         - bastion-agent.service
+        - bastion-verify.service
+        - bastion-verify.timer
       notify: Restart the core
 
     - name: Enable core appliance services
@@ -51,6 +55,14 @@
         - docker
         - bastion-agent
         - bastion-core
+
+    - name: Turn the weekly check of the backups on or off
+      ansible.builtin.systemd:
+        name: bastion-verify.timer
+        enabled: "{{ bastion_weekly_verify | bool }}"
+        state: "{{ 'started' if bastion_weekly_verify | bool else 'stopped' }}"
+        daemon_reload: true
+      when: bastion_weekly_verify is defined
 
   handlers:
     # A running core would keep the old unit, and with it plain HTTP.

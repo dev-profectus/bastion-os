@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly check of the BastionOS backups
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+RandomizedDelaySec=1h
+# A box that was off at that time checks when it is next on.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

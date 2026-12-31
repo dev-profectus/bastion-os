@@ -6,6 +6,13 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
+# 1 turns the weekly check of the backups on, 0 turns it off, and without it nothing changes.
+WEEKLY_VERIFY="${BASTION_WEEKLY_VERIFY:-}"
+if [[ ! "$WEEKLY_VERIFY" =~ ^[01]?$ ]]; then
+  echo "BASTION_WEEKLY_VERIFY must be 0 or 1" >&2
+  exit 1
+fi
+
 REPO_DIR="${BASTION_REPO_DIR:-/opt/bastion-os}"
 STATE_DIR="/var/lib/bastion"
 ETC_DIR="/etc/bastion"
@@ -78,6 +85,8 @@ echo "[5/6] Configuring Avahi mDNS (_bastion._tcp), systemd units, and LAN firew
 cp "$REPO_DIR/deploy/avahi/bastion.service" /etc/avahi/services/bastion.service
 cp "$REPO_DIR/deploy/systemd/bastion-core.service" /etc/systemd/system/bastion-core.service
 cp "$REPO_DIR/deploy/systemd/bastion-agent.service" /etc/systemd/system/bastion-agent.service
+cp "$REPO_DIR/deploy/systemd/bastion-verify.service" /etc/systemd/system/bastion-verify.service
+cp "$REPO_DIR/deploy/systemd/bastion-verify.timer" /etc/systemd/system/bastion-verify.timer
 
 mkdir -p /etc/systemd/resolved.conf.d
 printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/99-bastion.conf
@@ -89,6 +98,12 @@ systemctl enable --now avahi-daemon docker
 systemctl enable bastion-agent bastion-core
 # Not just started: one that is already running would go on with the code from before the update.
 systemctl restart bastion-agent bastion-core
+# Off until root asks for it here: each of its checks runs without the signature of a computer.
+if [[ "$WEEKLY_VERIFY" == "1" ]]; then
+  systemctl enable --now bastion-verify.timer
+elif [[ "$WEEKLY_VERIFY" == "0" ]]; then
+  systemctl disable --now bastion-verify.timer
+fi
 
 ufw default deny incoming >/dev/null || true
 ufw default allow outgoing >/dev/null || true

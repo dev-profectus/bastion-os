@@ -99,6 +99,13 @@ class HardwareSnapshot(BaseModel):
     usb_backup_label: str | None = None
 
 
+class VerifyRecord(BaseModel):
+    finished_at: datetime
+    outcome: Literal["ok", "damaged", "unavailable", "timeout", "error"]
+    # Asked for by the weekly timer of the box, not approved on a computer.
+    scheduled: bool = False
+
+
 class BackupState(BaseModel):
     target: BackupTarget = BackupTarget.NONE
     last_snapshot_at: datetime | None = None
@@ -109,6 +116,7 @@ class BackupState(BaseModel):
     last_verify_status: Literal["never", "ok", "damaged", "error"] = "never"
     last_verified_at: datetime | None = None
     verify_running: bool = False
+    verify_history: list[VerifyRecord] = Field(default_factory=list)  # the newest first
 
 
 MAX_PARAMS_BYTES = 1024

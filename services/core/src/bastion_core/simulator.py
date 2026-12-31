@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import wraps
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,7 @@ from bastion_core.models import (
     PairedDevice,
     RecoveryClaimRequest,
     RecoveryClaimResponse,
+    VerifyRecord,
     WizardCompleteRequest,
     WizardPairRequest,
     WizardPairResponse,
@@ -161,6 +163,10 @@ VERIFY_OUTCOMES = {
     "timeout": ("excedeu o tempo limite", "it took too long"),
     "error": ("nao foi possivel concluir", "it could not be completed"),
 }
+# Starts the id of a check that the weekly timer asked for. The id is part of what the queue signs,
+# and the core gives another start to everything it is asked for over the network.
+SCHEDULED_PREFIX = "sched-"
+VERIFY_HISTORY = 10
 # Everything `_persist_state` writes, and what the sandbox changes along with it.
 CHANGED_TOGETHER = (
     "_kits",
@@ -337,13 +343,15 @@ class BastionSimulator:
     def _record_verification(self, proposal: ActionProposal, outcome: str, *, actor: str) -> None:
         finished_at = self._aware(proposal.resolved_at or datetime.now(UTC))
         pt, en = VERIFY_OUTCOMES[outcome]
+        scheduled = proposal.id.startswith(SCHEDULED_PREFIX)
+        when_pt, when_en = (" (agendada)", " (scheduled)") if scheduled else ("", "")
         self.audit.record(
             actor=actor,
             action=proposal.action,
             tier=proposal.tier,
             status=proposal.status.value,
-            summary_pt=f"{proposal.title_pt}: {pt}",
-            summary_en=f"{proposal.title_en}: {en}",
+            summary_pt=f"{proposal.title_pt}{when_pt}: {pt}",
+            summary_en=f"{proposal.title_en}{when_en}: {en}",
             details={
                 "proposal_id": proposal.id,
                 "outcome": outcome,
@@ -379,6 +387,14 @@ class BastionSimulator:
             at, outcome = next(reversed(self._verifications.values()))
             self.backup.last_verified_at = at
             self.backup.last_verify_status = outcome if outcome in ("ok", "damaged") else "error"
+            self.backup.verify_history = [
+                VerifyRecord(
+                    finished_at=at, outcome=outcome, scheduled=check.startswith(SCHEDULED_PREFIX)
+                )
+                for check, (at, outcome) in islice(
+                    reversed(self._verifications.items()), VERIFY_HISTORY
+                )
+            ]
 
     @staticmethod
     def _waiting_hardware() -> HardwareSnapshot:
