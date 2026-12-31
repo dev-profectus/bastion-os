@@ -392,8 +392,11 @@ class BastionAgentExecutor:
 
         if action == "system.factory_reset":
             # They were allowed by the owner who leaves, not by the next one.
-            self._turn_automatic_backups(on=False)
-            return "Factory reset acknowledged, with the automatic backups off"
+            try:
+                self._turn_automatic_backups(on=False)
+            finally:
+                self._stop_folder_sync()
+            return "Factory reset acknowledged, with automatic backups and folder sync off"
 
         return f"Action {action} acknowledged by bastion-agent"
 
@@ -404,6 +407,19 @@ class BastionAgentExecutor:
         if res.returncode != 0:
             logger.warning("%s: %s", BACKUP_TIMER, res.stderr.strip()[-2000:])
             raise RuntimeError("error: the automatic backups could not be changed")
+
+    def _stop_folder_sync(self) -> None:
+        """The devices of the owner who leaves go on trading files with the box by themselves.
+
+        The folders stay, as those of the other apps do.
+        """
+        app_dir = self.apps_root / "syncthing"
+        if not (app_dir / "docker-compose.yml").is_file():
+            return
+        res = self._runner(["docker", "compose", "down"], app_dir)
+        if res.returncode != 0:
+            logger.warning("syncthing: %s", res.stderr.strip()[-2000:])
+            raise RuntimeError("error: the folder sync could not be turned off")
 
     def _signature_for(self, row: dict[str, Any], status: str) -> str:
         return self._sign(

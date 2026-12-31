@@ -163,6 +163,26 @@ def test_a_factory_reset_takes_back_what_the_owner_allowed(tmp_path: Path) -> No
     assert runner.commands == [["systemctl", "disable", "--now", TIMER]]
 
 
+@pytest.mark.parametrize("code, ended", [(0, "executed"), (1, "failed")])
+def test_a_factory_reset_stops_the_folder_sync_and_keeps_the_folders(
+    tmp_path: Path, code: int, ended: str
+) -> None:
+    # The devices of the owner who left would go on reading and changing what is in the box.
+    folder = tmp_path / "apps" / "syncthing"
+    (folder / "data").mkdir(parents=True)
+    (folder / "docker-compose.yml").touch()
+    runner = Runner(code)
+    status, message = _job(tmp_path, runner, "system.factory_reset", {}, tier="red")
+
+    # Also when the timer could not be turned off: one failure does not hide the other job.
+    assert runner.commands == [
+        ["systemctl", "disable", "--now", TIMER],
+        ["docker", "compose", "down"],
+    ]
+    assert (status, "name-of-a-file" in message) == (ended, False)
+    assert (folder / "data").is_dir()
+
+
 def test_the_box_says_whether_they_are_on(tmp_path: Path) -> None:
     assert automatic_backups(tmp_path) is None  # provisioned before there was a timer
     (tmp_path / TIMER).touch()
