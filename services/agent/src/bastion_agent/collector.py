@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,7 @@ from urllib.parse import urlparse
 
 from bastion_agent import __version__
 from bastion_agent.executor import find_compose_guard
+from bastion_agent.templates import CERTIFIED_TEMPLATES
 
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
@@ -57,12 +59,13 @@ def _read_linux_uptime_seconds() -> int | None:
         return None
 
 
-def _collect_docker_states() -> dict[str, str]:
+def _collect_docker_states() -> dict[str, str] | None:
+    """The state of each container there is, or None when Docker does not say."""
     if not shutil.which("docker"):
         return {}
     try:
         proc = subprocess.run(
-            ["docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}"],
+            ["docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}|{{.Status}}"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -70,15 +73,32 @@ def _collect_docker_states() -> dict[str, str]:
         )
     except (OSError, subprocess.SubprocessError):
         # A hung or vanished Docker daemon must not stop the rest of the snapshot.
-        return {}
+        return None
     if proc.returncode != 0:
-        return {}
+        return None
     out: dict[str, str] = {}
     for line in proc.stdout.splitlines():
         if "|" in line:
-            name, state = line.split("|", 1)
-            out[name.strip()] = state.strip().lower()
+            name, state, status = (*line.lower().split("|", 2), "")[:3]
+            # Its own check failed several times: it runs, but it does not do its work.
+            out[name.strip()] = "unhealthy" if "(unhealthy)" in status else state.strip()
     return out
+
+
+def _app_status(states: dict[str, str] | None, app_id: str, was_on: bool) -> tuple[bool, str]:
+    """Whether an app is turned on, and how it is.
+
+    Turning one off removes its containers. So one that is there and does not run went down, or
+    was stopped by hand, and is not an app that nobody wants.
+    """
+    if states is None:  # without Docker nothing runs, or nobody can tell
+        return was_on, "unhealthy" if was_on else "stopped"
+    names = re.findall(r"^    container_name: (\S+)$", CERTIFIED_TEMPLATES[app_id], re.MULTILINE)
+    found = [states[name] for name in names if name in states]
+    if not found:
+        return False, "stopped"
+    works = states.get(f"bastion-{app_id}") == "running" and set(found) == {"running"}
+    return True, "running" if works else "unhealthy"
 
 
 def _adguard_get_json(path: str) -> dict[str, Any] | None:
@@ -178,7 +198,9 @@ def collect_host_snapshot(
     *,
     apps_root: Path | None = None,
     state_dir: Path | None = None,
+    before: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """What the box is doing now. `before` is the last snapshot, for what Docker does not say."""
     ram_total, ram_used = _read_linux_ram_mb()
     disk = shutil.disk_usage(str(data_root))
     docker_map = _collect_docker_states()
@@ -187,11 +209,11 @@ def collect_host_snapshot(
     # A folder with something in it is still the disk of the box: only a mounted drive counts.
     usb_connected = os.path.ismount("/media/bastion-usb")
 
-    nc_running = docker_map.get("bastion-nextcloud", "stopped") == "running"
-    ag_running = docker_map.get("bastion-adguard", "stopped") == "running"
-    vw_running = docker_map.get("bastion-vaultwarden", "stopped") == "running"
-    uk_running = docker_map.get("bastion-uptime-kuma", "stopped") == "running"
-    st_running = docker_map.get("bastion-syncthing", "stopped") == "running"
+    last = before["apps"] if before else {}
+    on, status = {}, {}
+    for app_id in CERTIFIED_TEMPLATES:
+        was_on = bool(last.get(app_id, {}).get("enabled"))
+        on[app_id], status[app_id] = _app_status(docker_map, app_id, was_on)
 
     snap: dict[str, Any] = {
         "agent_version": __version__,
@@ -225,8 +247,8 @@ def collect_host_snapshot(
         "apps": {
             "nextcloud": {
                 "id": "nextcloud",
-                "enabled": nc_running,
-                "status": "running" if nc_running else "stopped",
+                "enabled": on["nextcloud"],
+                "status": status["nextcloud"],
                 "version": "30.0.4",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
@@ -235,18 +257,18 @@ def collect_host_snapshot(
             },
             "adguard": {
                 "id": "adguard",
-                "enabled": ag_running,
-                "status": "running" if ag_running else "stopped",
+                "enabled": on["adguard"],
+                "status": status["adguard"],
                 "version": "0.107.55",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
                 "needs_attention": False,
-                "extra": collect_adguard_metrics() if ag_running else {},
+                "extra": collect_adguard_metrics() if status["adguard"] == "running" else {},
             },
             "vaultwarden": {
                 "id": "vaultwarden",
-                "enabled": vw_running,
-                "status": "running" if vw_running else "stopped",
+                "enabled": on["vaultwarden"],
+                "status": status["vaultwarden"],
                 "version": "1.38.0",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
@@ -255,8 +277,8 @@ def collect_host_snapshot(
             },
             "uptime-kuma": {
                 "id": "uptime-kuma",
-                "enabled": uk_running,
-                "status": "running" if uk_running else "stopped",
+                "enabled": on["uptime-kuma"],
+                "status": status["uptime-kuma"],
                 "version": "2.5.14",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
@@ -265,8 +287,8 @@ def collect_host_snapshot(
             },
             "syncthing": {
                 "id": "syncthing",
-                "enabled": st_running,
-                "status": "running" if st_running else "stopped",
+                "enabled": on["syncthing"],
+                "status": status["syncthing"],
                 "version": "2.2.0",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
@@ -286,12 +308,14 @@ def write_snapshot_atomic(
     data_root: Path = Path("/"),
     *,
     apps_root: Path | None = None,
+    before: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
     snap = collect_host_snapshot(
         data_root=data_root,
         apps_root=apps_root,
         state_dir=snapshot_path.parent,
+        before=before,
     )
     # The core can write to this folder and the agent is root, so a fixed temporary name could be
     # a link to any file. mkstemp only ever creates, and the rest goes through its descriptor.

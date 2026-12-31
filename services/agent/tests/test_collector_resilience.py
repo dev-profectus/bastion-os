@@ -22,14 +22,87 @@ from bastion_agent import collector
     ],
     ids=["timeout", "missing-binary", "permission"],
 )
-def test_docker_failures_yield_no_states(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+def test_docker_failures_are_not_taken_for_no_containers(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
     monkeypatch.setattr(collector.shutil, "which", lambda _name: "/usr/bin/docker")
 
     def boom(*_args: Any, **_kwargs: Any) -> None:
         raise error
 
     monkeypatch.setattr(collector.subprocess, "run", boom)
-    assert collector._collect_docker_states() == {}
+    assert collector._collect_docker_states() is None
+
+
+def _docker_says(monkeypatch: pytest.MonkeyPatch, *lines: str, code: int = 0) -> None:
+    monkeypatch.setattr(collector.shutil, "which", lambda _name: "/usr/bin/docker")
+    done = subprocess.CompletedProcess([], code, stdout="\n".join(lines), stderr="")
+    monkeypatch.setattr(collector.subprocess, "run", lambda *_args, **_kwargs: done)
+
+
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        ([], (False, "stopped")),  # turning it off removed its container
+        (["bastion-vaultwarden|running|Up 3 hours (healthy)"], (True, "running")),
+        (["bastion-vaultwarden|running|Up 9 seconds (health: starting)"], (True, "running")),
+        (["bastion-vaultwarden|running|Up 3 hours (unhealthy)"], (True, "unhealthy")),
+        (["bastion-vaultwarden|exited|Exited (137) 2 minutes ago"], (True, "unhealthy")),
+        (["bastion-vaultwarden|restarting|Restarting (1) 4 seconds ago"], (True, "unhealthy")),
+        (["bastion-vaultwarden|created|Created"], (True, "unhealthy")),
+        (["bastion-vaultwarden|paused|Up 3 hours (Paused)"], (True, "unhealthy")),
+        (["bastion-vaultwarden-old|running|Up 3 hours"], (False, "stopped")),
+    ],
+)
+def test_an_app_that_went_down_is_not_shown_as_turned_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, lines: list[str], expected: tuple[bool, str]
+) -> None:
+    _docker_says(monkeypatch, "somebody-elses|exited|Exited (1) 2 days ago", *lines)
+    apps = collector.collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
+    vault = apps.pop("vaultwarden")
+    assert (vault["enabled"], vault["status"]) == expected
+    assert {(app["enabled"], app["status"]) for app in apps.values()} == {(False, "stopped")}
+
+
+@pytest.mark.parametrize(
+    "database, status",
+    [("running|Up 1 hour (healthy)", "running"), ("exited|Exited (1) 1 hour ago", "unhealthy")],
+)
+def test_the_cloud_does_not_run_without_its_database(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, database: str, status: str
+) -> None:
+    _docker_says(
+        monkeypatch, "bastion-nextcloud|running|Up 1 hour", f"bastion-nextcloud-db|{database}"
+    )
+    apps = collector.collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
+    assert (apps["nextcloud"]["enabled"], apps["nextcloud"]["status"]) == (True, status)
+
+    _docker_says(monkeypatch, "bastion-nextcloud-db|running|Up 1 hour (healthy)")
+    apps = collector.collect_host_snapshot(tmp_path, apps_root=tmp_path, state_dir=tmp_path)["apps"]
+    assert (apps["nextcloud"]["enabled"], apps["nextcloud"]["status"]) == (True, "unhealthy")
+
+
+def test_when_docker_stops_answering_what_was_on_is_down(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "snapshot.json"
+
+    def look(before: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, tuple[bool, str]]]:
+        snap = collector.write_snapshot_atomic(target, tmp_path, apps_root=tmp_path, before=before)
+        return snap, {k: (v["enabled"], v["status"]) for k, v in snap["apps"].items()}
+
+    _docker_says(monkeypatch, "bastion-adguard|running|Up 3 hours (healthy)")
+    snap, apps = look(None)
+    assert (apps["adguard"], apps["nextcloud"]) == ((True, "running"), (False, "stopped"))
+
+    _docker_says(monkeypatch, code=1)
+    for _ in range(2):  # and it stays so for as long as Docker is away
+        snap, apps = look(snap)
+        assert (apps["adguard"], apps["nextcloud"]) == ((True, "unhealthy"), (False, "stopped"))
+
+    _docker_says(monkeypatch, "bastion-adguard|running|Up 2 seconds (health: starting)")
+    snap, apps = look(snap)
+    assert apps["adguard"] == (True, "running")
 
 
 @pytest.mark.parametrize(
