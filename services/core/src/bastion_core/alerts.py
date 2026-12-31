@@ -7,7 +7,7 @@ repeated. What is not known raises no alert, because it is not known to be wrong
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import get_args
 
 from bastion_core.diagnostics import _number
@@ -23,6 +23,9 @@ from bastion_core.models import (
 DISK_WARNING = 85.0
 DISK_CRITICAL = 95.0
 RAM_WARNING = 90.0
+# The agent writes a snapshot every 15 seconds, but none while it works: a backup may take 6 hours.
+STALE_AFTER = timedelta(minutes=10)
+STALE_WHILE_WORKING = timedelta(hours=7)
 WORST_FIRST: tuple[AlertSeverity, ...] = ("critical", "warning", "info")
 
 
@@ -45,10 +48,45 @@ def ram_percent(state: ApplianceState) -> float | None:
     return _percent(_number(state.hardware.ram_used_mb), _number(state.hardware.ram_total_mb))
 
 
-def evaluate(state: ApplianceState, *, now: datetime) -> list[Alert]:
-    """The alerts of this moment, the worst first."""
-    found = list(_checks(state, now))
+def evaluate(
+    state: ApplianceState,
+    *,
+    now: datetime,
+    collected_at: datetime | None = None,
+    working: bool = False,
+) -> list[Alert]:
+    """The alerts of this moment, the worst first.
+
+    `collected_at` is when the agent took the readings, and `working` whether it has a job at hand.
+    """
+    found = [*_readings(state, now, collected_at, working), *_checks(state, now)]
     return sorted(found, key=lambda alert: WORST_FIRST.index(alert.severity))
+
+
+def _readings(
+    state: ApplianceState, now: datetime, collected_at: datetime | None, working: bool
+) -> Iterator[Alert]:
+    """Whether the rest is still true: an agent that died leaves its last snapshot behind."""
+    if state.telemetry == "waiting" and state.wizard_completed:
+        yield Alert(
+            code="readings_stale",
+            severity="warning",
+            pt="A caixa nao tem leituras do seu estado.",
+            en="The box has no readings of its state.",
+        )
+    if state.telemetry != "live" or collected_at is None:
+        return
+    # One that is still to come was taken before the clock was set right, and is not renewed either.
+    age = abs(now - collected_at)
+    if age > (STALE_WHILE_WORKING if working else STALE_AFTER):
+        minutes = age // timedelta(minutes=1)
+        yield Alert(
+            code="readings_stale",
+            severity="warning",
+            value=minutes,
+            pt=f"As leituras da caixa pararam ha {minutes} minutos.",
+            en=f"The readings of the box stopped {minutes} minutes ago.",
+        )
 
 
 def _checks(state: ApplianceState, now: datetime) -> Iterator[Alert]:

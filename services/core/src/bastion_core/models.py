@@ -217,6 +217,7 @@ AlertCode = Literal[
     "disk_full",
     "ram_high",
     "service_down",
+    "readings_stale",
     "backup_missing",
     "backup_overdue",
     "verify_damaged",
@@ -229,7 +230,7 @@ class Alert(BaseModel):
     code: AlertCode
     severity: AlertSeverity
     service: ServiceId | None = None
-    # Percent for the disk and the memory, days for a backup.
+    # Percent for the disk and the memory, days for a backup, minutes for the readings.
     value: float | None = None
     pt: str
     en: str

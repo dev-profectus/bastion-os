@@ -189,6 +189,39 @@ def test_before_the_setup_ends_no_backup_is_missing() -> None:
     assert seen(state(backup=fresh, wizard_completed=False)) == []
 
 
+@pytest.mark.parametrize(
+    "age, working, value",
+    [
+        (timedelta(seconds=15), False, None),
+        (timedelta(minutes=10), False, None),
+        (timedelta(minutes=11), False, 11),
+        # A long backup, during which the agent writes no snapshot.
+        (timedelta(hours=6), True, None),
+        (timedelta(hours=7, minutes=1), True, 421),
+        # The clock was ahead, and the agent has not written since it was set right.
+        (timedelta(minutes=-9), False, None),
+        (timedelta(minutes=-30), False, 30),
+    ],
+)
+def test_readings_that_stopped(age: timedelta, working: bool, value: int | None) -> None:
+    found = evaluate(state(), now=NOW, collected_at=NOW - age, working=working)
+    assert [(a.code, a.severity, a.value) for a in found] == (
+        [] if value is None else [("readings_stale", "warning", value)]
+    )
+
+
+def test_readings_without_a_date_are_not_called_old() -> None:
+    assert evaluate(state(), now=NOW, collected_at=None) == []
+    sandbox = state(mode="sandbox", telemetry="sandbox")
+    assert evaluate(sandbox, now=NOW, collected_at=NOW - timedelta(days=1)) == []
+
+
+def test_a_box_that_waits_for_its_agent_says_so_once_it_is_set_up() -> None:
+    [alert] = evaluate(state(telemetry="waiting"), now=NOW)
+    assert (alert.code, alert.value) == ("readings_stale", None)
+    assert evaluate(state(telemetry="waiting", wizard_completed=False), now=NOW) == []
+
+
 def test_without_a_snapshot_only_what_the_core_knows_by_itself_counts() -> None:
     old = state(
         telemetry="waiting",
@@ -197,7 +230,7 @@ def test_without_a_snapshot_only_what_the_core_knows_by_itself_counts() -> None:
         apps=app(True, "stopped"),
         backup={"overdue": True, "last_verify_status": "damaged"},
     )
-    assert seen(old) == [("verify_damaged", "critical")]
+    assert seen(old) == [("verify_damaged", "critical"), ("readings_stale", "warning")]
 
 
 def test_the_worst_comes_first() -> None:
