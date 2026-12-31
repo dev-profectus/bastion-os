@@ -4,6 +4,24 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+Update the box before the desktop app, and run the provisioner again: the backup script changed. To go back to 1.11.0, remove Syncthing in the app first: that version does not know it.
+
+### Added
+- **Folder sync** (Syncthing) in the certified catalogue, off until the owner chooses it. It scores 100/100, runs with its own user and a read-only root, and only its page answers, on the box itself. The nightly backup keeps the folders, the configuration and the keys. [How to use it, and what it says to the public servers of Syncthing](README.md#7-keep-folders-in-sync).
+- **What is wrong with the box, in one place:** `GET /api/alerts`, and a panel on the first page of the app. It tells of a disk above 85%, memory above 90%, no backup or one older than 7 days, a check of the backups that found problems or did not end, a service that is turned on and not working, and readings that stopped. The rules are fixed and use no language model.
+- **More figures in `GET /api/metrics`:** each service, uptime, disk, how full the memory is, the age of the last backup and of the readings, how the last check of the backups ended, and the number of alerts. The names that were there stay.
+- **The processor is measured.** The app always said that it did not know. It takes two readings, so the first 15 seconds after the agent starts still have none.
+
+### Fixed
+- **P2:** a service that went down looked like one that was turned off, so nothing said that it had stopped. It is now shown as not working, also when Docker itself does not answer.
+- **P3:** when the agent stopped, the app went on showing its last readings as current. After 10 minutes it now says that they stopped, or after 7 hours if a backup or another job was running.
+- **P3:** a reading that was not a number (`NaN`) went out in the metrics. It is left out, like any other that is not known.
+
+### Changed
+- `state.alerts` was only filled in the sandbox. It now has what `GET /api/alerts` says, in any mode.
+- How full a disk is no longer counts as free the part that Linux keeps for root, so it can show about 5% more than before.
+- "Your box needs your attention" also appears for any alert that is not only information. A new box says so until its first backup.
+
 ## [1.11.0] - 2026-12-31
 
 Update the box before the desktop app, and run the provisioner again: the backup scripts changed, and there are new systemd units.

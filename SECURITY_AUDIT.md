@@ -363,6 +363,21 @@ other text, such as what the agent reports about the disks, becomes `unknown` or
 - Like the state, it can be read by any device on the network, which learns less from it than from the state. It shares the limit of 30
   requests a minute with the audit check.
 
+## What the alerts and the metrics say
+
+`GET /api/alerts` and `GET /api/metrics` can be read by any device on the network, without a signature, and a monitor may keep them for years.
+So they are built like the diagnostics: from closed lists, not from the state with the secrets taken out.
+
+- **Alerts:** a code, a severity, a service of the catalogue, a number and one of the sentences written in `alerts.py`. The desktop does not even
+  show those sentences: it has its own for each code.
+- **Metrics:** a closed list of names, with finite numbers that are not negative. The labels are the service, the severity and the position of
+  the disk, never its model.
+- **What they do tell:** which services are installed and which are down, and how old the last backup is. The state already told the same
+  devices that, and more.
+- Tests put a marker in each source of text and odd values in each field of the snapshot, and check every line against a strict grammar. A new
+  name has to be listed in them too. CI reads both over TLS from an installed box.
+- Neither changes anything on the box, and no alert starts an action.
+
 ## Known limits
 
 - TLS hides what is said, not that it is said: addresses, times and sizes can still be seen on the network.
@@ -385,8 +400,15 @@ other text, such as what the agent reports about the disks, becomes `unknown` or
 - `cap_drop: ALL` stops the `ping` of its image, which asks for `NET_RAW`. The capability was not given back: a device can be watched by a TCP
   port or a web page. CI checks that this is still so.
 - `no-new-privileges` stops the `sudo` that its image uses to start a DNS cache, so names are resolved without one.
+- **Syncthing also starts without a password,** for whoever is on the box. The owner should set one right after the installation.
+- Syncthing asks the public servers of its project where the other devices are, and uses their relays when there is no direct way. Those
+  servers see addresses and device IDs, not the files. It also sends crash reports. All of it can be turned off on its page.
+- The sync port of Syncthing is not published, so the box starts the connections. Whoever takes one of the other devices over can change or
+  delete the files of the folders shared with it, on the box too. Only the backups have the earlier ones.
 - A weekly check that goes well says nothing about how old the last backup is. The app shows its date, and warns after 7 days.
-- The app is the only place that says that a backup failed: the box does not send messages.
+- The box does not send messages. Only the app says that a backup failed, and an alert is only seen by who opens the app or reads the API.
+- The alerts are worked out by the core. If the core stops there are none, and the app says that it cannot reach the box.
+- A service that is stopped by hand, with SSH, is an alert until it runs again: the box cannot tell why it stopped.
 - The room for a backup is checked before it starts, not while it runs. On the disk of the box, much new data at once can still fill it.
 - Whoever has root on the box, or steals it with the drive connected, has the backups too.
 - A backup that is not whole, because of one app or of files that could not be read, is still the newest one, and a restore uses it. The
