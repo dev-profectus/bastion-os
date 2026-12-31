@@ -687,7 +687,8 @@ class BastionSimulator:
             paired_devices=list(self.paired_devices),
             hardware=hardware,
             apps=apps,
-            backup=self.backup,
+            # A copy: the next request changes this one while the answer to this is still written.
+            backup=self.backup.model_copy(deep=True),
             pending_actions=pending,
         )
         state.alerts = evaluate(

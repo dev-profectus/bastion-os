@@ -11,6 +11,7 @@ from owner import pair
 
 from bastion_core.app import create_app
 from bastion_core.crypto import approval_signing_message
+from bastion_core.simulator import BastionSimulator
 
 
 def test_sqlite_wal_persists_wizard_and_audit_across_restarts(tmp_path: Path) -> None:
@@ -101,3 +102,24 @@ def test_live_mode_queues_hmac_signed_jobs_and_detects_tampering(tmp_path: Path)
 
     q_tampered = client.get("/api/queue?status=approved").json()
     assert q_tampered["items"][0]["signature_valid"] is False
+
+
+def test_an_answer_does_not_change_while_another_request_reads_the_box(tmp_path: Path) -> None:
+    # The state leaves the lock before it is written out, and each request reads the snapshot again.
+    snapshot = tmp_path / "snapshot.json"
+    engine = BastionSimulator(
+        db_path=tmp_path / "live.db", mode="live", snapshot_path=snapshot, agent_secret="test-only"
+    )
+    said = {"target": "usb", "last_snapshot_at": "2026-01-02T03:04:05Z", "snapshots_count": 3}
+    good = {"hardware": {"disks": []}, "automatic_backups": True, "backup": said}
+    snapshot.write_text(json.dumps(good), encoding="utf-8")
+    first = engine.get_state()
+    before = first.model_dump()
+    assert (first.backup.automatic, first.backup.snapshots_count) == (True, 3)
+
+    snapshot.write_text(
+        json.dumps({"hardware": {"disks": []}, "backup": {**said, "snapshots_count": 4}}),
+        encoding="utf-8",
+    )
+    assert engine.get_state().backup.snapshots_count == 4
+    assert first.model_dump() == before
