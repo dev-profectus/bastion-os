@@ -175,3 +175,47 @@ def test_a_snapshot_that_cannot_be_moved_leaves_nothing_behind(tmp_path: Path) -
         )
 
     assert [p.name for p in tmp_path.iterdir()] == ["snapshot.json"]
+
+
+def _published(folder: Path) -> dict[str, Any]:
+    return collector.collect_host_snapshot(folder, apps_root=folder, state_dir=folder)
+
+
+def test_a_link_in_the_state_folder_does_not_publish_a_file_of_root(tmp_path: Path) -> None:
+    # The core can write in that folder, and the snapshot can be read by anyone on the box.
+    (tmp_path / "secret.json").write_text('{"Env": ["DB_PASSWORD=canary"]}', encoding="utf-8")
+    try:
+        (tmp_path / "backup-status.json").symlink_to(tmp_path / "secret.json")
+    except OSError:
+        pytest.skip("this system does not let the tests make a link")
+    assert "canary" not in json.dumps(_published(tmp_path))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs O_NOFOLLOW")
+def test_not_even_one_that_looks_like_the_report_of_a_backup(tmp_path: Path) -> None:
+    (tmp_path / "other.json").write_text('{"target": "canary"}', encoding="utf-8")
+    (tmp_path / "backup-status.json").symlink_to(tmp_path / "other.json")
+    assert "backup" not in _published(tmp_path)
+
+    (tmp_path / "backup-status.json").unlink()
+    os.mkfifo(tmp_path / "backup-status.json")  # opening one would wait for ever
+    assert "backup" not in _published(tmp_path)
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{", "[" * 10_000, "\x00", '{"other": 1}'])
+def test_a_report_of_a_backup_that_cannot_be_read_is_left_out(tmp_path: Path, text: str) -> None:
+    (tmp_path / "backup-status.json").write_text(text, encoding="utf-8")
+    assert "backup" not in _published(tmp_path)
+
+
+def test_only_what_the_backup_script_writes_is_published(tmp_path: Path) -> None:
+    report = {
+        "target": "usb",
+        "last_snapshot_at": "2026-12-31T02:00:00Z",
+        "last_status": "healthy",
+        "encrypted_aes256": True,
+        "snapshots_count": 3,
+    }
+    text = json.dumps({**report, "restic_password": "canary"})
+    (tmp_path / "backup-status.json").write_text(text, encoding="utf-8")
+    assert _published(tmp_path)["backup"] == report

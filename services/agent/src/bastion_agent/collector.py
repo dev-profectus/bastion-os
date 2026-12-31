@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import UTC, datetime
@@ -18,6 +19,15 @@ from bastion_agent import __version__
 from bastion_agent.executor import find_compose_guard
 from bastion_agent.templates import CERTIFIED_TEMPLATES
 
+# What bastion-backup.sh writes, and the core reads.
+BACKUP_REPORT = (
+    "target",
+    "last_snapshot_at",
+    "last_status",
+    "encrypted_aes256",
+    "snapshots_count",
+)
+MAX_STATE_BYTES = 4 * 1024 * 1024
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
 
@@ -198,15 +208,27 @@ def collect_adguard_metrics() -> dict[str, Any]:
     }
 
 
-def collect_backup_status(state_dir: Path) -> dict[str, Any] | None:
-    status_file = state_dir / "backup-status.json"
-    if not status_file.is_file():
-        return None
+def _read_state(path: Path) -> dict[str, Any] | None:
+    """A JSON object from the folder where the core can write, or None.
+
+    The agent is root, and what it reads goes to a snapshot that anyone on the box can read. So it
+    does not follow a link that was put there: it would hand over a file that only root may open.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        data = json.loads(status_file.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
+        with os.fdopen(os.open(path, flags), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            data = json.loads(file.read(MAX_STATE_BYTES))
+    except (OSError, ValueError, RecursionError):
         return None
+    return data if isinstance(data, dict) else None
+
+
+def collect_backup_status(state_dir: Path) -> dict[str, Any] | None:
+    """What the backup script says of the last backup, and nothing else that is in that file."""
+    said = _read_state(state_dir / "backup-status.json") or {}
+    return {name: said[name] for name in BACKUP_REPORT if name in said} or None
 
 
 def automatic_backups(units: Path = Path("/etc/systemd/system")) -> bool | None:
