@@ -17,12 +17,24 @@ Update the box before the desktop app, and run the provisioner again: the backup
 - **Weekly check of the backups**, off until root turns it on: `bastion-verify.timer` asks for the same `backup.verify` every Sunday at about 4:00. No computer signs for these checks. What that means is in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#the-weekly-check-of-the-backups).
 - **Diagnostics to share:** `GET /api/diagnostics?format=md|json`, with two buttons under **Segurança**, says which versions, services, backups and resources the box has. It is built from a closed list of numbers, dates and fixed words, so names, addresses, keys and codes have no way into it.
 
+### Security
+A review of the above, on 2026-12-31. Each finding is described in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (B24 to B32). None of them opens the box to someone without credentials.
+- **P2:** a USB drive that was disconnected during a backup left it going on in the disk of the box, where it could be reported as good. It now stops with "the drive was not connected", and the check and the restore do not take that folder for the drive either.
+- **P2:** one app that could not be copied, such as a monitor that kept restarting, left all the others without a backup. The rest is now copied, the backup counts as failed, and the last good ones stay.
+- **P2:** a container that did not answer kept the box from doing anything else for up to 6 hours each night, and the backups after it waiting. Each app now has 30 minutes, and what is stopped leaves nothing running.
+- **P3:** the room for a backup was compared with the size of the older ones, which are compressed: with enough data it was always "full". It is now compared with what the data grew.
+- **P3:** a job whose result could not be written stayed "running" until the agent restarted, and no other backup was scheduled. The agent now writes it as soon as it can.
+- **P3:** with the disk full, a result that could not be recorded made the state and the audit log answer 500. They answer, and it is recorded later.
+- **P3:** an action proposed from the network could appear under the cursor at the moment of a click, and be approved by it. The cards now have to be still for a second, and the one of the automatic backups says whether it turns them on or off.
+- **P3:** a drive prepared by somebody else could lead the box, through links, to write in other folders. The box no longer follows links on it.
+- **P3:** the assistant took "disable the automatic backups", "cancela as cópias automáticas" and others for a request to turn them on. When it is not sure, it now asks.
+
 ### Fixed
 - **P1:** the setup offered an encrypted cloud that did not exist. Whoever chose it got backups on the USB drive or on the disk of the box, and an Emergency Kit that said "cloud". The setup now offers the USB drive and the disk of the box, and says what the second is not good for.
 - **P2:** the place of the backups, which takes a red approval, was ignored: the script used a USB drive if there was something in its folder, and the disk of the box if not. The place is now part of what is signed for each backup.
 - **P2:** a backup that failed still showed as "healthy", with the date of the one before.
 - **P2:** a backup that was cut short left a lock that stopped the removal of old backups, or every later backup, until somebody ran `restic unlock`.
-- **P2:** a backup could fill the disk of the box. It now needs room for the data and 2 GiB more before it starts.
+- **P2:** a backup could fill the disk of the box. It now needs room for what the data grew, and 2 GiB more, before it starts.
 - **P2:** a running Nextcloud without its database, or without the password for it, was backed up as if it were whole. It is now a failed backup. With Nextcloud stopped, the files of its database go in too, instead of only the last copy.
 - **P3:** a restore used the USB drive when there was one, even if the last backup had gone to the disk of the box.
 - **P3:** any user of the box could read the password of the Nextcloud database in the list of processes during a backup.
@@ -32,7 +44,7 @@ Update the box before the desktop app, and run the provisioner again: the backup
 - Six monthly backups are kept, besides the last 7 days and 4 weeks. The older ones are still removed.
 - `backup.run_now` is refused until there is a place for it. `bastion-backup.sh` takes that place as an argument; without one, it goes where the last backup went.
 - An app that is left open asks the box for news every minute.
-- `bastion-backup.sh` asks a running monitor for a whole copy of its database, as it does with the vault. If the copy fails, so does the backup.
+- `bastion-backup.sh` asks a running monitor for a whole copy of its database, as it does with the vault. If the copy fails, the backup counts as failed.
 - "Your box needs your attention" also appears when the last check of the backups was not completed.
 - CI checks the certified stacks with the `compose-guard` 1.10.0 GitHub Action, pinned by commit, and the provisioner installs the same version. The rules and the scores are those of 1.9.1.
 

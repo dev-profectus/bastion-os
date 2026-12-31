@@ -132,6 +132,7 @@ FAT32 does not work: it changes the name to capitals. If `/etc/fstab` already mo
 Then, in the app, choose the place under **Cópias de Segurança Encriptadas** and press **Ligar Cópias Automáticas**. Each change asks for your confirmation. The box makes a backup at about 2:00, or within an hour of being turned on if it was off at that time, and keeps the last 7 days, 4 weeks and 6 months.
 
 - Without the drive there is no backup that night, and the app says so. It does not use the disk of the box instead.
+- If the data of one service cannot be copied, the rest is copied anyway and the app says so. That night does not count as a good backup.
 - The disk of the box is good for a deleted file, not for a broken disk, a theft or a fire. Neither is a drive that is always connected good for the last two.
 - The key of the backups is `/etc/bastion/restic.key`. **Keep a copy of it outside the box: without it nobody opens them.**
 - By hand, on the box: `sudo bastion-backup.sh usb` or `sudo bastion-backup.sh local`.

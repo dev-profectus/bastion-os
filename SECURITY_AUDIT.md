@@ -13,6 +13,10 @@ A second review, on 2026-12-29, covered only what 1.9.0 and 1.10.0 added: TLS wi
 Emergency Kit, the password vault and the check of the backups. It found B14 to B23, which affect **versions up to and including
 1.10.0** and are fixed in 1.10.1. None of them opens the box to someone without credentials.
 
+A third review, on 2026-12-31, covered what comes after 1.10.1: the backups of every night, the drive that the box mounts, the service
+monitor and the diagnostics. It found B24 to B32, fixed before any release with that code. B24 to B26 and B28 to B30 were already in
+**versions up to and including 1.10.1**, where backups were only made by hand. None of them opens the box to someone without credentials.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -38,6 +42,15 @@ Emergency Kit, the password vault and the check of the backups. It found B14 to 
 | B21 | P3 | Anyone could keep the box making PDFs | 30 sheets a minute for each address |
 | B22 | P3 | Two requests at once could show a check as never made | The state is read by one request at a time |
 | B23 | P3 | An update left the old agent running | The provisioner restarts both services |
+| B24 | P2 | A drive that went away left the backup in the box | The drive is held open, and has to be there at the end |
+| B25 | P2 | One broken app left the others without a backup | The rest is copied, and the backup counts as failed |
+| B26 | P2 | A container that did not answer stopped the box for hours | A limit for each app, and nothing is left running |
+| B27 | P3 | Backups refused for lack of room that there was | It is compared with what the data grew |
+| B28 | P3 | A result that could not be written stopped later backups | The agent keeps it until the queue takes it |
+| B29 | P3 | With the disk full, the state answered 500 | The result waits, and the state is answered |
+| B30 | P3 | A click could approve what had just appeared under it | The cards have to be still for a second |
+| B31 | P3 | Links on a prepared drive led root out of it | The drive is mounted with `nosymfollow` |
+| B32 | P3 | The assistant proposed the opposite of what was asked | It knows more ways of refusing, and asks if unsure |
 
 ## Findings
 
@@ -196,6 +209,66 @@ Emergency Kit, the password vault and the check of the backups. It found B14 to 
   somebody restarted it by hand.
 - **Fix:** both are restarted.
 
+### B24 · P2 · A drive that went away left the backup in the box
+- **Where:** `deploy/scripts/bastion-backup.sh`, `bastion-verify.sh`, `bastion-restore.sh`.
+- **Effect:** when a drive is disconnected, its folder becomes an empty folder of the box again, and `restic` makes there whatever folder it
+  misses. A drive pulled out before the first data was written gave a backup on the disk of the box, reported as good and on the drive, and
+  the weekly check agreed. Pulled out later, it only filled the disk.
+- **Fix:** the script opens the folder of the drive and works through that, which never leads to another folder. A drive that is not the same
+  at the end, or not there, is a failed backup. The check and the restore also ask whether a drive is mounted, not only for a folder.
+
+### B25 · P2 · One broken app left the others without a backup
+- **Where:** `bastion-backup.sh`.
+- **Effect:** the backup stopped at the first database that could not be copied whole. A monitor that kept restarting, or an app that
+  somebody broke on purpose, was enough for no file of any app to be saved that night or any other.
+- **Fix:** the files of that app go in as they are, with its last whole copy if there is one, and so does the rest. The backup is marked
+  `incomplete` and counts as failed: the date of the last good one stays, no older one is removed, and incomplete ones never take the
+  place of a good one in the retention.
+
+### B26 · P2 · A container that did not answer stopped the box for hours
+- **Where:** `bastion-backup.sh`; `executor.py`, `default_runner`.
+- **Effect:** `docker exec` had no limit, so the agent waited 6 hours without doing anything else, every night. It then ended the script but
+  not what the script had started, which kept the lock: the next backups waited for it too.
+- **Fix:** 30 minutes for each app and 5 hours and 40 minutes for all of it. A command that takes too long is ended with all that it started.
+
+### B27 · P3 · Backups refused for lack of room that there was
+- **Where:** `bastion-backup.sh`.
+- **Effect:** the room needed was the size of the data less that of the backups. These are compressed and without repeated parts, so with
+  400 GB of data in 250 GB of backups and 120 GB free, every backup was refused.
+- **Fix:** the script writes down how much data it copied, and only needs room for what there is besides that.
+
+### B28 · P3 · A result that could not be written stopped later backups
+- **Where:** `executor.py`, `process_pending_jobs`; `scheduled_jobs.py`.
+- **Effect:** with the database locked or the disk full at that moment, the job stayed "running" until the agent restarted. While there is
+  one, no other backup or check is scheduled, and the app does not let the owner ask for one.
+- **Fix:** the agent keeps the result and writes it before it does anything else.
+
+### B29 · P3 · With the disk full, the state answered 500
+- **Where:** `simulator.py`, `sync_results`.
+- **Effect:** each result of the agent goes to the audit log when the state is read. If it did not fit, the state and the audit log
+  answered 500, just when the owner had to see that the disk was full.
+- **Fix:** it is left for the next reading, and the rest is answered.
+
+### B30 · P3 · A click could approve what had just appeared under it
+- **Where:** `App.tsx`.
+- **Effect:** the app asks the box for news while it is open, and any device on the network can propose actions. A card that appeared at the
+  right moment put its button under a click meant for something else. Tried in a browser, one click on "Assistente IA" turned the automatic
+  backups off. Red actions were safe, because of their two confirmations.
+- **Fix:** the buttons that approve only work after the cards, and what is above them, have been still for a second. The card of the
+  automatic backups also says which way it goes, on the box and in the app.
+
+### B31 · P3 · Links on a prepared drive led root out of it
+- **Where:** `deploy/systemd/bastion-usb.mount`.
+- **Effect:** a repository that is a link was refused, but not the folders inside it. Somebody with access to the box could connect a drive
+  with links there, and the next backup wrote its files, encrypted, in other folders of the box.
+- **Fix:** `nosymfollow`: the kernel does not follow any link on that drive.
+
+### B32 · P3 · The assistant proposed the opposite of what was asked
+- **Where:** `ai_copilot.py`, the rules that answer without a model.
+- **Effect:** whatever did not say "deslig", "desativ", "turn off" or "stop" was taken as a request to turn the automatic backups on, such as
+  "disable the automatic backups". The card still had to be approved, and its title was the same for both.
+- **Fix:** more ways of refusing are known, in both languages. What says neither, or both, gets a question and no card.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -269,9 +342,10 @@ because it is what most owners need and few of them use SSH. What was weighed:
   while another backup waits or runs.
 - **A factory reset turns it off:** the next owner did not allow it.
 - What the app shows is what systemd says on the box, not what was asked for.
-- **The drive is mounted by its name,** with `nosuid`, `nodev` and `noexec`. Somebody who can plug a drive into the box can give it that
+- **The drive is mounted by its name,** with `nosuid`, `nodev`, `noexec` and `nosymfollow`. Somebody who can plug a drive into the box can give it that
   name, and then receives the next backup: encrypted, and without the key. The system also has to read its file system, as with any drive.
-  A repository that is a link is refused.
+  A repository that is a link is refused, and no other link on the drive is followed. If `/etc/fstab` mounts the drive instead, its options
+  are the ones that count.
 
 ## What the diagnostics say
 
@@ -315,6 +389,8 @@ other text, such as what the agent reports about the disks, becomes `unknown` or
 - The app is the only place that says that a backup failed: the box does not send messages.
 - The room for a backup is checked before it starts, not while it runs. On the disk of the box, much new data at once can still fill it.
 - Whoever has root on the box, or steals it with the drive connected, has the backups too.
+- A backup that is not whole, because of one app or of files that could not be read, is still the newest one, and a restore uses it. The
+  others are in the repository: `restic snapshots` lists them.
 - The agent does one thing at a time. While it makes a backup, for up to 6 hours, or checks them, for up to 55 minutes, other approved
   actions wait and the figures of the box are not refreshed.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
