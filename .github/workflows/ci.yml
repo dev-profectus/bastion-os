@@ -73,14 +73,23 @@ jobs:
           sudo systemctl disable --now bastion-backup.timer
           test "$(automatic)" = False
 
+  # Both releases that a box can have, each with its own Python, restic and systemd.
   python-agent:
-    name: Host Agent (Pytest & Ruff)
-    runs-on: ubuntu-latest
+    name: Host Agent (Pytest & Ruff, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: "3.12"
+          - os: ubuntu-26.04
+            python: "3.14"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - name: Install bastion-agent
         working-directory: services/agent
         run: pip install -e ".[dev]"
