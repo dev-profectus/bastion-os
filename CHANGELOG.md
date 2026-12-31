@@ -3,7 +3,21 @@
 All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
+
+Update the box before the desktop app, and run the provisioner again: the backup script changed, and there are two new systemd units.
+
+### Added
+- **Service monitor:** Uptime Kuma 2.5.14 joins the certified catalogue, off unless it is chosen in the setup or installed in the app. It scores 100/100 on `compose-guard` 1.10.0: the rootless image with its own user, read-only, no capabilities, limited resources, no `docker.sock`. It only answers on the box itself, at `127.0.0.1:8084`; [`README.md`](README.md#4-use-the-service-monitor) explains how to create its account, which goes to whoever opens it first, and what it cannot do: without capabilities its "Ping" monitors fail.
+- **Checks of the backups that are hard to miss:** the app warns when the backups were never checked, when the last check was not completed and when it found damage, and lists the last ten checks.
+- **Weekly check of the backups**, off until root turns it on: `bastion-verify.timer` asks for the same `backup.verify` every Sunday at about 4:00. No computer signs for these checks. What that means is in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#the-weekly-check-of-the-backups).
+- **Diagnostics to share:** `GET /api/diagnostics?format=md|json`, with two buttons under **Segurança**, says which versions, services, backups and resources the box has. It is built from a closed list of numbers, dates and fixed words, so names, addresses, keys and codes have no way into it.
+
+### Fixed
+- **P2:** installing an app gave up after 180 seconds, with the image still downloading, so the first installation failed on a slow connection. It now has the 30 minutes that an update has.
+
 ### Changed
+- `bastion-backup.sh` asks a running monitor for a whole copy of its database, as it does with the vault. If the copy fails, so does the backup.
+- "Your box needs your attention" also appears when the last check of the backups was not completed.
 - CI checks the certified stacks with the `compose-guard` 1.10.0 GitHub Action, pinned by commit, and the provisioner installs the same version. The rules and the scores are those of 1.9.1.
 
 ## [1.10.1] - 2026-12-29

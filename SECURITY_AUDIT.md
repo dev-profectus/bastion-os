@@ -239,6 +239,38 @@ A computer that is already paired types the code once more to confirm its box. N
    the last Kit, so neither can be repeated.
 7. Five attempts a minute for each address, counted apart from the pairing. The box audits each one it checks, never with the key.
 
+## The weekly check of the backups
+
+On a real box, an action that somebody asks for needs the signature of a paired computer. Until now, the only job without one was the limited
+restart of a service that stopped. The weekly check is another, because nobody is there at four in the morning. What replaces the signature
+is root turning on `bastion-verify.timer` on the box:
+
+- It is off until then, after an installation or an update too. Neither the API, nor the app, nor the assistant can turn it on.
+- `bastion-verify.service` runs as the user of the core, without network or capabilities. It takes no arguments and only puts one
+  `backup.verify` in the queue, signed with the secret of the queue. The agent checks that signature as in any other job.
+- That action has no parameters, reads the repository without writing to it and stops after 55 minutes. A second one is not queued while
+  another waits or runs, and none is before the first backup.
+- The result goes to the audit log as `backup.verify`, marked as scheduled.
+
+It adds nothing to what a compromised core could already do: whoever has that secret can ask for any action of the catalogue, as
+[known limits](#known-limits) says.
+
+## What the diagnostics say
+
+`GET /api/diagnostics` is made to be sent to somebody else. It does not take the state of the box and remove what is secret. It is
+built from a closed model that only has numbers, dates in UTC, yes or no, versions of the form `1.2.3` and words from a fixed list. Any
+other text, such as what the agent reports about the disks, becomes `unknown` or a fixed word.
+
+- **In it:** versions, services and their state, the result of the audit check with the first 12 characters of its last hash, backups and the
+  last checks, uptime, processor, memory, sizes and health of the disks, and how many computers are paired and actions wait.
+- **Not in it:** the names of the box, of the computers and of the drives; addresses, domains and paths; fingerprints, public keys and Kit
+  numbers; parameters and messages of actions; the texts of the audit log.
+- Tests put a marker in each source of text and look for it in the report, and fail when a field is added without being listed there.
+- It travels like any other answer: over TLS 1.3 and signed by the box. **The file that is saved has no signature**, because checking one
+  takes the public key, which identifies the box. Whoever receives the file cannot tell whether it was edited.
+- Like the state, it can be read by any device on the network, which learns less from it than from the state. It shares the limit of 30
+  requests a minute with the audit check.
+
 ## Known limits
 
 - TLS hides what is said, not that it is said: addresses, times and sizes can still be seen on the network.
@@ -254,6 +286,14 @@ A computer that is already paired types the code once more to confirm its box. N
 - Refused recoveries are audited, so someone who keeps changing address can make the audit log grow.
 - The two confirmations of a red action are asked by the app and are not part of what it signs: whoever controls a paired computer has both.
 - An app up to 1.10.0 still signs approvals that do not name the box (B19). Update it on every computer.
+- **The service monitor gives its account to whoever opens its page first.** Only programs and people on the box can, but the owner should
+  create it right after the installation.
+- The monitor can reach the internet and the home network, which is what it is for. Someone who takes it over can do the same from there. It
+  runs with its own user, a read-only root, no capabilities and no `docker.sock`.
+- `cap_drop: ALL` stops the `ping` of its image, which asks for `NET_RAW`. The capability was not given back: a device can be watched by a TCP
+  port or a web page. CI checks that this is still so.
+- `no-new-privileges` stops the `sudo` that its image uses to start a DNS cache, so names are resolved without one.
+- The box does not make backups by itself. A weekly check that goes well says nothing about how old the last backup is; the app shows its date.
 - The agent does one thing at a time. While it checks the backups, for up to 55 minutes, other approved actions wait and the figures of
   the box are not refreshed. A backup started by hand waits for the check, too.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
