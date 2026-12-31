@@ -176,13 +176,15 @@ test("a running check says so instead of repeating the last result", async () =>
   expect(screen.getByTestId("last-verify").textContent).toBe("Última verificação: a verificar…");
 });
 
-test("a box that does not know the check, the vault or the monitor is not offered them", async () => {
+test("a box that does not know the check or the optional apps is not offered them", async () => {
   await show({});
   expect(screen.queryByRole("button", { name: "Verificar Cópias" })).toBeNull();
   expect(screen.queryByRole("button", { name: /Ativar Cofre/ })).toBeNull();
   expect(screen.getByText(/ainda não tem o cofre/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Instalar" })).toBeNull();
   expect(screen.getByText(/ainda não tem o monitor/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Instalar Sincronização" })).toBeNull();
+  expect(screen.getByText(/ainda não tem a sincronização/)).toBeTruthy();
 });
 
 test.each([
@@ -226,21 +228,27 @@ test("the vault is turned on, restarted and turned off through proposals", async
   );
 });
 
-test("the monitor is installed, restarted and removed through proposals", async () => {
-  const monitor = (over: Partial<AppRuntimeState> = {}) => ({
-    "uptime-kuma": vault({ id: "uptime-kuma", version: "2.5.14", ...over }),
-  });
-  const params = { app_id: "uptime-kuma" };
-  const off = await show({ apps: monitor() });
-  expect(screen.queryByText(/Cria já a conta/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Instalar" }));
+test.each([
+  ["uptime-kuma", "Instalar", "Parar e Remover", /Cria já a conta.*os dados e o programa ficam/],
+  [
+    "syncthing",
+    "Instalar Sincronização",
+    "Remover Sincronização",
+    /Define já uma palavra-passe.*só uma cópia de segurança o recupera.*as pastas ficam guardadas/,
+  ],
+])("%s is installed, restarted and removed through proposals", async (id, install, remove, hint) => {
+  const only = (over: Partial<AppRuntimeState> = {}) => ({ [id]: vault({ id, ...over }) });
+  const params = { app_id: id };
+  const off = await show({ apps: only() });
+  expect(screen.queryByText(hint)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: install }));
   await waitFor(() => expect(proposed(off)).toEqual([{ action: "app.enable", params }]));
   cleanup();
 
-  const on = await show({ apps: monitor({ enabled: true, status: "running" }) });
-  expect(screen.getByText(/Cria já a conta.*os dados e o programa ficam guardados/)).toBeTruthy();
+  const on = await show({ apps: only({ enabled: true, status: "running" }) });
+  expect(screen.getByText(hint)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Reiniciar" }));
-  fireEvent.click(screen.getByRole("button", { name: "Parar e Remover" }));
+  fireEvent.click(screen.getByRole("button", { name: remove }));
   await waitFor(() =>
     expect(proposed(on)).toEqual([
       { action: "app.restart", params },

@@ -421,6 +421,7 @@ test("the setup only offers places that exist, and signs for the one chosen", as
 test.each([
   ["vaultwarden", /Cofre de Palavras-passe/, /não aceita registos novos/],
   ["uptime-kuma", /Monitor de Serviços/, /Cria já a conta/],
+  ["syncthing", /Sincronização de Pastas/, /Define já uma palavra-passe/],
 ])("%s is off in the setup until it is chosen, and then it is signed for", async (id, name, hint) => {
   const app = (id: string) => ({
     id,
@@ -433,7 +434,7 @@ test.each([
     extra: {},
   });
   const apps = Object.fromEntries(
-    ["nextcloud", "adguard", "vaultwarden", "uptime-kuma"].map((id) => [id, app(id)])
+    ["nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing"].map((id) => [id, app(id)])
   );
   const box = new Box(CODE, stateOf({ wizard_completed: false, paired: false, apps }));
   network({ [REAL]: box });

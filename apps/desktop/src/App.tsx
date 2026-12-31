@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cpu,
   FolderOpen,
+  FolderSync,
   HardDrive,
   Home,
   KeyRound,
@@ -570,6 +571,7 @@ export default function App() {
                   ["adguard", t.shieldTitle, t.shieldDesc],
                   ["vaultwarden", t.vaultTitle, t.vaultDesc, t.vaultHint],
                   ["uptime-kuma", t.monitorTitle, t.monitorDesc, t.monitorHint],
+                  ["syncthing", t.syncTitle, t.syncDesc, t.syncHint],
                 ] as const
               ).filter(([id]) => !state || id in state.apps).map(([id, title, desc, hint]) => {
                 const checked = selectedApps.includes(id);
@@ -1060,6 +1062,21 @@ export default function App() {
                   missing: t.monitorMissing,
                   enable: t.monitorEnable,
                   disable: t.monitorDisable,
+                  restart: t.appRestart,
+                }}
+                onPropose={(action, params) => void propose(action, params)}
+              />
+              <OptionalApp
+                id="syncthing"
+                app={state.apps.syncthing}
+                icon={FolderSync}
+                text={{
+                  title: t.syncTitle,
+                  desc: t.syncDesc,
+                  hint: t.syncHint,
+                  missing: t.syncMissing,
+                  enable: t.syncEnable,
+                  disable: t.syncDisable,
                   restart: t.appRestart,
                 }}
                 onPropose={(action, params) => void propose(action, params)}
