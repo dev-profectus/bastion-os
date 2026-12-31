@@ -299,6 +299,12 @@ class BastionSimulator:
                 status=AppStatus.STOPPED,
                 version=self.manifests["vaultwarden"].version,
             ),
+            "uptime-kuma": AppRuntimeState(
+                id="uptime-kuma",
+                enabled=False,
+                status=AppStatus.STOPPED,
+                version=self.manifests["uptime-kuma"].version,
+            ),
         }
         if self.mode == "live":
             for runtime in self.apps.values():

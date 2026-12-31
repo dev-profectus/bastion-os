@@ -1,0 +1,27 @@
+{
+  "id": "uptime-kuma",
+  "category": "monitoring",
+  "certified": true,
+  "compose_guard_score": 100,
+  "version": "2.5.14",
+  "ram_idle_mb": 150,
+  "ram_peak_mb": 512,
+  "ports_internal": [8084],
+  "ui": {
+    "pt": {
+      "name": "Monitor de Servicos",
+      "short_description": "Avisa quando um site ou um equipamento da tua casa deixa de responder.",
+      "primary_action": "Instalar Monitor",
+      "secondary_action": "Parar e Remover"
+    },
+    "en": {
+      "name": "Service Monitor",
+      "short_description": "Tells you when a website or a device in your home stops responding.",
+      "primary_action": "Install Monitor",
+      "secondary_action": "Stop and Remove"
+    }
+  },
+  "health_endpoint": "/",
+  "backup_paths": ["/data/uptime-kuma/data"],
+  "allowed_actions": ["app.enable", "app.disable", "app.restart", "app.update"]
+}

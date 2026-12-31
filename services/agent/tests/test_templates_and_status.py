@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from bastion_agent.collector import collect_backup_status, collect_host_snapshot
-from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
+from bastion_agent.templates import CERTIFIED_TEMPLATES, DATA_OWNERS, render_certified_compose
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX owners and links")
 
@@ -77,6 +77,28 @@ def test_the_vault_takes_no_sign_ups_and_has_no_admin_page(tmp_path: Path) -> No
     # Only reachable from the box itself.
     assert body.count("    ports:\n") == 1 and '      - "127.0.0.1:8083:8080"\n' in body
     assert (tmp_path / "vaultwarden" / "data").is_dir()
+
+
+def test_the_monitor_only_answers_on_the_box_and_never_sees_docker(tmp_path: Path) -> None:
+    body = render_certified_compose("uptime-kuma", tmp_path).read_text(encoding="utf-8")
+    assert "image: louislam/uptime-kuma:2.5.14-slim-rootless\n" in body
+    assert 'user: "10002:10002"' in body and "    read_only: true\n" in body
+    assert "    security_opt:\n      - no-new-privileges:true\n" in body
+    assert "mem_limit: 512m" in body and 'test: ["CMD", "extra/healthcheck"]' in body
+    assert body.count("    ports:\n") == 1 and '      - "127.0.0.1:8084:3001"\n' in body
+    assert "docker.sock" not in body and "cap_add" not in body
+    assert (tmp_path / "uptime-kuma" / "data").is_dir()
+
+
+def test_no_two_apps_share_a_port_of_the_box_or_a_user() -> None:
+    ports = [
+        line.split(":")[-2]
+        for body in CERTIFIED_TEMPLATES.values()
+        for line in re.findall(r'^      - "([\d.:]+)(?:/tcp)?"$', body, re.MULTILINE)
+    ]
+    assert len(ports) >= 5 and len(ports) == len(set(ports))
+    owners = [uid for folders in DATA_OWNERS.values() for uid in folders.values()]
+    assert len(owners) == len(set(owners))
 
 
 CATALOG = Path(__file__).resolve().parents[3] / "catalog"

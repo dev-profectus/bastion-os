@@ -163,6 +163,43 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       retries: 3
       start_period: 10s
 """,
+    "uptime-kuma": """services:
+  uptime-kuma:
+    # Not an older one: up to 2.5.13 the image has a glibc that lets its user become root.
+    image: louislam/uptime-kuma:2.5.14-slim-rootless
+    container_name: bastion-uptime-kuma
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 256
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # The image's own user is 1000, which on the box is the first person who has an account.
+    user: "10002:10002"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8084:3001"
+    environment:
+      # Otherwise it first asks which database to use, and offers one that this image lacks.
+      UPTIME_KUMA_DB_TYPE: sqlite
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "extra/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+""",
 }
 
 
@@ -170,6 +207,7 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
 DATA_OWNERS: dict[str, dict[str, int]] = {
     "nextcloud": {"db": 999, "data": 33},
     "vaultwarden": {"data": 10001},
+    "uptime-kuma": {"data": 10002},
 }
 
 

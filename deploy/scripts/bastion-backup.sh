@@ -66,6 +66,14 @@ if grep -qx "bastion-vaultwarden" <<<"$RUNNING"; then
   EXCLUDES+=(--exclude "$APPS_DIR/vaultwarden/data/db.sqlite3*")
 fi
 
+# The same for the monitor, which writes to its database all the time. A new one may have none yet.
+if grep -qx "bastion-uptime-kuma" <<<"$RUNNING"; then
+  docker exec bastion-uptime-kuma sh -c 'cd /app/data && rm -f kuma-backup.db &&
+    { [ ! -f kuma.db ] || exec sqlite3 -cmd ".timeout 10000" kuma.db "$1"; }' \
+    sh "VACUUM INTO 'kuma-backup.db'" >/dev/null
+  EXCLUDES+=(--exclude "$APPS_DIR/uptime-kuma/data/kuma.db*")
+fi
+
 restic backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" --quiet
 restic forget --keep-daily 7 --keep-weekly 4 --prune --quiet
 

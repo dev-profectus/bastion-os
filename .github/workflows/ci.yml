@@ -114,17 +114,26 @@ jobs:
           fail-on: none
           format: summary
           step-summary: "false"
+      - name: Score of Uptime Kuma
+        id: uptime_kuma
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps/uptime-kuma/docker-compose.yml
+          fail-on: none
+          format: summary
+          step-summary: "false"
       - name: Manifest scores match the scanner
         env:
           ADGUARD: ${{ steps.adguard.outputs.score }}
           NEXTCLOUD: ${{ steps.nextcloud.outputs.score }}
           VAULTWARDEN: ${{ steps.vaultwarden.outputs.score }}
+          UPTIME_KUMA: ${{ steps.uptime_kuma.outputs.score }}
         run: |
           python - <<'PY'
           import json, os, pathlib
           for path in sorted(pathlib.Path("catalog").glob("*.json")):
               declared = json.loads(path.read_text(encoding="utf-8"))["compose_guard_score"]
-              scanned = os.environ.get(path.stem.upper(), "not scanned")
+              scanned = os.environ.get(path.stem.upper().replace("-", "_"), "not scanned")
               assert str(declared) == scanned, f"{path.stem}: manifest {declared} != scan {scanned}"
               print(f"::notice title=compose-guard::{path.stem} scores {scanned}/100")
           PY
@@ -132,7 +141,7 @@ jobs:
         run: |
           # The runner's resolver already owns :53.
           sudo sed -i 's/"53:53/"15353:53/' "$APPS/adguard/docker-compose.yml"
-          for app in adguard nextcloud vaultwarden; do
+          for app in adguard nextcloud vaultwarden uptime-kuma; do
             cd "$APPS/$app"
             docker compose up -d --wait --wait-timeout 300
             docker compose down
@@ -172,6 +181,33 @@ jobs:
           $COMPOSE up -d --wait --wait-timeout 120
           test "$(sign_up)" = 400
           $COMPOSE down
+      - name: The monitor only answers on the box, only writes to its folder, and copies itself
+        run: |
+          cd "$APPS/uptime-kuma"
+          docker compose up -d --wait --wait-timeout 300
+          test "$(docker port bastion-uptime-kuma)" = "3001/tcp -> 127.0.0.1:8084"
+          curl -sSL --fail --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8084/ | grep -qi '<title>Uptime Kuma'
+
+          test "$(docker exec bastion-uptime-kuma id -u)" = 10002
+          if docker exec bastion-uptime-kuma touch /app/written; then exit 1; fi
+          docker exec bastion-uptime-kuma touch /app/data/written
+          if docker exec bastion-uptime-kuma ping -c 1 -W 5 127.0.0.1; then
+            echo "::notice title=Uptime Kuma::ping works without capabilities"
+          else
+            echo "::warning title=Uptime Kuma::ping does not work without capabilities"
+          fi
+
+          # The command of bastion-backup.sh, while the monitor writes to its database.
+          docker exec bastion-uptime-kuma sh -c 'cd /app/data && rm -f kuma-backup.db &&
+            { [ ! -f kuma.db ] || exec sqlite3 -cmd ".timeout 10000" kuma.db "$1"; }' \
+            sh "VACUUM INTO 'kuma-backup.db'"
+          sudo python3 - "$APPS/uptime-kuma/data/kuma-backup.db" <<'PY'
+          import sqlite3, sys
+          db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+          assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+          assert db.execute("SELECT count(*) FROM user").fetchone() == (0,)
+          PY
+          docker compose down
       - name: Container logs on failure
         if: failure()
         run: |

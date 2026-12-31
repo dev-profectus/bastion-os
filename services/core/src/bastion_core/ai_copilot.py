@@ -221,7 +221,16 @@ class LocalAICopilot:
         if any(k in low for k in ("reiniciar", "restart", "bloquear", "lento")):
             is_shield = any(w in low for w in ("escudo", "shield", "anuncio"))
             is_vault = any(w in low for w in ("cofre", "vault", "palavras-passe", "password"))
-            app_id = "adguard" if is_shield else "vaultwarden" if is_vault else "nextcloud"
+            is_monitor = any(w in low for w in ("monitor", "uptime", "kuma"))
+            app_id = (
+                "adguard"
+                if is_shield
+                else "vaultwarden"
+                if is_vault
+                else "uptime-kuma"
+                if is_monitor
+                else "nextcloud"
+            )
             ui = self.engine.manifests[app_id].ui
             name_pt, name_en = ui["pt"].name, ui["en"].name
             return (

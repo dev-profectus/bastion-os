@@ -182,6 +182,7 @@ def collect_host_snapshot(
     nc_running = docker_map.get("bastion-nextcloud", "stopped") == "running"
     ag_running = docker_map.get("bastion-adguard", "stopped") == "running"
     vw_running = docker_map.get("bastion-vaultwarden", "stopped") == "running"
+    uk_running = docker_map.get("bastion-uptime-kuma", "stopped") == "running"
 
     snap: dict[str, Any] = {
         "collected_at": datetime.now(UTC).isoformat(),
@@ -236,6 +237,16 @@ def collect_host_snapshot(
                 "enabled": vw_running,
                 "status": "running" if vw_running else "stopped",
                 "version": "1.38.0",
+                "ram_mb": 0,
+                "auto_heal_attempts": 0,
+                "needs_attention": False,
+                "extra": {},
+            },
+            "uptime-kuma": {
+                "id": "uptime-kuma",
+                "enabled": uk_running,
+                "status": "running" if uk_running else "stopped",
+                "version": "2.5.14",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
                 "needs_attention": False,

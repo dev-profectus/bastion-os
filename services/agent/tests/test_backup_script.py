@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import shutil
+import sqlite3
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
@@ -112,6 +113,50 @@ exit "$DUMP_EXIT"
     calls = log.read_text(encoding="utf-8").splitlines()
     assert not any(c.startswith("docker exec") for c in calls)
     assert live not in next(c for c in calls if c.startswith("restic backup"))
+
+
+@pytest.mark.skipif(not shutil.which("sqlite3"), reason="needs the sqlite3 command")
+def test_a_running_monitor_is_copied_whole(tmp_path: Path) -> None:
+    script = _box(tmp_path)
+    data = tmp_path / "apps" / "uptime-kuma" / "data"
+    data.mkdir(parents=True)
+    log = tmp_path / "log"
+    # Runs what the script asks for, with the folder of the container where the test keeps it.
+    docker = f"""#!/bin/sh
+if [ "$1" = ps ]; then echo bastion-uptime-kuma; exit 0; fi
+[ "$1 $2 $3 $4" = "exec bastion-uptime-kuma sh -c" ] || exit 9
+[ "$DUMP_EXIT" = 0 ] || exit "$DUMP_EXIT"
+asked=$(printf %s "$5" | sed "s|/app/data|{data}|")
+shift 5
+exec sh -c "$asked" "$@"
+"""
+    (tmp_path / "bin" / "docker").write_text(docker, encoding="utf-8")
+    restic = f'#!/bin/sh\necho "restic $*" >> "{log}"\ncase "$*" in *--json*) echo "[1]";; esac\n'
+    (tmp_path / "bin" / "restic").write_text(restic, encoding="utf-8")
+
+    # Just installed: it has not made its database yet, and none may be made in its place.
+    assert _run(tmp_path, script, "", 0) == 0
+    assert list(data.iterdir()) == []
+
+    live = sqlite3.connect(data / "kuma.db")
+    live.execute("PRAGMA journal_mode = WAL")
+    live.execute("CREATE TABLE monitor (name TEXT)")
+    for name in ("first", "second"):
+        live.execute("INSERT INTO monitor VALUES (?)", (name,))
+        live.commit()
+        log.unlink()
+        assert _run(tmp_path, script, "", 0) == 0  # with the database open and in use
+        copy = sqlite3.connect(data / "kuma-backup.db")
+        assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert copy.execute("SELECT name FROM monitor ORDER BY rowid DESC").fetchone() == (name,)
+        copy.close()
+    live.close()
+    saved = next(c for c in log.read_text(encoding="utf-8").splitlines() if "restic backup" in c)
+    assert f"--exclude {data}/kuma.db*" in saved
+
+    log.unlink()
+    assert _run(tmp_path, script, "", 1) != 0
+    assert "restic backup" not in log.read_text(encoding="utf-8")
 
 
 def test_a_backup_waits_for_the_check_that_is_reading(tmp_path: Path) -> None:
