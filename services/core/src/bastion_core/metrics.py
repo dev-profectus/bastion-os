@@ -50,10 +50,13 @@ Sample = tuple[str, str, float | None]
 def render(
     state: ApplianceState, agent: AgentReport, audit: AuditVerification, *, now: datetime
 ) -> str:
-    """One line for each figure. An unknown one is left out: a 0 would be read as a measurement."""
+    """One line for each figure. An unknown one is left out: a 0 would be read as a measurement.
+
+    So is a negative one, which none of them can be.
+    """
     lines: dict[str, list[str]] = {name: [] for name in METRICS}
     for name, label, value in (*_always(state, audit), *_measured(state, agent, now)):
-        if value is not None:
+        if value is not None and value >= 0:
             lines[name].append(f"{name}{label} {int(value) if value == int(value) else value}")
     return "".join(
         f"# HELP {name} {METRICS[name]}\n# TYPE {name} gauge\n" + "\n".join(samples) + "\n"
