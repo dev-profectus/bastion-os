@@ -1,8 +1,8 @@
-# Guião de teste numa caixa real (antes da `v1.11.0`)
+# Guião de teste numa caixa real (antes da `v1.12.0`)
 
-Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa e a janela da app. Escrito para o commit `0edc284`.
+Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para o commit `e9b03d4`.
 
-**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 11 no dia seguinte. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
+**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 15 no dia seguinte, 16 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **O que é novo na `v1.12.0` está nos passos 12 a 16**, e só precisa do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
 
 ## 0. Antes de começar
 
@@ -12,7 +12,7 @@ Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o 
 - **Se for uma VM, tira um snapshot** com ela desligada. No Windows, com o VirtualBox e o nome da tua VM:
 
 ```powershell
-& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.11
+& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.12
 ```
 
 Entra na caixa por SSH e usa sempre a mesma janela, porque os passos usam estas funções:
@@ -23,6 +23,8 @@ usb_restic() { sudo restic -r /media/bastion-usb/bastion-restic --password-file 
 tamanho() { sudo du -sm "$1" 2>/dev/null | cut -f 1; }
 ultima() { sudo cat /var/lib/bastion/backup-status.json; }
 registo() { sudo journalctl -u bastion-agent --since "-60min" --no-pager | tail -n 15; }
+api() { sudo curl -sS --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt --resolve bastion.local:8420:127.0.0.1 "https://bastion.local:8420/api/$1"; }
+avisos() { api alerts | python3 -c 'import json,sys; [print(a["severity"], a["code"], a["service"] or "-", a["value"]) for a in json.load(sys.stdin)["alerts"]]'; }
 ```
 
 ## 1. Instalar ou atualizar a caixa
@@ -48,7 +50,13 @@ systemctl is-active bastion-core bastion-agent
 systemctl is-enabled bastion-backup.timer 'media-bastion\x2dusb.mount'
 ```
 
-**Esperado:** `0edc284` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
+**Esperado:** `e9b03d4` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
+
+**Se atualizaste uma caixa da `1.10.1` ou da `1.11.0`**, abre a app antes de mudares alguma coisa:
+
+- [ ] O teu computador continua emparelhado e não pede o código. O nome da caixa, os serviços e o destino das cópias são os mesmos.
+- [ ] Um pedido que ficou por aprovar antes da atualização ainda se consegue confirmar.
+- [ ] Em **Segurança**, a auditoria continua válida, com as entradas antigas.
 
 Vê que versão do Ubuntu tens e aponta-a:
 
@@ -66,7 +74,7 @@ python3 -m venv ~/bastion-teste/.venv
 (cd ~/bastion-teste/services/agent && ../../.venv/bin/pytest -q -rs)
 ```
 
-**Esperado:** `174 passed`, sem `failed` nem `skipped`. Se falhar algum, para aqui.
+**Esperado:** `231 passed`, sem `failed` nem `skipped`. Se falhar algum, para aqui.
 
 ## 2. App e emparelhamento
 
@@ -85,7 +93,7 @@ npm run tauri dev
 ```
 
 - [ ] A app encontra a caixa sozinha. Se pedir o código, é o que o provisioner mostrou.
-- [ ] No assistente inicial, escolhe Nextcloud, monitor e **Disco USB Externo**. O destino «cloud» já não aparece.
+- [ ] No assistente inicial, escolhe Nextcloud, monitor e **Disco USB Externo**. O destino «cloud» já não aparece. A **Sincronização de Pastas** aparece desligada: deixa-a assim.
 - [ ] O Kit de Emergência abre em PDF e a página inicial mostra os serviços a funcionar.
 
 Numa caixa que já estava configurada, instala o monitor e confirma o **Destino** no cartão das cópias.
@@ -279,21 +287,200 @@ ansible-playbook -i ~/caixa.ini --ask-become-pass /opt/bastion-os/deploy/ansible
 
 **Esperado:** `failed=0` nas duas vezes, `enabled`, `reposto`, dois números diferentes dos de antes, e `changed=0` na segunda. Depois de voltares a ligar o cabo, o disco monta sozinho.
 
-## 12. Limpar
+## 12. Syncthing
+
+Na página inicial da app, instala a **Sincronização de Pastas** e confirma. Quando aparecer a funcionar, na caixa:
+
+```bash
+sudo docker port bastion-syncthing
+sudo ss -Hltn 'sport = :8384 or sport = :22000'
+sudo docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.State.Health.Status}}' bastion-syncthing
+```
+
+**Esperado:** só `8384/tcp -> 127.0.0.1:8384`; uma única linha, em `127.0.0.1:8384`; `10003:10003 true [ALL] healthy`.
+
+**Falha grave** se aparecer `0.0.0.0` ou a porta `22000`.
+
+**A palavra-passe primeiro.** Fecha as outras páginas do browser, abre o túnel no Windows e deixa essa janela aberta. Troca `UTILIZADOR` e `CAIXA`:
+
+```powershell
+ssh -L 8384:127.0.0.1:8384 UTILIZADOR@CAIXA
+```
+
+Abre `http://localhost:8384` e define o utilizador e a palavra-passe em **Actions → Settings → GUI**.
+
+- [ ] Ao recarregar, a página pede a palavra-passe.
+- [ ] De outro aparelho da rede, `http://CAIXA:8384` não abre.
+
+**Dois aparelhos.** Instala o Syncthing noutro computador ou telemóvel, adiciona cada um no outro pelo ID e cria na caixa a pasta `/var/syncthing/Teste`, partilhada com ele. O primeiro contacto pode demorar alguns minutos: é a caixa que liga.
+
+```bash
+sudo docker exec bastion-syncthing sh -c 'date > /var/syncthing/Teste/da-caixa.txt'
+sudo ls -ln /srv/bastion/apps/syncthing/data/Teste
+```
+
+- [ ] `da-caixa.txt` aparece no outro aparelho, e um ficheiro criado lá aparece na caixa, com dono `10003`.
+- [ ] Aponta se a ligação é direta ou por relay: está na página, em **Remote Devices → Connection Type**.
+
+**Na cópia.** Com o disco USB ligado, pede uma cópia na app e, quando acabar:
+
+```bash
+usb_restic ls latest /srv/bastion/apps/syncthing/data --recursive > ~/syncthing.txt
+grep -E 'config/(cert\.pem|key\.pem|config\.xml)$|Teste/da-caixa\.txt$' ~/syncthing.txt
+grep -c 'config/index-' ~/syncthing.txt
+```
+
+**Esperado:** as quatro linhas dos ficheiros e, no fim, `0`: o índice fica de fora.
+
+**Remover e voltar a instalar,** na app. O ID em **Actions → Show ID** tem de ser o mesmo, e os ficheiros também.
+
+## 13. Avisos
+
+O agente olha para os serviços de 15 em 15 segundos e a app pergunta à caixa de minuto a minuto. Espera um minuto antes de dar algo por errado. Começa por ver o que já há:
+
+```bash
+avisos
+```
+
+Com uma cópia recente e verificada, não aparece nada. Uma linha `backup_…` ou `verify_…` é verdadeira se ainda não fizeste esse passo.
+
+**Um serviço que cai:**
+
+```bash
+sudo docker kill bastion-uptime-kuma
+sleep 30; avisos
+```
+
+- [ ] `critical service_down uptime-kuma None`.
+- [ ] App: o título passa a «A tua caixa precisa de atenção» e, nos **Avisos da Caixa**, aparece «**Grave:** … está ligado mas não está a funcionar».
+- [ ] O botão **Reiniciar** desse aviso cria um cartão e não reinicia nada sozinho. Ao confirmar, o serviço volta e o aviso desaparece.
+
+**Desligado não é caído.** Remove o monitor na app: não pode aparecer nenhum aviso sobre ele. Volta a instalá-lo.
+
+**O Docker não arranca** (B34). O `mask` impede que o agente o volte a ligar ao reiniciar. Se o DNS da casa for o da caixa, a rede fica sem ele durante este teste:
+
+```bash
+sudo systemctl mask --runtime --now docker.socket docker.service
+sudo systemctl restart bastion-agent
+systemctl is-active docker; sleep 30; avisos
+sudo systemctl unmask --runtime docker.socket docker.service
+sudo systemctl start docker.socket docker.service
+sleep 60; avisos
+```
+
+- [ ] `inactive` e, na primeira lista, uma linha `service_down` por cada serviço ligado e nenhuma pelos desligados. Na segunda lista, nenhuma.
+
+**O agente para:**
+
+```bash
+sudo systemctl stop bastion-agent
+sleep 660; avisos
+sudo systemctl start bastion-agent
+```
+
+- [ ] `warning readings_stale`, com 11 minutos ou perto disso, e a app a dizer que as leituras pararam. Desaparece depois do arranque.
+
+**Disco cheio, só numa VM.** Ocupa o disco dos serviços até cerca de 90%:
+
+```bash
+read -r usado livre < <(sudo df -BM --output=used,avail /srv/bastion/apps | tail -n 1 | tr -d M)
+falta=$(( (usado + livre) * 90 / 100 - usado )); echo "$falta MB"
+[ "$falta" -gt 0 ] && sudo fallocate -l "${falta}M" /srv/bastion/apps/teste-cheio
+sleep 30; avisos; sudo df -h /srv/bastion/apps
+sudo rm -f /srv/bastion/apps/teste-cheio
+```
+
+- [ ] `warning disk_full` com um valor perto de 90, igual ao `Use%` do `df` com 1 ponto de diferença no máximo, e a mesma percentagem na app.
+
+## 14. Alertas e métricas por TLS
+
+```bash
+api metrics > ~/metricas.txt
+grep -v '^#' ~/metricas.txt
+grep -v '^#' ~/metricas.txt | grep -vE '^bastion_[a-z_]+(\{(service|severity|disk)="[a-z0-9-]+"\})? [0-9.e+-]+$' | wc -l
+sudo curl -sS -o /dev/null -D - --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt --resolve bastion.local:8420:127.0.0.1 https://bastion.local:8420/api/metrics | grep -iE '^(HTTP|cache-control|x-content-type)'
+```
+
+- [ ] `0` linhas fora do formato, `200`, `no-store` e `nosniff`.
+- [ ] `bastion_service_up` é `1` nos serviços que vês a funcionar. `bastion_disk_used_percent`, `bastion_uptime_seconds` e `bastion_snapshot_age_seconds` fazem sentido.
+- [ ] Nada no ficheiro é teu: nem o nome da caixa, nem o do disco, nem endereços.
+
+Sem TLS, ou sem o certificado da caixa, não pode haver resposta:
+
+```bash
+curl -sS -m 5 http://127.0.0.1:8420/api/metrics; echo "codigo $?"
+curl -sS -m 5 https://127.0.0.1:8420/api/metrics; echo "codigo $?"
+```
+
+**Esperado:** nenhuma métrica e um código diferente de `0` nas duas.
+
+**CPU a sério.** Compara em repouso, com todos os núcleos ocupados, e outra vez em repouso:
+
+```bash
+cpu() { api metrics | grep '^bastion_cpu_percent'; }
+cpu
+for _ in $(seq "$(nproc)"); do timeout 60 sh -c 'while :; do :; done' & done
+sleep 45; cpu; wait
+sleep 45; cpu
+```
+
+**Esperado:** baixo, perto de 100, e baixo outra vez. A app mostra o mesmo.
+
+**Um atalho na pasta do core** (B33). O agente não pode publicar um ficheiro do root:
+
+```bash
+echo '{"target": "canario"}' | sudo tee /root/canario.json > /dev/null
+sudo mv /var/lib/bastion/backup-status.json /var/lib/bastion/backup-status.guardado
+sudo ln -s /root/canario.json /var/lib/bastion/backup-status.json
+sleep 30; sudo grep -c canario /var/lib/bastion/snapshot.json
+sudo rm /var/lib/bastion/backup-status.json /root/canario.json
+sudo mv /var/lib/bastion/backup-status.guardado /var/lib/bastion/backup-status.json
+```
+
+**Esperado:** `0`. Se nunca fizeste uma cópia, os dois `mv` falham e podes ignorá-los.
+
+## 15. O painel da app
+
+São precisos dois avisos de gravidade diferente. Enche o disco como no passo 13, mas sem o último comando, e para o monitor com `sudo docker kill bastion-uptime-kuma`. No fim, apaga `/srv/bastion/apps/teste-cheio` e reinicia o monitor. Sem uma VM, repete só a paragem do monitor.
+
+- [ ] O mais grave está em cima, e cada um diz por palavras se é **Grave**, **Atenção** ou **Para saber**.
+- [ ] O painel fica por baixo dos cartões de aprovação. Um aviso que aparece não mexe num cartão que já lá estava.
+- [ ] Em inglês, os avisos e o botão mudam de língua.
+- [ ] Só com o teclado: a tecla Tab chega ao botão **Reiniciar** e Enter cria o cartão.
+- [ ] Com o Narrador do Windows (`Ctrl+Win+Enter`), um aviso novo é anunciado uma vez, e não se repete a cada minuto.
+- [ ] No assistente, sem o modelo local: «reinicia a Nextcloud» propõe reiniciar os ficheiros.
+
+## 16. Reposição de fábrica
+
+**Só numa VM com snapshot**, e com o Syncthing instalado e as cópias automáticas ligadas. Tira o acesso aos computadores emparelhados. Na app, pede ao assistente «reposição de fábrica» e aprova. Na caixa:
+
+```bash
+sleep 30
+sudo docker ps --format '{{.Names}}'
+systemctl is-enabled bastion-backup.timer
+sudo ls /srv/bastion/apps/syncthing/data
+```
+
+- [ ] `bastion-syncthing` já não está a correr, o timer diz `disabled` e as pastas continuam lá.
+- [ ] A app volta ao emparelhamento.
+
+Os outros serviços e todos os dados ficam: uma reposição não apaga o disco. Antes de dares a caixa a alguém, apaga-o.
+
+## 17. Limpar
 
 O restauro deixa as palavras-passe dos serviços em `/srv/bastion/restores/latest`, por isso apaga-o:
 
 ```bash
 sudo rm -f /srv/bastion/apps/teste-canario.txt /srv/bastion/apps/teste-grande
 sudo rm -rf /srv/bastion/restores/latest
-rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini
+rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini ~/syncthing.txt ~/metricas.txt
 ```
 
-O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.11`.
+O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.12`.
 
 ## Resultados
 
-| Passo | O que prova | Bloqueia a `v1.11.0`? | Resultado |
+| Passo | O que prova | Bloqueia a `v1.12.0`? | Resultado |
 | :-: | :-- | :-: | :-- |
 | 1 | Instalar ou atualizar (Ubuntu: …) | Sim | |
 | 2 | Emparelhar e configurar | Sim | |
@@ -306,5 +493,10 @@ O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o u
 | 9 | exFAT | Só se o README continuar a prometê-lo | |
 | 10 | Cartões, assistente e diagnóstico | Sim | |
 | 11 | Playbook | Não | |
+| 12 | Syncthing: só na caixa, dois aparelhos e cópia (ligação: …) | Sim | |
+| 13 | Avisos: serviço, Docker, agente e disco | Sim | |
+| 14 | Alertas e métricas por TLS, CPU e atalho do core | Sim | |
+| 15 | Painel, teclado e Narrador | Sim, exceto o Narrador | |
+| 16 | Reposição de fábrica | Sim | |
 
 **Se algo falhar**, guarda a versão do Ubuntu, o passo, o texto que a app mostrou, o diagnóstico em Markdown e a saída de `registo`. Lê o `registo` antes de o partilhares, porque pode ter nomes de ficheiros. Nunca partilhes `/etc/bastion/` (chave das cópias, código e segredo da caixa).
