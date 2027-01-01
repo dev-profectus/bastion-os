@@ -52,6 +52,11 @@ BAD_FILES = [
     "keep_daily=3\0\nkeep_weekly=4\nkeep_monthly=6\n",
     "keep_daily=7\r\nkeep_weekly=4\r\nkeep_monthly=6\r\n",
     "keep_daily=7\nkeep_weekly=4\n",
+    # Edited by hand: the app says that nothing is removed, so nothing may be.
+    "keep_daily=7\nkeep_weekly=4\nkeep_monthly=6",
+    "keep_daily=7\nkeep_weekly=4\nkeep_monthly=6\n\n",
+    "keep_daily=7\nkeep_weekly=4\nkeep_monthly=6\n.",
+    "keep_daily=7\nkeep_weekly=4\nkeep_monthly=6" + "\n" * 200 + "touch RAN\n",
 ]
 
 
@@ -143,6 +148,15 @@ def test_the_script_keeps_what_was_signed(tmp_path: Path) -> None:
     assert box.run("local", BASTION_BACKUP_POLICY=str(path)) == 0
     [forget] = box.calls("forget")
     assert "--keep-daily 30 --keep-weekly 1 --keep-monthly 12 --prune" in forget
+
+
+@LINUX
+def test_the_fewest_backups_still_leave_those_of_two_weeks(tmp_path: Path) -> None:
+    box, path = Appliance(tmp_path), tmp_path / "policy"
+    write_policy(path, {name: low for name, (low, _) in LIMITS.items()})
+    assert box.run("local", BASTION_BACKUP_POLICY=str(path)) == 0
+    [forget] = box.calls("forget")
+    assert "--keep-within 14d --keep-daily 3 --keep-weekly 1 --keep-monthly 1 --prune" in forget
 
 
 @LINUX

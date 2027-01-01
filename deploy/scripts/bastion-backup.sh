@@ -21,6 +21,9 @@ RESERVE_KB="${BASTION_BACKUP_RESERVE_KB:-2097152}"  # 2 GiB, left free on the di
 
 # How many old backups stay. bastion-agent writes it, with what the owner signed.
 POLICY_FILE="${BASTION_BACKUP_POLICY:-/etc/bastion/backup-policy.conf}"
+# All of those of the last days stay, whatever the file says. Without this, somebody who ruins the
+# files and asks for the fewest backups has none of the good ones left after three nights.
+ALWAYS_KEPT="14d"
 
 TARGET="${1:-}"
 DUMP="dumps/nextcloud-db.sql.gz"
@@ -72,11 +75,12 @@ finish() {
 # Sets KEEP to the daily, weekly and monthly backups that stay. The file is only ever compared with
 # the one form that it can have, and never run: nothing else in it reaches restic.
 read_policy() {
-  local text form=$'^keep_daily=([1-9][0-9]?)\nkeep_weekly=([1-9][0-9]?)\nkeep_monthly=([1-9][0-9]?)$'
+  local text form=$'^keep_daily=([1-9][0-9]?)\nkeep_weekly=([1-9][0-9]?)\nkeep_monthly=([1-9][0-9]?)\n\.$'
   KEEP=(7 4 6)
   if [[ ! -e "$POLICY_FILE" && ! -L "$POLICY_FILE" ]]; then return 0; fi
   if [[ -L "$POLICY_FILE" || ! -f "$POLICY_FILE" || ! -O "$POLICY_FILE" ]]; then return 1; fi
-  text="$(head -c 200 "$POLICY_FILE" | tr '\0' '?')" || return 1
+  # The dot keeps the ends of line before it, which the shell would take out.
+  text="$(head -c 200 "$POLICY_FILE" | tr '\0' '?' && echo .)" || return 1
   [[ "$text" =~ $form ]] || return 1
   KEEP=("${BASH_REMATCH[@]:1}")
   ((KEEP[0] >= 3 && KEEP[0] <= 30 && KEEP[1] <= 12 && KEEP[2] <= 12))
@@ -251,7 +255,7 @@ mv copied.tmp "copied-$TARGET"
 # an incomplete one never takes the place of the good one of its day.
 CLEANED=1
 if read_policy; then
-  repo forget --group-by host,paths,tags --keep-daily "${KEEP[0]}" --keep-weekly "${KEEP[1]}" \
+  repo forget --group-by host,paths,tags --keep-within "$ALWAYS_KEPT" --keep-daily "${KEEP[0]}" --keep-weekly "${KEEP[1]}" \
     --keep-monthly "${KEEP[2]}" --prune --quiet || CLEANED=0
 else
   # What is removed does not come back, so nothing is until the owner says again how many stay.
