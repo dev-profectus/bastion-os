@@ -17,7 +17,7 @@ from owner import logs_params, new_key
 from test_queue_integrity import Box
 
 from bastion_core.app import create_app
-from bastion_core.app_logs import LINE_CHARS, MAX_LINES, REDACTED, TOTAL_CHARS, redact
+from bastion_core.app_logs import CUT_BY_AGENT, LINE_CHARS, MAX_LINES, REDACTED, TOTAL_CHARS, redact
 from bastion_core.crypto import logs_signing_message
 from bastion_core.models import ServiceId
 
@@ -238,6 +238,14 @@ def test_hostile_text_does_not_hold_the_box() -> None:
         assert time.perf_counter() - start < 2, shape
 
 
+def test_text_that_grows_when_it_is_cleaned_is_cut_again() -> None:
+    """One letter may become 18, and every rule would then run over a megabyte."""
+    [clean] = redact(["\ufdfa" * 4000])
+    assert len(clean) <= CUT_BY_AGENT + len(REDACTED) + 1
+    [clean] = redact(["\ufdfa " * 215 + HEX + " " + "\ufdfa" * 100])
+    assert not [n for n in range(len(HEX) - 5) if HEX[n : n + 6] in clean]
+
+
 NONCE = "0123456789abcdef" * 2
 HEADERS = {"X-Bastion-Nonce": NONCE}
 
@@ -379,8 +387,6 @@ def test_the_sandbox_has_none(tmp_path: Path) -> None:
 
 
 def test_the_agent_and_the_core_agree_on_where_a_line_was_cut() -> None:
-    from bastion_core.app_logs import CUT_BY_AGENT
-
     source = AGENT.read_text(encoding="utf-8")
     assert f"LINE_CHARS = {CUT_BY_AGENT}\n" in source
     assert f"LINES = {MAX_LINES}\n" in source

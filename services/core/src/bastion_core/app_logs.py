@@ -113,6 +113,13 @@ def _clean(line: str) -> str:
     return "".join(c for c in spaced if c == " " or c.isprintable())
 
 
+def _without_half(line: str) -> str:
+    """Cut a line that is too long before its last word: half a secret may not look like one."""
+    if len(line) < CUT_BY_AGENT:
+        return line
+    return (line[:CUT_BY_AGENT].rsplit(None, 1)[:-1] or [""])[0] + f" {REDACTED}"
+
+
 def _redact_line(line: str) -> tuple[str, bool]:
     """The line, and whether the next one holds the value that this one announces."""
     announces = False
@@ -168,11 +175,8 @@ def redact(lines: list[str], *, older: bool = False) -> list[str]:
 
     With `older` there were lines before these, and the last of them may have announced a secret.
     """
-    whole = []
-    for line in lines:
-        if len(line) >= CUT_BY_AGENT:  # half a secret may not look like one
-            line = (line.rsplit(None, 1)[:-1] or [""])[0] + f" {REDACTED}"
-        whole.append(_clean(line))
+    # Twice, because one letter may become 18 when it is cleaned.
+    whole = [_without_half(_clean(_without_half(line))) for line in lines]
     shown = []
     hide_next, hide_items = older, False
     for line in _without_keys(whole):
