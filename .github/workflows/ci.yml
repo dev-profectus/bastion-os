@@ -259,7 +259,25 @@ jobs:
           approve(box, key, public, revoke.raise_for_status().json()).raise_for_status()
           assert read("/api/devices", theirs).status_code == 403
           assert invite(box, other, other_public).status_code == 403
+
+          # How many old backups stay goes from the signature to the file of root, and back.
+          def kept():
+              return box.get("/api/state").raise_for_status().json()["backup"]["retention"]
+          assert kept() == {"keep_daily": 7, "keep_weekly": 4, "keep_monthly": 6}
+          keep = {"keep_daily": 30, "keep_weekly": 1, "keep_monthly": 12}
+          more = {"action": "backup.policy", "params": {**keep, "keep_daily": 31}}
+          assert box.post("/api/actions/propose", json=more).status_code == 400
+          card = box.post("/api/actions/propose", json={**more, "params": keep}).raise_for_status().json()
+          assert approve(box, other, other_public, card).status_code == 403
+          approve(box, key, public, card).raise_for_status()
+          deadline = time.monotonic() + 60
+          while kept() != keep and time.monotonic() < deadline:
+              time.sleep(1)
+          assert kept() == keep
           PY
+          sudo cat /etc/bastion/backup-policy.conf
+          test "$(sudo cat /etc/bastion/backup-policy.conf | xargs)" = "keep_daily=30 keep_weekly=1 keep_monthly=12"
+          test "$(sudo stat -c '%a %U' /etc/bastion/backup-policy.conf)" = "600 root"
 
           test "$(sudo stat -c '%a %U:%G' /run/bastion-agent)" = "750 root:bastion"
           test "$(sudo stat -c '%a %U:%G' /run/bastion-agent/logs.json)" = "640 root:bastion"
@@ -337,6 +355,15 @@ jobs:
           if sudo cat /media/bastion-usb/link; then exit 1; fi
           backup 0 usb
           backup 0  # by hand, to where the last one went
+          copies() { sudo grep -o '"snapshots_count": [0-9]*' /var/lib/bastion/backup-status.json | grep -o '[0-9]*$'; }
+          test "$(copies)" = 1  # of the same day
+          # With a policy that is damaged nothing old goes, and with one that is not it does.
+          echo 'keep_daily=0' | sudo tee /etc/bastion/backup-policy.conf > /dev/null
+          backup 1 usb
+          test "$(copies)" = 2
+          printf 'keep_daily=3\nkeep_weekly=1\nkeep_monthly=1\n' | sudo tee /etc/bastion/backup-policy.conf > /dev/null
+          backup 0 usb
+          test "$(copies)" = 1
           sudo cat /var/lib/bastion/backup-status.json
           sudo bash deploy/scripts/bastion-verify.sh
           sudo fallocate -l 2G /media/bastion-usb/something-else
