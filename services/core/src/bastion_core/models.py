@@ -301,6 +301,13 @@ class WizardPairResponse(BaseModel):
     box_proof: str
 
 
+class InviteResponse(BaseModel):
+    """Shown once, on the computer that asked."""
+
+    code: str
+    seconds: int
+
+
 class DeviceSignature(BaseModel):
     device_public_key: str | None = None
     signature: str | None = None

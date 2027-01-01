@@ -29,6 +29,7 @@ from bastion_core.crypto import (
     approval_signing_message,
     audit_export_signing_message,
     devices_signing_message,
+    invite_signing_message,
     logs_signing_message,
     pairing_key,
     pairing_proof,
@@ -41,6 +42,7 @@ from bastion_core.crypto import (
 )
 from bastion_core.diagnostics import AgentReport, Diagnostics, build
 from bastion_core.identity import BoxIdentity
+from bastion_core.invitation import LIFETIME, MAX_DEVICES, Invitation
 from bastion_core.models import (
     ActionProposal,
     ActionStatus,
@@ -58,6 +60,7 @@ from bastion_core.models import (
     DeviceSummary,
     DiskHealth,
     HardwareSnapshot,
+    InviteResponse,
     Language,
     NewKit,
     PairedDevice,
@@ -311,6 +314,7 @@ class BastionSimulator:
         self._pairing_key: bytes | None = None
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
         self._pair_failures: list[datetime] = []
+        self._invitation: Invitation | None = None
         self._agent_report = AgentReport()
         self._last_period: int | None = None
         self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
@@ -606,6 +610,7 @@ class BastionSimulator:
         self._proposals = {}
         self._heal_history = {app_id: [] for app_id in self.manifests}
         self._pair_failures = []
+        self._invitation = None
         self._init_defaults()
         return self.get_state()
 
@@ -832,6 +837,51 @@ class BastionSimulator:
             what="export the audit log",
         )
         return self.audit.export_persisted()
+
+    @_one_at_a_time
+    def invite(
+        self, *, nonce: str, device_public_key: str | None, signature: str | None
+    ) -> InviteResponse:
+        """A code for one more computer. It takes the place of the one before, if any."""
+        host = self.require_reader(
+            invite_signing_message(self.identity.public_key, nonce),
+            nonce=nonce,
+            device_public_key=device_public_key,
+            signature=signature,
+            what="invite another",
+        )
+        if not self.wizard_completed:
+            raise GuardrailError("The initial setup is not completed")
+        self._require_room()
+        code, invitation = Invitation.issue(
+            self.identity.public_key, host.device_id if host else None
+        )
+        self.audit.record(
+            actor="human",
+            action="device.invite",
+            tier=ActionTier.YELLOW,
+            status="executed",
+            summary_pt="Codigo criado para emparelhar mais um computador.",
+            summary_en="Code made to pair one more computer.",
+            details=signed_by(host),
+        )
+        self._invitation = invitation
+        return InviteResponse(code=code, seconds=LIFETIME)
+
+    def _require_room(self) -> None:
+        if len(self.paired_devices) >= MAX_DEVICES:
+            raise GuardrailError(f"A box takes {MAX_DEVICES} computers: revoke one first")
+
+    def _open_invitation(self) -> Invitation | None:
+        """The one in use. It goes with whoever made it: revoked, replaced or reset."""
+        here = self._invitation
+        if here and (
+            here.expired
+            or not self.wizard_completed
+            or here.invited_by not in {None, *(d.device_id for d in self.paired_devices)}
+        ):
+            self._invitation = None
+        return self._invitation
 
     def _require_revocable(self, params: dict[str, Any], *, signer: str | None = None) -> None:
         """Whoever revokes keeps the access, so there is always one computer that works.

@@ -128,6 +128,10 @@ def devices_signing_message(box_public_key: str, nonce: str) -> bytes:
     return f"devices.read:{box_public_key}:{nonce}".encode()
 
 
+def invite_signing_message(box_public_key: str, nonce: str) -> bytes:
+    return f"devices.invite:{box_public_key}:{nonce}".encode()
+
+
 def audit_export_signing_message(box_public_key: str, fmt: str, nonce: str) -> bytes:
     return f"audit.export:{box_public_key}:{fmt}:{nonce}".encode()
 

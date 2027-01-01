@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from bastion_core.crypto import (
     audit_export_signing_message,
     devices_signing_message,
+    invite_signing_message,
     logs_signing_message,
     pairing_key,
     pairing_proof,
@@ -80,6 +81,12 @@ def logs_params(client, key, public: str, service: str, nonce: str) -> dict:
 
 def devices_params(client, key, public: str, nonce: str) -> dict:
     return signed(key, public, devices_signing_message(box_key(client), nonce))
+
+
+def invite(client, key, public: str, *, nonce: str | None = None):
+    nonce = nonce or secrets.token_hex(16)
+    body = signed(key, public, invite_signing_message(box_key(client), nonce))
+    return client.post("/api/devices/invite", json=body, headers={"X-Bastion-Nonce": nonce})
 
 
 def export_params(client, key, public: str, fmt: str, nonce: str) -> dict:

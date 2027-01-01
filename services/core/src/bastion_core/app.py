@@ -36,6 +36,7 @@ from bastion_core.models import (
     DevicesReport,
     EmergencyKitRequest,
     FaultInjectionRequest,
+    InviteResponse,
     NewKit,
     ProposeActionRequest,
     RecoveryClaimRequest,
@@ -156,6 +157,7 @@ def create_app(
     printing = [Depends(RequestLimiter())]
     searching = [Depends(RequestLimiter())]
     listing = [Depends(RequestLimiter())]
+    inviting = [Depends(RequestLimiter())]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -233,6 +235,20 @@ def create_app(
             )
         except SignatureError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.post("/api/devices/invite", response_model=InviteResponse, dependencies=inviting)
+    def devices_invite(req: DeviceSignature, request: Request) -> InviteResponse:
+        """A code for one more computer, shown on a paired one."""
+        try:
+            return engine.invite(
+                nonce=request.headers.get(NONCE_HEADER, ""),
+                device_public_key=req.device_public_key,
+                signature=req.signature,
+            )
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except GuardrailError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/wizard/pair", response_model=WizardPairResponse)
     def wizard_pair(req: WizardPairRequest) -> WizardPairResponse:
