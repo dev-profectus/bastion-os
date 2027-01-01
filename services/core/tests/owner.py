@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from bastion_core.crypto import (
+    approval_signing_message,
     audit_export_signing_message,
     devices_signing_message,
     invite_signing_message,
@@ -69,6 +70,16 @@ def complete_body(client, key, public: str, device_id: str, **over) -> dict:
     }
     message = wizard_signing_message(box_public_key=box_key(client), device_id=device_id, **choices)
     return {**choices, **signed(key, public, message)}
+
+
+def approve(client, key, public: str, proposal: dict):
+    """As the desktop does, with both confirmations."""
+    said = proposal["id"], proposal["action"], proposal["params"]
+    message = approval_signing_message(*said, box_public_key=box_key(client))
+    sure = {"biometric_verified": True, "double_confirmed": True}
+    return client.post(
+        f"/api/actions/{proposal['id']}/approve", json={**signed(key, public, message), **sure}
+    )
 
 
 def reject_body(client, key, public: str, proposal_id: str) -> dict:

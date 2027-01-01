@@ -191,7 +191,7 @@ jobs:
           CODE="$code" PYTHONPATH=services/core/tests python - "$RUNNER_TEMP/box.crt" <<'PY'
           import os, secrets, ssl, sys, time
           import httpx
-          from owner import devices_params, export_params, logs_params, new_key, pair
+          from owner import approve, complete_body, devices_params, export_params, invite, join, logs_params, new_key, pair
 
           tls = ssl.create_default_context(cafile=sys.argv[1])
           tls.verify_flags &= ~ssl.VERIFY_X509_STRICT  # a box signs its own certificate
@@ -204,7 +204,7 @@ jobs:
           assert all(0 <= value <= 100 for name, value in sample.items() if name != "at")
 
           key, public = new_key()
-          pair(box, public, code=os.environ["CODE"]).raise_for_status()
+          paired = pair(box, public, code=os.environ["CODE"]).raise_for_status().json()
           def ask(service="vaultwarden"):
               nonce = secrets.token_hex(16)
               signed = logs_params(box, key, public, service, nonce)
@@ -236,6 +236,29 @@ jobs:
               assert saved.headers["cache-control"] == "no-store"
               assert box.get("/api/audit/export", params={"format": fmt}).status_code == 403
           assert box.get("/api/devices").status_code == 403
+
+          # A second computer: the code lets it ask, the first one lets it in, and takes it out.
+          done = complete_body(box, key, public, paired["device"]["device_id"])
+          box.post("/api/wizard/complete", json=done).raise_for_status()
+          other, other_public = new_key()
+          code = invite(box, key, public).raise_for_status().json()["code"]
+          asked = join(box, other_public, code).raise_for_status().json()
+          def waiting():
+              return box.get("/api/state").raise_for_status().json()["pending_actions"]
+          [card] = [p for p in waiting() if p["id"] == asked["proposal_id"]]
+          assert card["params"]["public_key"] == other_public
+          theirs = devices_params(box, other, other_public, nonce)
+          assert read("/api/devices", theirs).status_code == 403
+          assert approve(box, other, other_public, card).status_code == 403
+          assert approve(box, key, public, card).raise_for_status().json()["status"] == "executed"
+          _, guest = read("/api/devices", theirs).raise_for_status().json()["devices"]
+          assert guest["current"] and guest["fingerprint"] == asked["fingerprint"]
+          assert join(box, new_key()[1], code).status_code == 403
+          gone = {"device_id": guest["id"], "fingerprint": guest["fingerprint"]}
+          revoke = box.post("/api/actions/propose", json={"action": "device.revoke", "params": gone})
+          approve(box, key, public, revoke.raise_for_status().json()).raise_for_status()
+          assert read("/api/devices", theirs).status_code == 403
+          assert invite(box, other, other_public).status_code == 403
           PY
 
           test "$(sudo stat -c '%a %U:%G' /run/bastion-agent)" = "750 root:bastion"
