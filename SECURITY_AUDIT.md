@@ -22,7 +22,7 @@ metrics and the panel of the app. It found B33 to B41, fixed before any release 
 Portuguese that B38 tells of, were already in **versions up to and including 1.11.0**. None of them opens the box to someone without credentials.
 
 A fifth review, on 2027-01-01, covered what comes after 1.12.0: the last 24 hours of the box, the logs of the apps and both in the desktop
-app. It found B42 to B49, fixed before any release with that code: **no released version has them.** Only a paired computer can read the logs,
+app. It found B42 to B50, fixed before any release with that code: **no released version has them.** Only a paired computer can read the logs,
 so what was not taken out of them reached that computer and nobody else.
 
 | Id | Severity | Finding | Fix |
@@ -76,6 +76,7 @@ so what was not taken out of them reached that computer and nobody else.
 | B47 | P3 | The logs of one app could fill the memory of the agent | It keeps 1 MB of them while it reads |
 | B48 | P3 | Odd samples of a box stopped the app | They are checked and counted before they are drawn |
 | B49 | P2 | The keyboard could approve what the logs covered | Nothing behind them answers while they are open |
+| B50 | P3 | Some letters made the logs hold the core | A line is cut again after it is cleaned |
 
 ## Findings
 
@@ -417,6 +418,12 @@ so what was not taken out of them reached that computer and nobody else.
 - **The processor:** counters that go back, the time of guests counted twice, and a file that is cut short. An unknown figure is left out.
 - **The folder sync:** only its page is published, on the box itself. It has its own user, no capabilities and a read-only root, which CI checks on a
   running container. Two real devices were not tried.
+
+### B50 · P3 · Some letters made the logs hold the core
+- **Where:** `app_logs.py` of the core.
+- **Effect:** one letter may become 18 when a line is cleaned, so 64 KB became more than a megabyte. Each reading of such logs held the whole core for
+  about a second on a fast computer, and longer on a small box. It takes an app that writes them, and a paired computer that reads them.
+- **Fix:** a line that grows is cut again, before its last word.
 
 ## What the fifth review tried and did not break
 
