@@ -69,6 +69,7 @@ from bastion_core.models import (
     PairedDevice,
     RecoveryClaimRequest,
     RecoveryClaimResponse,
+    Retention,
     ServiceId,
     VerifyRecord,
     WizardCompleteRequest,
@@ -147,6 +148,12 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
         "Ligar ou desligar as copias automaticas (todas as noites)",
         "Turn automatic backups on or off (every night)",
     ),
+    # Red, because fewer of them means that old ones are removed for good.
+    "backup.policy": (
+        ActionTier.RED,
+        "Alterar quantas copias antigas ficam guardadas",
+        "Change how many old backups are kept",
+    ),
     "backup.restore": (
         ActionTier.RED,
         "Restaurar copia de seguranca (sobrescreve dados)",
@@ -181,6 +188,13 @@ def catalogued(action: str, params: dict[str, Any]) -> tuple[ActionTier, str, st
     entry = ACTION_CATALOG[action]
     if action == "backup.schedule":
         return (entry[0], *SCHEDULE_TITLES[params["enabled"] is True])
+    if action == "backup.policy":
+        days, weeks, months = (params[name] for name in Retention.model_fields)
+        return (
+            entry[0],
+            f"Guardar {days} copias diarias, {weeks} semanais e {months} mensais",
+            f"Keep {days} daily, {weeks} weekly and {months} monthly backups",
+        )
     return entry
 
 
@@ -237,7 +251,10 @@ JOB_OUTCOMES = {
     "backup.verify": VERIFY_OUTCOMES,
     "backup.run_now": BACKUP_OUTCOMES,
     "backup.schedule": SCHEDULE_OUTCOMES,
+    "backup.policy": SCHEDULE_OUTCOMES,
 }
+# What bastion-backup.sh keeps when nobody said otherwise.
+USUAL_RETENTION = Retention(keep_daily=7, keep_weekly=4, keep_monthly=6)
 BACKUP_PLACES = (BackupTarget.USB, BackupTarget.LOCAL)
 BACKUP_MAX_AGE = timedelta(days=7)
 # Starts the id of a job that a timer of the box asked for. The id is part of what the queue signs,
@@ -419,7 +436,9 @@ class BastionSimulator:
         self._recalculate_resources()
 
     def _no_backups(self) -> BackupState:
-        return BackupState(automatic=None if self.mode == "live" else False)
+        if self.mode == "live":
+            return BackupState()
+        return BackupState(automatic=False, retention=USUAL_RETENTION)
 
     def _load_results(self) -> None:
         """The jobs already in the audit log, which is where their results are kept."""
@@ -588,7 +607,11 @@ class BastionSimulator:
         chosen = None
         if "backup" in saved:
             self.backup = BackupState.model_validate(
-                {"automatic": self.backup.automatic, **saved["backup"]}
+                {
+                    "automatic": self.backup.automatic,
+                    "retention": self.backup.retention,
+                    **saved["backup"],
+                }
             )
             if self.wizard_completed and "last_target" not in saved["backup"]:
                 chosen = self._chosen_target()
@@ -634,6 +657,7 @@ class BastionSimulator:
         if self.mode != "live":
             return False
         self.backup.automatic = None
+        self.backup.retention, self.backup.retention_damaged = None, False
         if not self.snapshot_path.is_file():
             return False
         try:
@@ -669,6 +693,11 @@ class BastionSimulator:
                 pass
         if isinstance(snap.get("automatic_backups"), bool):
             self.backup.automatic = snap["automatic_backups"]
+        if "backup_policy" in snap:
+            try:
+                self.backup.retention = Retention.model_validate(snap["backup_policy"])
+            except ValidationError:
+                self.backup.retention_damaged = True
         return received
 
     def _recalculate_resources(self) -> None:
@@ -1448,6 +1477,13 @@ class BastionSimulator:
             if params not in [{"target": place.value} for place in BACKUP_PLACES]:
                 raise GuardrailError(NO_CLOUD)
             return params
+        if action == "backup.policy":
+            try:
+                return Retention.model_validate(params).model_dump()
+            except ValueError:
+                raise GuardrailError(
+                    "Say how many backups to keep: 3 to 30 daily, 1 to 12 weekly, 1 to 12 monthly"
+                ) from None
         if action == "backup.run_now":
             asked = {"target": self.backup.target.value}
         elif action == "backup.schedule":
@@ -1689,6 +1725,11 @@ class BastionSimulator:
             msg = f"Backup target changed to {target.value}"
         elif action == "backup.schedule":
             self.backup.automatic = params.get("enabled") is True
+            self._finish_sandbox_job(proposal, "ok", actor=actor)
+            self._persist_state()
+            return
+        elif action == "backup.policy":
+            self.backup.retention = Retention.model_validate(self._backup_params(action, params))
             self._finish_sandbox_job(proposal, "ok", actor=actor)
             self._persist_state()
             return

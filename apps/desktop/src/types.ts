@@ -46,6 +46,13 @@ export interface AppRuntimeState {
   extra: Record<string, unknown>;
 }
 
+/** How many old backups stay. */
+export interface Retention {
+  keep_daily: number;
+  keep_weekly: number;
+  keep_monthly: number;
+}
+
 export interface BackupState {
   target: BackupTarget;
   last_snapshot_at: string | null;
@@ -61,6 +68,10 @@ export interface BackupState {
   overdue?: boolean;
   /** One every night; null while the box cannot say. */
   automatic?: boolean | null;
+  /** Boxes up to 1.14.0 omit it; null while the box cannot say. */
+  retention?: Retention | null;
+  /** What the box goes by is damaged: until it is changed, no old backup is removed. */
+  retention_damaged?: boolean;
   /** Boxes up to 1.9.0 omit these. "error": the check could not be completed. */
   last_verify_status?: "never" | "ok" | "damaged" | "error";
   last_verified_at?: string | null;

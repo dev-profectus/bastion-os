@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # The certified apps by name, for what must not repeat an id that somebody else made up.
 ServiceId = Literal["adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"]
@@ -122,6 +122,16 @@ class BackupRun(BaseModel):
     scheduled: bool = False
 
 
+class Retention(BaseModel):
+    """How many old backups stay. bastion-agent and bastion-backup.sh check the same limits."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    keep_daily: int = Field(ge=3, le=30)
+    keep_weekly: int = Field(ge=1, le=12)
+    keep_monthly: int = Field(ge=1, le=12)
+
+
 class BackupState(BaseModel):
     # Where the owner wants them; "cloud" was offered by versions up to 1.10.1 and never existed.
     target: BackupTarget = BackupTarget.NONE
@@ -137,6 +147,10 @@ class BackupState(BaseModel):
     overdue: bool = False
     # Whether the box makes one every night; None when it cannot say.
     automatic: bool | None = None
+    # None when the box does not say: its script is from before 1.15.0, or what it goes by is
+    # damaged, and then no old backup is removed.
+    retention: Retention | None = None
+    retention_damaged: bool = False
     # The last check that read the backups back: "error" is one that could not be completed.
     last_verify_status: Literal["never", "ok", "damaged", "error"] = "never"
     last_verified_at: datetime | None = None

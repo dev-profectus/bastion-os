@@ -1,3 +1,4 @@
+import { retentionOf } from "./retention";
 import type { ActionTier, Language } from "./types";
 
 /**
@@ -63,6 +64,11 @@ const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> =
     pt: "Ligar ou desligar as cópias automáticas (todas as noites)",
     en: "Turn automatic backups on or off (every night)",
   },
+  "backup.policy": {
+    tier: "red",
+    pt: "Alterar quantas cópias antigas ficam guardadas",
+    en: "Change how many old backups are kept",
+  },
   "backup.restore": {
     tier: "red",
     pt: "Restaurar cópia de segurança (sobrescreve dados)",
@@ -98,6 +104,15 @@ const SCHEDULE = {
 export function knownAction(action: string, params: Record<string, unknown>) {
   if (!Object.hasOwn(ACTIONS, action)) return null;
   const known = ACTIONS[action];
+  const keep = action === "backup.policy" && retentionOf(params);
+  if (keep) {
+    const { keep_daily: days, keep_weekly: weeks, keep_monthly: months } = keep;
+    return {
+      ...known,
+      pt: `Guardar ${days} cópias diárias, ${weeks} semanais e ${months} mensais`,
+      en: `Keep ${days} daily, ${weeks} weekly and ${months} monthly backups`,
+    };
+  }
   if (action !== "backup.schedule" || typeof params.enabled !== "boolean") return known;
   return { ...known, ...(params.enabled ? SCHEDULE.on : SCHEDULE.off) };
 }
