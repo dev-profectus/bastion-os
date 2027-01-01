@@ -28,6 +28,12 @@ BACKUP_REPORT = (
     "snapshots_count",
 )
 MAX_STATE_BYTES = 4 * 1024 * 1024
+# Which sensors are the processor. Others, such as "acpitz" or that of the Wi-Fi, tell the heat of
+# something else, and some of them always say the same.
+CPU_ZONE = re.compile(
+    r"x86_pkg_temp|TCPU(_PCI)?|coretemp|k10temp|(cpu|soc|bigcore|littlecore)[\w-]*"
+)
+MAX_CPU_TEMP = 125  # no processor works above this: it is not a reading
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
 
@@ -75,14 +81,24 @@ def _cpu_percent(before: dict[str, int] | None, now: dict[str, int] | None) -> f
     return round((1 - idle / total) * 100, 1)
 
 
-def _read_linux_cpu_temp() -> int | None:
-    tz = Path("/sys/class/thermal/thermal_zone0/temp")
-    if tz.is_file():
+def _read_linux_cpu_temp(root: Path = Path("/sys/class/thermal")) -> int | None:
+    """The hottest sensor of the processor in degrees Celsius, or None when none of them tells.
+
+    Most virtual machines have no sensor. One that fails does not hide the others.
+    """
+    found = []
+    for zone in root.glob("thermal_zone*"):
         try:
-            return int(tz.read_text(encoding="utf-8").strip()) // 1000
+            if not CPU_ZONE.fullmatch((zone / "type").read_text(encoding="ascii").strip()):
+                continue
+            said = (zone / "temp").read_text(encoding="ascii").strip()
         except (OSError, ValueError):
-            pass
-    return None
+            continue
+        if re.fullmatch(r"[0-9]{1,7}", said, re.ASCII):  # thousandths; below zero is a broken one
+            degrees = round(int(said) / 1000)
+            if 0 < degrees <= MAX_CPU_TEMP:
+                found.append(degrees)
+    return max(found, default=None)
 
 
 def _read_linux_uptime_seconds() -> int | None:
