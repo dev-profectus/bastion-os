@@ -65,6 +65,7 @@ test.each([
 
 test.each<[Partial<Alert>, RegExp, RegExp]>([
   [{ code: "disk_full", value: 89.6 }, /^O disco está a 90%/, /^The disk is 90% full/],
+  [{ code: "temp_high", value: 91 }, /^O processador está a 91 °C/, /^The processor is at 91 °C/],
   [{ code: "ram_high", value: 93.2 }, /^A memória está a 93%/, /^The memory is 93% full/],
   [
     { code: "service_down", service: "syncthing" },
@@ -182,6 +183,7 @@ test.each(["pt", "en"] as const)("every sentence has what it needs in %s", (lang
     alertsCount: ["{n}"],
     alertDisk: ["{n}"],
     alertRam: ["{n}"],
+    alertTemp: ["{n}"],
     alertReadings: ["{n}"],
     alertService: ["{service}"],
   };

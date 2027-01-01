@@ -52,6 +52,7 @@ export const copy: Record<Language, Record<string, string>> = {
     historyEmpty: "A caixa está a começar a recolher. O primeiro ponto aparece em poucos minutos.",
     historyFailed: "Não foi possível ler o histórico. A app volta a tentar daqui a 5 minutos.",
     noHistory: "Esta caixa ainda não guarda histórico: atualiza-a para o ver aqui.",
+    cpuTemp: "Temperatura do processador",
     diskHealthUnknown: "Saúde dos discos não medida",
     telemetryWaiting:
       "À espera do primeiro relatório da caixa: os valores aparecem assim que forem medidos.",
@@ -128,6 +129,7 @@ export const copy: Record<Language, Record<string, string>> = {
     severityInfo: "Para saber",
     alertDisk: "O disco está a {n}% da capacidade. Apaga ou muda de sítio o que não precisas.",
     alertRam: "A memória está a {n}% da capacidade: a caixa pode ficar lenta.",
+    alertTemp: "O processador está a {n} °C. Confirma que a caixa tem ar à volta e que não está tapada.",
     alertService: "{service}: está ligado mas não está a funcionar. Experimenta reiniciá-lo.",
     alertReadings:
       "A caixa não atualiza as leituras há {n} minutos: o que vês aqui pode já não ser verdade.",
@@ -320,6 +322,7 @@ export const copy: Record<Language, Record<string, string>> = {
     historyEmpty: "The box is starting to collect. The first point shows up in a few minutes.",
     historyFailed: "The history could not be read. The app tries again in 5 minutes.",
     noHistory: "This box does not keep a history yet: update it to see it here.",
+    cpuTemp: "Processor temperature",
     diskHealthUnknown: "Disk health not measured",
     telemetryWaiting: "Waiting for the box's first report: values appear once they are measured.",
     filesLiveHint: "Open your folders in File Explorer or in the integrated Nextcloud view.",
@@ -395,6 +398,7 @@ export const copy: Record<Language, Record<string, string>> = {
     severityInfo: "Good to know",
     alertDisk: "The disk is {n}% full. Delete or move what you do not need.",
     alertRam: "The memory is {n}% full: the box may become slow.",
+    alertTemp: "The processor is at {n} °C. Check that the box has air around it and is not covered.",
     alertService: "{service}: it is turned on but not working. Try to restart it.",
     alertReadings:
       "The box has not updated its readings for {n} minutes: what you see here may no longer be true.",

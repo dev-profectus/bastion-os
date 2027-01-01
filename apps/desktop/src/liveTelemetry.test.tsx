@@ -126,6 +126,28 @@ test("the first snapshot replaces the dashes with measured values", async () => 
   expect(screen.queryByText(/À espera do primeiro relatório/)).toBeNull();
 });
 
+test.each([
+  [47, "47 °C"],
+  [null, "—"],
+  [undefined, "—"],
+  [0, "—"],
+  [-40, "—"],
+  [9000, "—"],
+  ["47", "—"],
+])("the heat of the processor is shown as it was measured, or not at all: %s", async (said, text) => {
+  current = { ...liveState, hardware: { ...liveState.hardware, cpu_temp_c: said as number } };
+  stubApi();
+  render(<App />);
+  expect((await screen.findByTestId("cpu-temp")).textContent).toBe(`Temperatura do processador: ${text}`);
+});
+
+test("an old temperature is not shown while the box waits for a report", async () => {
+  current = { ...waitingState, hardware: { ...waitingState.hardware, cpu_temp_c: 47 } };
+  stubApi();
+  render(<App />);
+  expect((await screen.findByTestId("cpu-temp")).textContent).toMatch(/: —$/);
+});
+
 const raised = (code: string, severity: string, value: number | null = null) => ({
   code,
   severity,

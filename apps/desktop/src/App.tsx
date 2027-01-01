@@ -713,6 +713,8 @@ export default function App() {
   const ramTotal = state.hardware.ram_total_mb;
   const ramKnown = !waiting && ramUsed !== null && ramTotal !== null && ramTotal > 0;
   const ramPct = ramKnown ? Math.round((ramUsed / ramTotal) * 100) : 0;
+  const degrees = state.hardware.cpu_temp_c;
+  const tempKnown = !waiting && typeof degrees === "number" && degrees > 0 && degrees <= 125;
   const disk = fullestDisk(state.hardware.disks);
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
@@ -1202,6 +1204,9 @@ export default function App() {
                     {ramKnown
                       ? `${(ramUsed / 1024).toFixed(1)} / ${(ramTotal / 1024).toFixed(0)} GB (${ramPct}%)`
                       : "—"}
+                  </span>
+                  <span className="ml-auto text-xs font-normal text-slate-400" data-testid="cpu-temp">
+                    {t.cpuTemp}: {tempKnown ? `${Math.round(degrees)} °C` : "—"}
                   </span>
                 </div>
                 <div className="w-full h-2.5 rounded-full bg-slate-950 overflow-hidden">

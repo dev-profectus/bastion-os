@@ -29,6 +29,7 @@ export function alertText(t: Copy, { code, service, value }: Alert): string {
   const known: Record<string, string> = {
     disk_full: t.alertDisk,
     ram_high: t.alertRam,
+    temp_high: t.alertTemp,
     service_down: t.alertService,
     readings_stale: value === null ? t.alertNoReadings : t.alertReadings,
     backup_missing: t.noBackupWarning,
