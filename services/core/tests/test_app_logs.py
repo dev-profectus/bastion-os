@@ -149,6 +149,24 @@ def test_a_key_over_many_lines_goes_whole() -> None:
     assert one == f"loaded {REDACTED} fine"
 
 
+@pytest.mark.parametrize("asked", ["-----BEGIN", "--- BEGIN x ---", "-----BEGIN RSA PRIVATE KEY-----"])
+def test_a_request_cannot_hide_the_others(asked: str) -> None:
+    """An app writes down the address that anyone on the network asked for."""
+    line = f'"GET /{asked} HTTP/1.1" 404'
+    other = '"GET /status.php HTTP/1.1" 200'
+    clean = redact([other, line, other, line, other])
+    assert [clean[0], clean[2], clean[4]] == [other] * 3
+    end = line.replace("BEGIN", "END")
+    assert redact([other, line, other, end, other])[::2] == [other] * 3
+    assert redact([other, other, end, other])[:2] == [other] * 2
+
+
+def test_a_key_with_its_headers() -> None:
+    headers = ["Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-256-CBC,00", ""]
+    assert redact(["a", PEM[0], *headers, *PEM[1:], "b c"]) == ["a", REDACTED, "b c"]
+    assert redact([*headers, *PEM[1:], "b c"]) == [REDACTED, "b c"]
+
+
 def test_a_secret_on_the_line_after_its_name() -> None:
     assert redact(["Your password:", "", "hunter2", "next"]) == [
         "Your password [redacted]",

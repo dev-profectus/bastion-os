@@ -29,8 +29,10 @@ CUT_BY_AGENT = 4096
 MAX_FILE_BYTES = 4 * 1024 * 1024
 
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])")
-KEY_BLOCK = re.compile(r"(?<!-)-{3,} ?BEGIN\b.*?(?:--- ?END\b[^\n]*?-{3,}|\Z)", re.DOTALL)
-END_OF_KEY = re.compile(r"--- ?END\b[^\n]*?-{3,}")
+KEY_BEGINS = re.compile(r"(?<!-)-{3,} ?BEGIN\b")
+KEY_ENDS = re.compile(r"--- ?END\b.*?-{3,}")
+KEY_IN_A_LINE = re.compile(rf"{KEY_BEGINS.pattern}.*?{KEY_ENDS.pattern}")
+KEY_LINE = re.compile(r"[A-Za-z0-9+/=]*|(?:Proc-Type|DEK-Info|Comment|Version): .*")
 SECRET_WORD = re.compile(
     r"pass(?:word|wd|w|phrase|code|key|e?\b|_)|pwd|secret|token|bearer|authori[sz]ation|credential|cookie"
     r"|session|signature|api[-_ ]?key|(?:private|access|encryption|master|recovery)[-_ ]?key"
@@ -137,6 +139,29 @@ def _redact_line(line: str) -> tuple[str, bool]:
     return RUN.sub(_looks_made_up, line), announces
 
 
+def _without_keys(lines: list[str]) -> list[str]:
+    """Each private key becomes one line. Only lines that can be part of one go with it: an app
+    writes down the address it is asked for, and one with BEGIN in it must not hide the rest."""
+    kept: list[str] = []
+    began, inside = False, True  # its first lines may be older than these
+    for line in lines:
+        bare = line.strip()
+        if inside and KEY_LINE.fullmatch(bare):
+            if not began:
+                kept.append(line)
+            continue
+        if inside and bare.startswith("---") and (end := KEY_ENDS.search(bare)):
+            kept = kept if began else [REDACTED]
+            kept[-1] += bare[end.end() :]
+            began = inside = False
+            continue
+        line = KEY_IN_A_LINE.sub(REDACTED, line)
+        begin = KEY_BEGINS.search(line)
+        began = inside = begin is not None
+        kept.append(line[: begin.start()] + REDACTED if begin else line)
+    return kept
+
+
 def redact(lines: list[str], *, older: bool = False) -> list[str]:
     """The same lines with what is secret or personal replaced. The order of the steps matters:
     a line is cleaned before it is searched, and searched before it is shortened.
@@ -148,13 +173,9 @@ def redact(lines: list[str], *, older: bool = False) -> list[str]:
         if len(line) >= CUT_BY_AGENT:  # half a secret may not look like one
             line = (line.rsplit(None, 1)[:-1] or [""])[0] + f" {REDACTED}"
         whole.append(_clean(line))
-    text = KEY_BLOCK.sub(REDACTED, "\n".join(whole))
-    # A key whose first lines are older than these.
-    for end in list(END_OF_KEY.finditer(text))[-1:]:
-        text = REDACTED + text[end.end() :]
     shown = []
     hide_next, hide_items = older, False
-    for line in text.split("\n"):
+    for line in _without_keys(whole):
         clean, announces = _redact_line(line)
         if not line.strip():
             shown.append(clean)
