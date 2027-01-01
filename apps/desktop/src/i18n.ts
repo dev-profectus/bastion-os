@@ -196,6 +196,22 @@ export const copy: Record<Language, Record<string, string>> = {
     devicePaired: "emparelhado em {day}",
     deviceRevoke: "Revogar",
     deviceWaiting: "À espera de confirmação, no topo da página",
+    devicesFull: "A caixa aceita 5 computadores. Para juntar outro, revoga um primeiro.",
+    inviteBtn: "Adicionar computador",
+    inviteFailed: "Não foi possível criar o código. Espera um minuto e tenta de novo.",
+    inviteHow: "No outro computador, instala a app e escreve este código em vez do código da caixa:",
+    inviteNext:
+      "Serve uma vez, durante 10 minutos. Depois aparece aqui um pedido, no topo da página, para confirmares. Dá acesso total à caixa: usa-o só em computadores teus.",
+    joinLabel: "Código mostrado num computador emparelhado",
+    joinBtn: "Pedir acesso",
+    joinWaiting: "Confirma no outro computador",
+    joinCompare:
+      "O pedido aparece no topo da app do outro computador, durante 10 minutos. Confirma só se a impressão digital for esta:",
+    joinOver: "O pedido terminou sem acesso",
+    joinOverWhy: "Foi recusado no outro computador, ou passaram os 10 minutos. Para tentar de novo, cria lá outro código.",
+    joinLeave: "Continuar",
+    joinDone: "Este computador já tem acesso à caixa.",
+    addCheck: "Confirma só se o computador novo mostrar esta impressão digital:",
     deviceOnly: "É o único computador com acesso, por isso não pode ser revogado.",
     diagTitle: "Diagnóstico para Pedir Ajuda",
     diagDesc:
@@ -213,13 +229,13 @@ export const copy: Record<Language, Record<string, string>> = {
     simDisk: "Simular Disco 90%",
     explorerToast: "Pasta privada pronta no Explorador:",
     unknownBox:
-      "Este computador ainda não confirmou esta caixa. Escreve o código dela: serve para emparelhar e, num computador já emparelhado, para confirmar que é a tua. O código não é enviado.",
+      "Este computador ainda não confirmou esta caixa. Escreve o código dela: serve para emparelhar e, num computador já emparelhado, para confirmar que é a tua. Se a caixa já tem outro computador, cria um código nele, em Segurança, e escreve-o aqui. O código não é enviado.",
     notYourBox:
       "Atenção: não é nenhuma das caixas que este computador conhece. Se não estás a instalar outra, desliga e verifica a tua rede.",
     unproven:
       "Quem respondeu não provou ser a tua caixa. Nada do que disse foi usado. Verifica a rede e tenta de novo.",
     refused:
-      "A caixa recusou: o código está errado, já está emparelhada com outro computador, ou houve demasiadas tentativas (espera 5 minutos).",
+      "A caixa recusou: o código está errado, já está emparelhada com outro computador (cria nele um código para este), ou houve demasiadas tentativas (espera 5 minutos).",
     recoverWithKit: "Recuperar com Kit de Emergência",
     recoverHint:
       "Escreve a chave do teu Kit. Este computador passa a controlar a caixa e os anteriores deixam de o fazer. A chave não é enviada.",
@@ -241,7 +257,7 @@ export const copy: Record<Language, Record<string, string>> = {
     kitDone: "Kit de Emergência guardado. Destrói os anteriores: já não servem.",
     kitLater: "Mais tarde",
     replaced:
-      "Este computador já não controla esta caixa: outro recuperou-a com o Kit de Emergência, ou foi-lhe retirado o acesso. Se não foste tu, desliga a caixa da rede.",
+      "Este computador já não controla esta caixa: outro recuperou-a com o Kit de Emergência, foi-lhe retirado o acesso, ou ainda não lho deram. Se não foste tu, desliga a caixa da rede.",
     silent:
       "Esta caixa não respondeu. Confirma que está ligada e na mesma rede.",
     outdated:
@@ -443,6 +459,22 @@ export const copy: Record<Language, Record<string, string>> = {
     devicePaired: "paired on {day}",
     deviceRevoke: "Revoke",
     deviceWaiting: "Waiting for confirmation, at the top of the page",
+    devicesFull: "The box takes 5 computers. To add another, revoke one first.",
+    inviteBtn: "Add a computer",
+    inviteFailed: "The code could not be made. Wait a minute and try again.",
+    inviteHow: "On the other computer, install the app and type this code instead of the code of the box:",
+    inviteNext:
+      "It works once, for 10 minutes. Then a request comes up here, at the top of the page, for you to confirm. It gives full access to the box: use it only on computers of yours.",
+    joinLabel: "Code shown on a paired computer",
+    joinBtn: "Ask for access",
+    joinWaiting: "Confirm on the other computer",
+    joinCompare:
+      "The request is at the top of the app on the other computer, for 10 minutes. Confirm only if the fingerprint is this one:",
+    joinOver: "The request ended without access",
+    joinOverWhy: "It was refused on the other computer, or the 10 minutes are over. To try again, make another code there.",
+    joinLeave: "Continue",
+    joinDone: "This computer now has access to the box.",
+    addCheck: "Confirm only if the new computer shows this fingerprint:",
     deviceOnly: "It is the only computer with access, so it cannot be revoked.",
     diagTitle: "Diagnostics to Ask for Help",
     diagDesc:
@@ -460,13 +492,13 @@ export const copy: Record<Language, Record<string, string>> = {
     simDisk: "Simulate 90% Disk",
     explorerToast: "Private folder ready in Explorer:",
     unknownBox:
-      "This computer has not confirmed this box yet. Type its code: it pairs the box or, on a computer that is already paired, confirms that the box is yours. The code is not sent.",
+      "This computer has not confirmed this box yet. Type its code: it pairs the box or, on a computer that is already paired, confirms that the box is yours. If the box already has another computer, make a code there, under Security, and type it here. The code is not sent.",
     notYourBox:
       "Careful: this is none of the boxes this computer knows. If you are not setting up another one, stop and check your network.",
     unproven:
       "Whoever answered did not prove to be your box. Nothing it said was used. Check your network and try again.",
     refused:
-      "The box refused: the code is wrong, it is already paired with another computer, or there were too many attempts (wait 5 minutes).",
+      "The box refused: the code is wrong, it is already paired with another computer, or there were too many attempts (wait 5 minutes). To add this computer, make a code on the paired one.",
     recoverWithKit: "Recover with Emergency Kit",
     recoverHint:
       "Type the key of your Kit. This computer takes control of the box, and the ones before lose it. The key is not sent.",
@@ -488,7 +520,7 @@ export const copy: Record<Language, Record<string, string>> = {
     kitDone: "Emergency Kit saved. Destroy the ones before: they no longer work.",
     kitLater: "Later",
     replaced:
-      "This computer no longer controls this box: another one recovered it with the Emergency Kit, or its access was revoked. If it was not you, disconnect the box from the network.",
+      "This computer no longer controls this box: another one recovered it with the Emergency Kit, its access was revoked, or it has not been given yet. If it was not you, disconnect the box from the network.",
     silent:
       "This box did not answer. Check that it is on and in the same network.",
     outdated:

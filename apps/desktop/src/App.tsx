@@ -28,6 +28,7 @@ import {
   getApiBase,
   getConnection,
   getDeviceIdentity,
+  isInviteCode,
   loadBoxKeys,
   openNativeExplorerFolder,
   saveAndOpenEmergencyKitPdf,
@@ -46,8 +47,10 @@ import { DiagnosticsExport } from "./DiagnosticsExport";
 import { KitSheet, RecoverForm } from "./EmergencyKit";
 import { History } from "./History";
 import { copy } from "./i18n";
+import { JoinForm, JoinWaiting } from "./Joining";
 import { LogsButton, LogsDialog } from "./LogsDialog";
 import { OptionalApp } from "./OptionalApp";
+import { fingerprintOf } from "./trust";
 import type {
   ActionProposal,
   ApplianceState,
@@ -103,6 +106,8 @@ export default function App() {
   const [newKit, setNewKit] = useState<NewKit | null>(null);
   const [kitBusy, setKitBusy] = useState(false);
   const [myKey, setMyKey] = useState<string | null>(null);
+  // This computer asked for access with a code, and has not been told how it ended.
+  const [joining, setJoining] = useState(false);
 
   // Dashboard & AI state
   const [allowDomain, setAllowDomain] = useState("");
@@ -164,6 +169,7 @@ export default function App() {
     setWizStep(1);
     setRecoveryKey("");
     setRecovering(false);
+    setJoining(false);
     setNewKit(null);
     const opening = connect(url);
     const asked = getConnection();
@@ -226,6 +232,13 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [cards]);
 
+  const letIn = joining && Boolean(state?.paired_devices.some((d) => d.public_key === myKey));
+  useEffect(() => {
+    if (!letIn) return;
+    setJoining(false);
+    notify(t.joinDone);
+  }, [letIn]);
+
   const inUse = Boolean(state?.wizard_completed);
   useEffect(() => {
     if (!inUse) return;
@@ -234,7 +247,29 @@ export default function App() {
     return () => clearInterval(timer);
   }, [inUse, busy, load]);
 
+  const handleJoin = async (code: string) => {
+    const box = getApiBase();
+    try {
+      setError(null);
+      const identity = await getDeviceIdentity();
+      await api.joinBox(code, {
+        device_name: identity.device_name,
+        device_public_key: identity.public_key,
+      });
+      if (getApiBase() !== box) return;
+      setPairingCode("");
+      setMyKey(identity.public_key);
+      setLink("trusted");
+      await refresh();
+      setJoining(true);
+      void refreshAiStatus();
+    } catch (err) {
+      if (getApiBase() === box) setError(problem(err, "Request failed"));
+    }
+  };
+
   const handlePair = async () => {
+    if (isInviteCode(pairingCode)) return await handleJoin(pairingCode);
     try {
       setError(null);
       const identity = await getDeviceIdentity();
@@ -691,6 +726,20 @@ export default function App() {
     state.mode === "live" &&
     myKey !== null &&
     !state.paired_devices.some((device) => device.public_key === myKey);
+  const asking =
+    replaced &&
+    state.pending_actions.some((p) => p.action === "device.add" && p.params.public_key === myKey);
+  if (replaced && (asking || joining)) {
+    return (
+      <JoinWaiting
+        t={t}
+        myKey={myKey}
+        asking={asking}
+        onRefresh={() => void load(true)}
+        onLeave={() => setJoining(false)}
+      />
+    );
+  }
   const kitMissing = state.recovery_kit_saved === false && !replaced;
   const needsAttention =
     state.alerts.some(isPressing) ||
@@ -827,7 +876,7 @@ export default function App() {
                   }`}
                 >
                   <div className="flex items-start justify-between gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <span
                         className={`inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded-full mb-1 ${
                           isRed
@@ -840,11 +889,19 @@ export default function App() {
                       <div className="font-semibold text-sm">
                         {known ? known[lang] : t.unknownAction}
                       </div>
-                      <code className="mt-1.5 inline-block rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                      <code className="mt-1.5 inline-block rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px] text-slate-300 break-all">
                         {Object.keys(p.params).length > 0
                           ? `${p.action} · ${JSON.stringify(p.params)}`
                           : p.action}
                       </code>
+                      {p.action === "device.add" && (
+                        <p className="mt-2 text-xs text-rose-200">
+                          {t.addCheck}{" "}
+                          <strong className="font-mono text-sm">
+                            {fingerprintOf(String(p.params.public_key))}
+                          </strong>
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -1462,7 +1519,10 @@ export default function App() {
                 {replaced ? t.replaced : kitMissing ? t.kitMissing : t.kitSaved}
               </p>
               {replaced ? (
-                <RecoverForm t={t} onRecover={handleRecover} />
+                <>
+                  <JoinForm t={t} onJoin={handleJoin} />
+                  <RecoverForm t={t} onRecover={handleRecover} />
+                </>
               ) : (
                 <button
                   onClick={() => void handleRenewKit()}
@@ -1483,6 +1543,7 @@ export default function App() {
                 onRevoke={({ id, fingerprint }) =>
                   propose("device.revoke", { device_id: id, fingerprint })
                 }
+                onRefresh={() => void load(true)}
               />
             )}
             <DiagnosticsExport t={t} />

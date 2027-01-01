@@ -29,14 +29,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const onRefresh = vi.fn();
+
 async function list(body: unknown, status = 200, pending: ActionProposal[] = []) {
   vi.stubGlobal("fetch", vi.fn(() => answer(body, status)));
   const onRevoke = vi.fn(() => Promise.resolve());
-  render(<Devices t={t} lang="pt" paired="a" pending={pending} onRevoke={onRevoke} />);
+  render(<Devices t={t} lang="pt" paired="a" pending={pending} onRevoke={onRevoke} onRefresh={onRefresh} />);
   await waitFor(() => expect(screen.queryByText(t.devicesLoading)).toBeNull());
   return onRevoke;
 }
-const buttons = () => screen.queryAllByRole("button") as HTMLButtonElement[];
+const buttons = () =>
+  (screen.queryAllByRole("button") as HTMLButtonElement[]).filter((b) => b.textContent !== t.inviteBtn);
 
 test("the others can be revoked, and this computer cannot", async () => {
   const onRevoke = await list({ devices: [device(1), device(2), device(3)] });
@@ -85,6 +88,58 @@ test.each([
   await list(body, status);
   expect(screen.getByRole("status").textContent).toBe(text);
   expect(buttons()).toEqual([]);
+});
+
+/** The list, and what the box says to an invitation. */
+async function invited(body: unknown, status = 200, devices = [device(1)]) {
+  const asked: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (!url.endsWith("/invite")) return answer({ devices });
+      asked.push(`${init?.method} ${init?.body}`);
+      return answer(body, status);
+    })
+  );
+  const props = { t, lang: "pt" as const, paired: "a", onRevoke: vi.fn(), onRefresh };
+  const { rerender } = render(<Devices {...props} pending={[]} />);
+  await waitFor(() => expect(screen.queryByText(t.devicesLoading)).toBeNull());
+  const button = screen.queryByRole("button", { name: t.inviteBtn });
+  if (button) fireEvent.click(button);
+  const show = (pending: ActionProposal[]) => rerender(<Devices {...props} pending={pending} />);
+  return { asked, show, button };
+}
+
+test("the code stays on screen until the other computer uses it", async () => {
+  const { asked, show } = await invited({ code: "ADD-AB23-CD45", seconds: 600 });
+  expect(await screen.findByText("ADD-AB23-CD45")).toBeTruthy();
+  expect(asked).toEqual(["POST {}"]);
+  show([waiting({ device_id: "dev-00000002" })]);
+  expect(screen.getByText("ADD-AB23-CD45")).toBeTruthy();
+  show([{ ...waiting({}), action: "device.add" }]);
+  await waitFor(() => expect(screen.queryByText("ADD-AB23-CD45")).toBeNull());
+});
+
+test("the code goes when it stops working", async () => {
+  await invited({ code: "ADD-AB23-CD45", seconds: 0.2 });
+  expect(await screen.findByText("ADD-AB23-CD45")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("ADD-AB23-CD45")).toBeNull());
+});
+
+test.each([
+  [404, { detail: "Not Found" }, t.noInvites],
+  [403, { detail: "Only a paired computer" }, t.notPaired],
+  [429, {}, t.inviteFailed],
+  [200, { code: "Liga para este número", seconds: 600 }, t.inviteFailed],
+])("without a code it says why (%i)", async (status, body, text) => {
+  await invited(body, status);
+  expect((await screen.findByRole("alert")).textContent).toBe(text);
+});
+
+test("a full box does not offer to take one more", async () => {
+  const { button } = await invited({}, 200, [1, 2, 3, 4, 5].map((n) => device(n)));
+  expect(button).toBeNull();
+  expect(screen.getByText(t.devicesFull)).toBeTruthy();
 });
 
 const signs = (saved: unknown[] = []) => ({

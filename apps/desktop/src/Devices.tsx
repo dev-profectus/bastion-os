@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { Monitor } from "lucide-react";
-import { api, BoxError, getConnection } from "./api";
+import { api, BoxError, getConnection, type Invitation } from "./api";
 import type { copy } from "./i18n";
+import { InviteCode } from "./Joining";
 import type { ActionProposal, DeviceSummary, Language } from "./types";
+
+/** As many as a box takes. */
+const MAX_DEVICES = 5;
 
 /**
  * The computers that can approve actions. "Revoke" only asks for it: the card that comes up names
@@ -14,6 +18,7 @@ export function Devices({
   paired,
   pending,
   onRevoke,
+  onRefresh,
 }: {
   t: (typeof copy)["pt"];
   lang: Language;
@@ -21,10 +26,13 @@ export function Devices({
   paired: string;
   pending: ActionProposal[];
   onRevoke: (device: DeviceSummary) => Promise<void>;
+  onRefresh: () => void;
 }) {
   const [devices, setDevices] = useState<DeviceSummary[] | null>(null);
   const [failed, setFailed] = useState("");
   const [asking, setAsking] = useState(false);
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [notInvited, setNotInvited] = useState("");
 
   useEffect(() => {
     let gone = false;
@@ -45,6 +53,26 @@ export function Devices({
       gone = true;
     };
   }, [paired, t]);
+
+  // The code works once: after that, what matters is the request at the top of the page.
+  const asked = pending.some((p) => p.action === "device.add");
+  useEffect(() => {
+    if (asked) setInvitation(null);
+  }, [asked]);
+  const invite = async () => {
+    const from = getConnection();
+    setAsking(true);
+    setInvitation(null);
+    setNotInvited("");
+    try {
+      const made = await api.invite();
+      if (from === getConnection()) setInvitation(made);
+    } catch (err) {
+      setNotInvited(err instanceof BoxError ? t[err.code] : t.inviteFailed);
+    }
+    setAsking(false);
+    onRefresh(); // a new code cancels the request made with the one before
+  };
 
   const waiting = new Set(
     pending.filter((p) => p.action === "device.revoke").map((p) => p.params.device_id)
@@ -111,6 +139,31 @@ export function Devices({
         </ul>
       )}
       {devices?.length === 1 && <p className="text-xs text-slate-400">{t.deviceOnly}</p>}
+      {devices && devices.length >= MAX_DEVICES && (
+        <p className="text-xs text-slate-400">{t.devicesFull}</p>
+      )}
+      {devices && devices.length < MAX_DEVICES && (
+        <button
+          onClick={() => void invite()}
+          disabled={asking}
+          className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium"
+        >
+          {t.inviteBtn}
+        </button>
+      )}
+      {notInvited && (
+        <p role="alert" className="text-xs text-rose-300">
+          {notInvited}
+        </p>
+      )}
+      {invitation && (
+        <InviteCode
+          t={t}
+          invitation={invitation}
+          onRefresh={onRefresh}
+          onEnd={() => setInvitation(null)}
+        />
+      )}
     </section>
   );
 }

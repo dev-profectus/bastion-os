@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
 import vectors from "./protocol-vectors.json";
-import { answerIsFrom, isThisComputer, joinProof, pairingKey, paramsDigest, pairingProof, recoveryClaim } from "./trust";
+import { answerIsFrom, fingerprintOf, isThisComputer, joinProof, pairingKey, paramsDigest, pairingProof, recoveryClaim } from "./trust";
 
 const CODE = "BSTN-TEST-CODE";
 const PAPER = "BSTN-TEST-ONLY-ABCD-2345-WXYZ";
@@ -88,6 +88,8 @@ class Box {
   readonly publicKey = `ed25519:${bytesToHex(ed25519.getPublicKey(this.secret))}`;
   /** What it could read: only the requests made for its own key. */
   seen: Seen[] = [];
+  /** The code of an invitation; null for a box that does not know them yet. */
+  invite: string | null = null;
   /** A box from before TLS. */
   outdated = false;
   private kits = 0;
@@ -133,6 +135,19 @@ class Box {
         return [403, { detail: "Words of the box" }];
       this.state = { ...this.state, paired: true };
       return [200, { device, recovery_key, box_proof: pairingProof(key, "box", about) }];
+    }
+    if (path === "/api/devices/join") {
+      if (this.invite === null) return [404, { detail: "Not Found" }];
+      const { proof, ...asked } = JSON.parse(body);
+      if (this.code === null) return [200, { box_proof: proof }];
+      const key = await pairingKey(this.invite, this.publicKey);
+      const about = { ...asked, box_public_key: this.publicKey };
+      if (proof !== joinProof(key, "client", about)) return [403, { detail: "Words of the box" }];
+      const { device_name, device_public_key: public_key } = asked;
+      const params = { device_name, fingerprint: fingerprintOf(public_key), public_key };
+      const card = { ...proposal, action: "device.add", tier: "red", params };
+      this.state = { ...this.state, pending_actions: [card] as never[] };
+      return [200, { box_proof: joinProof(key, "box", about) }];
     }
     if (path === "/api/recovery/claim") {
       const asked = JSON.parse(body);
@@ -694,4 +709,85 @@ test("parameters with accents are signed as the box reads them", () => {
   const { params, sha256: expected } = vectors.params;
   expect(paramsDigest(params)).toBe(expected);
   expect(paramsDigest(Object.fromEntries(Object.entries(params).reverse()))).toBe(expected);
+});
+
+// --- one more computer ---------------------------------------------------------------------------
+
+const INVITE = "ADD-AB23-CD45";
+const OTHERS = [{ device_id: "dev-9", device_name: "Outro", public_key: `ed25519:${"9".repeat(64)}` }];
+const askedToJoin = async (box: Box, code = INVITE) => {
+  network({ [REAL]: box });
+  render(<App />);
+  await askForCode();
+  typeCode(code);
+};
+
+test.each(["approved", "refused"])("a computer that asks waits for the other: %s", async (end) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const box = new Box(CODE, stateOf({ paired_devices: OTHERS }));
+    box.invite = INVITE;
+    await askedToJoin(box, ` ${INVITE.toLowerCase()}`);
+    await screen.findByText("Confirma no outro computador");
+    expect(screen.getByText(fingerprintOf(devicePublic))).toBeTruthy();
+    expect(screen.queryByText(pending)).toBeNull(); // it does not decide about itself
+    expect(kept).toEqual([box.publicKey]);
+    expect(JSON.stringify(box.seen).toUpperCase()).not.toContain(INVITE);
+
+    const mine = { device_id: "dev-1", device_name: "PC", public_key: devicePublic };
+    const paired_devices = end === "approved" ? [...OTHERS, mine] : OTHERS;
+    box.state = { ...box.state, pending_actions: [], paired_devices };
+    await vi.advanceTimersByTimeAsync(5000);
+    if (end === "approved") {
+      expect(await screen.findByText("Este computador já tem acesso à caixa.")).toBeTruthy();
+      expect(screen.queryByText(/já não controla/)).toBeNull();
+      return;
+    }
+    await screen.findByText("O pedido terminou sem acesso");
+    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resolver" }));
+    // From here it can ask again, without the Kit.
+    const again = screen.getByPlaceholderText("ADD-XXXX-XXXX");
+    const ask = screen.getByRole("button", { name: "Pedir acesso" }) as HTMLButtonElement;
+    expect(ask.disabled).toBe(true);
+    fireEvent.change(again, { target: { value: INVITE } });
+    fireEvent.click(ask);
+    await screen.findByText("Confirma no outro computador");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  ["a wrong code", "ADD-AAAA-AAAA", /já foi usado/],
+  ["a box that does not know invitations", null, /ainda não aceita mais computadores/],
+])("%s is told in words of the app", async (_, invite, text) => {
+  const box = new Box(CODE, stateOf({ paired_devices: OTHERS }));
+  box.invite = invite;
+  await askedToJoin(box);
+  await screen.findByText(text);
+  expect(screen.queryByText(/Words of the box/)).toBeNull();
+  expect(kept).toEqual([]);
+});
+
+test("a fake box that takes the code proves nothing with it", async () => {
+  const fake = new Box(null, stateOf({}));
+  fake.invite = INVITE;
+  await askedToJoin(fake);
+  await unproven();
+  expect(kept).toEqual([]);
+});
+
+test("the fingerprint to compare comes from the key that is signed, not from the box", async () => {
+  const public_key = `ed25519:${"7".repeat(64)}`;
+  const params = { device_name: "PC novo", fingerprint: "AAAAAAAAAAAA", public_key };
+  const card = { ...proposal, action: "device.add", tier: "red", params };
+  const box = new Box(CODE, stateOf({ pending_actions: [card] }));
+  kept = [box.publicKey];
+  network({ [REAL]: box });
+  render(<App />);
+  await screen.findByText("Dar acesso a mais um computador");
+  const told = screen.getByText(/Confirma só se o computador novo mostrar/);
+  expect(told.textContent).toContain(fingerprintOf(public_key));
+  expect(told.textContent).not.toContain("AAAAAAAAAAAA");
 });
