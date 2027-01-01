@@ -32,14 +32,16 @@ ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@
 KEY_BLOCK = re.compile(r"(?<!-)-{3,} ?BEGIN\b.*?(?:--- ?END\b[^\n]*?-{3,}|\Z)", re.DOTALL)
 END_OF_KEY = re.compile(r"--- ?END\b[^\n]*?-{3,}")
 SECRET_WORD = re.compile(
-    r"pass(?:word|wd|w|phrase|code|key|\b|_)|pwd|secret|token|bearer|authori[sz]ation|credential|cookie"
+    r"pass(?:word|wd|w|phrase|code|key|e?\b|_)|pwd|secret|token|bearer|authori[sz]ation|credential|cookie"
     r"|session|signature|api[-_ ]?key|(?:private|access|encryption|master|recovery)[-_ ]?key"
-    r"|jwt|totp|\botp|senha|segredo|palavra[-_ ]?(?:passe|chave)",
+    r"|(?:recovery|backup|security|verification)[-_ ]?(?:code|phrase)|csrf|xsrf|mnemonic"
+    r"|(?<![a-z0-9])(?:pw|psk|sid|seed)(?![a-z0-9])"
+    r"|jwt|totp|\botp|senha|segredo|palavra[-_ ]?(?:passe|chave)|contrase|passwort|kennwort",
     re.IGNORECASE,
 )
 # What follows these only goes when it is given as a value.
 NAMED_VALUE = re.compile(
-    r"\b((?:user|login|account|utilizador|e-?mail|key|pin"
+    r"(?<![A-Za-z0-9])((?:user|login|account|utilizador|e-?mail|key|pin|auth"
     r"|(?:2fa|auth|login|setup|pairing)[-_ ]?code)(?:[-_]?(?:name|id))?[\"']?\s*[:=]\s*)"
     r"(\"[^\"]*\"?|'[^']*'?|[^\s,;&]+)",
     re.IGNORECASE,
@@ -51,6 +53,9 @@ LINK = re.compile(
     r"|invit(?:e|ation)s?|verify|confirm|reset|activate)/)[^\s\"'<>?]+",
     re.IGNORECASE,
 )
+# As bcrypt, argon2 and the files of Unix write the hash of a password.
+HASH = re.compile(r"\$[0-9A-Za-z-]{1,16}\$[^\s\"']+")
+PHONE = re.compile(r"\+[1-9][0-9 ().-]{7,}[0-9]")
 QUERY = re.compile(r"\?[^\s\"'<>]+")
 IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 IPV4_IN_NAME = re.compile(r"(?<!\d)\d{1,3}([-_])\d{1,3}\1\d{1,3}\1\d{1,3}(?!\d)")
@@ -83,7 +88,7 @@ def _looks_made_up(run: re.Match[str]) -> str:
     if "/" in text:  # in base64 too
         return REDACTED if digits and lower and upper else text
     mixed = digits >= 3 and sum(c.isalpha() for c in text) >= 3
-    shouted = digits and upper and not lower and text.isalnum()
+    shouted = upper and not lower and text.isalnum()  # base32 may have no digits
     if mixed or shouted or (digits and lower and upper) or len(CASE_CHANGE.findall(text)) >= 5:
         return REDACTED
     return text
@@ -120,6 +125,8 @@ def _redact_line(line: str) -> tuple[str, bool]:
     line = re.sub(r"\S+", _without_word, line)
     line = NAMED_VALUE.sub(rf"\1{REDACTED}", line)
     line = BASIC.sub(rf"\1 {REDACTED}", line)
+    line = HASH.sub(REDACTED, line)
+    line = PHONE.sub(REDACTED, line)
     line = LINK.sub(rf"\1{REDACTED}", line)
     line = QUERY.sub(f"?{REDACTED}", line)
     line = MAC_WITH_DASHES.sub(REDACTED, line)

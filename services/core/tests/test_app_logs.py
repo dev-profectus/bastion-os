@@ -90,6 +90,24 @@ SECRETS = [
     ("GET /call/kwxyzabc", "kwxyzabc"),
     ("GET /api/push/AbCdEfGhIj", "AbCdEf"),
     ("GET /api/sends/access/AbCdEfGhIj", "AbCdEf"),
+    ("pw=hunter2", "hunter2"),
+    ("db_pw: hunter2", "hunter2"),
+    ("wifi psk hunter2", "hunter2"),
+    ("a passe: hunter2", "hunter2"),
+    ("contraseña: hunter2", "hunter2"),
+    ("Passwort: hunter2", "hunter2"),
+    ("seed phrase: apple banana cherry", "banana"),
+    ("mnemonic apple banana cherry", "apple"),
+    ("recovery code: 1234-5678", "5678"),
+    ("backup codes 1234 5678", "5678"),
+    ("auth=abc123", "abc123"),
+    ("csrf=abc12", "abc12"),
+    ("sid=abc12", "abc12"),
+    ("MYSQL_USER=ana", "ana"),
+    ("value JBSWYDPEHPKPXPAB", "JBSWY"),
+    ("admin:$2y$10$abcdefgh.ijklmno.pqrstuv.wxyz", "ijklmno"),
+    ("got $argon2id$v=19$m=65540,t=3,p=4$c29tZQ$aGFzaA", "c29tZQ"),
+    ("call +351 910 000 000 now", "910"),
 ]
 
 
@@ -112,6 +130,8 @@ def test_no_secret_is_left_in_a_line(line: str, secret: str) -> None:
         "syncthing v2.2.0 (go1.25 linux-amd64) started",
         "PHP Warning: Undefined variable in /var/www/html/lib/base.php on line 42",
         "Ready in 12:30:45",
+        '[02/Jan/2027:10:20:30 +0000] "GET / HTTP/1.1" 200 1234 5678',
+        "Passed 12 checks, the seeds of the monkey are ready",
         "",
     ],
 )
