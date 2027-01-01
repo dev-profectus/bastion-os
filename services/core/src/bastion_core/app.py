@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -10,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from bastion_core import __version__, metrics
+from bastion_core import __version__, history, metrics
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
 from bastion_core.alerts import report as alerts_report
 from bastion_core.audit_export import json_entry, safe_details, to_csv
@@ -71,17 +74,27 @@ def create_app(
     ollama_url: str | None = None,
     ollama_model: str | None = None,
 ) -> FastAPI:
-    api = FastAPI(
-        title="BastionOS Core API",
-        version=__version__,
-        description="Unprivileged appliance control plane with 3-tier guardrails and local AI.",
-    )
     engine = BastionSimulator(
         catalog_dir=catalog_dir,
         db_path=db_path,
         mode=mode,
         snapshot_path=snapshot_path,
         agent_secret=agent_secret,
+    )
+
+    @asynccontextmanager
+    async def while_serving(_api: FastAPI) -> AsyncIterator[None]:
+        looking = asyncio.create_task(history.keep_looking(engine.record_sample))
+        yield
+        looking.cancel()
+        with suppress(asyncio.CancelledError):
+            await looking
+
+    api = FastAPI(
+        title="BastionOS Core API",
+        version=__version__,
+        description="Unprivileged appliance control plane with 3-tier guardrails and local AI.",
+        lifespan=while_serving,
     )
     # Innermost, so their refusals still go out signed and with the CORS and security headers.
     api.add_middleware(BodyLimit)
@@ -155,6 +168,17 @@ def create_app(
         audit = engine.audit.verify_persisted()
         text = metrics.render(state, agent, audit, now=datetime.now(UTC))
         return Response(text, headers={"Content-Type": metrics.CONTENT_TYPE})
+
+    @api.get(
+        "/api/metrics/history",
+        response_model=history.MetricsHistory,
+        response_model_exclude_none=True,
+    )
+    def get_history(
+        hours: int = Query(default=history.MAX_HOURS, ge=1, le=history.MAX_HOURS),
+    ) -> history.MetricsHistory:
+        """Percentages and when they were measured, and nothing else of the box."""
+        return engine.metrics_history(hours)
 
     @api.get("/api/state", response_model=ApplianceState)
     def get_state() -> ApplianceState:

@@ -105,6 +105,19 @@ class BastionStore:
             )
             """
         )
+        # A ring (`history.py`): a place is written over, so there are never more rows than places.
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS metric_samples (
+                place INTEGER PRIMARY KEY CHECK (place BETWEEN 0 AND 287),
+                taken_at INTEGER NOT NULL,
+                mode TEXT NOT NULL,
+                cpu_percent REAL,
+                ram_percent REAL,
+                disk_percent REAL
+            )
+            """
+        )
         self._conn.commit()
 
     @contextmanager
@@ -399,6 +412,30 @@ class BastionStore:
             result_message=r["result_message"],
         )
 
+    def save_sample(
+        self, place: int, taken_at: int, mode: str, values: tuple[float | None, ...]
+    ) -> None:
+        with self.transaction():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO metric_samples VALUES (?, ?, ?, ?, ?, ?)",
+                (place, taken_at, mode, *values),
+            )
+
+    def load_samples(self, mode: str, *, after: int, until: int) -> list[tuple[Any, ...]]:
+        """Of this mode only: simulated figures must never pass for those of a real box."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT taken_at, cpu_percent, ram_percent, disk_percent FROM metric_samples "
+                "WHERE typeof(taken_at) = 'integer' AND taken_at > ? AND taken_at <= ? "
+                "AND mode = ? ORDER BY taken_at",
+                (after, until, mode),
+            ).fetchall()
+        return [tuple(row) for row in rows]
+
+    def clear_samples(self) -> None:
+        with self.transaction():
+            self._conn.execute("DELETE FROM metric_samples")
+
     def clear_all(self) -> None:
         with self._lock:
             self._clear_all_unlocked()
@@ -407,4 +444,5 @@ class BastionStore:
         self._conn.execute("DELETE FROM kv_state")
         self._conn.execute("DELETE FROM audit_log")
         self._conn.execute("DELETE FROM action_queue")
+        self._conn.execute("DELETE FROM metric_samples")
         self._conn.commit()

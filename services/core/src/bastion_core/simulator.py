@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from bastion_core import __version__
+from bastion_core import __version__, history
 from bastion_core.alerts import evaluate
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
@@ -291,6 +291,7 @@ class BastionSimulator:
         self._heal_history: dict[str, list[datetime]] = {app_id: [] for app_id in self.manifests}
         self._pair_failures: list[datetime] = []
         self._agent_report = AgentReport()
+        self._last_period: int | None = None
         self._proposals: dict[str, ActionProposal] = self.store.load_proposals()
         self._init_defaults()
         self._load_persisted_state()
@@ -579,6 +580,7 @@ class BastionSimulator:
         if self.mode != "sandbox":
             raise GuardrailError("Sandbox reset is disabled in live mode")
         self.store.clear_all()
+        self._last_period = None
         self.audit = AuditLog(store=self.store)
         self._proposals = {}
         self._heal_history = {app_id: [] for app_id in self.manifests}
@@ -703,6 +705,34 @@ class BastionSimulator:
     def reading(self) -> tuple[ApplianceState, AgentReport]:
         """The state, with what the same snapshot says about the agent."""
         return self.get_state(), self._agent_report
+
+    @_one_at_a_time
+    def record_sample(self, now: datetime | None = None) -> None:
+        """Keep the first good reading of each five minutes."""
+        now = now or datetime.now(UTC)
+        if history.period(now) == self._last_period:
+            return
+        sample = history.take(*self.reading(), now=now)
+        if sample is None or history.period(sample.at) == self._last_period:
+            return
+        period = history.period(sample.at)
+        self.store.save_sample(
+            period % history.PLACES,
+            int(sample.at.timestamp()),
+            self.mode,
+            (sample.cpu_percent, sample.ram_percent, sample.disk_percent),
+        )
+        self._last_period = period
+
+    def metrics_history(self, hours: int) -> history.MetricsHistory:
+        now = datetime.now(UTC)
+        until = int(now.timestamp())
+        rows = self.store.load_samples(self.mode, after=until - hours * 3600, until=until)
+        return history.report(rows, hours=hours, now=now)
+
+    def _forget_samples(self) -> None:
+        self.store.clear_samples()
+        self._last_period = None
 
     def diagnostics(self) -> Diagnostics:
         state, agent = self.reading()
@@ -1224,6 +1254,7 @@ class BastionSimulator:
                 self.paired_devices.clear()
                 self._kits.clear()
                 self.backup = self._no_backups()
+                self._forget_samples()
                 self._persist_state()
             proposal.status = ActionStatus.APPROVED
             proposal.result_message = "Signed and queued for bastion-agent"
@@ -1341,6 +1372,7 @@ class BastionSimulator:
             self.paired_devices.clear()
             self._kits.clear()
             self.backup = self._no_backups()
+            self._forget_samples()
             for app in self.apps.values():
                 app.enabled = False
                 app.status = AppStatus.STOPPED
