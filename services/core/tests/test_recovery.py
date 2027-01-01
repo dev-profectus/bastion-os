@@ -391,7 +391,10 @@ def test_what_cannot_be_kept_whole_changes_nothing(
         paper = old.set_up()
     action = "." in step
     if action:
-        device = state(client)["paired_devices"][0]["device_id"]
+        other = engine._new_device("Outro", new.public)
+        engine.paired_devices.append(other)
+        engine._persist_state()
+        device = other.device_id
         params = {"device_id": device} if step == "device.revoke" else {}
         body = {"action": step, "params": params}
         proposal = client.post("/api/actions/propose", json=body).json()["id"]

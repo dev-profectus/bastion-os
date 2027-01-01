@@ -27,6 +27,7 @@ from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
 from bastion_core.crypto import (
     approval_signing_message,
+    devices_signing_message,
     logs_signing_message,
     pairing_key,
     pairing_proof,
@@ -51,6 +52,8 @@ from bastion_core.models import (
     BackupState,
     BackupTarget,
     DeviceSignature,
+    DevicesReport,
+    DeviceSummary,
     DiskHealth,
     HardwareSnapshot,
     Language,
@@ -166,6 +169,11 @@ def catalogued(action: str, params: dict[str, Any]) -> tuple[ActionTier, str, st
     if action == "backup.schedule":
         return (entry[0], *SCHEDULE_TITLES[params["enabled"] is True])
     return entry
+
+
+def short_fingerprint(device: PairedDevice) -> str:
+    """Long enough to tell two computers apart on the screen."""
+    return device.public_key_fingerprint[:12]
 
 
 # Green, so it runs without approval, yet it restarts a service just like app.restart: only the
@@ -751,13 +759,77 @@ class BastionSimulator:
         """
         if self.mode != "live":
             return AppLogs(service=service, status="sandbox")
-        with self._engine_lock:
-            keys = {d.public_key for d in self.paired_devices}
-        message = logs_signing_message(self.identity.public_key, service, nonce)
-        known = device_public_key in keys and re.fullmatch(r"[0-9a-f]{32}", nonce)
-        if not known or not verify_ed25519(device_public_key, message, signature):
-            raise SignatureError("Only a paired computer can read the logs")
+        self.require_reader(
+            logs_signing_message(self.identity.public_key, service, nonce),
+            nonce=nonce,
+            device_public_key=device_public_key,
+            signature=signature,
+            what="read the logs",
+        )
         return read_logs(self.logs_path, service)
+
+    def require_reader(
+        self,
+        message: bytes,
+        *,
+        nonce: str,
+        device_public_key: str | None,
+        signature: str | None,
+        what: str,
+    ) -> PairedDevice | None:
+        """The paired computer that signed a request to read, or None in the sandbox, which asks
+        for no signature. A refusal is not audited, or anyone could fill the audit log."""
+        if self.mode != "live" and signature is None:
+            return None
+        with self._engine_lock:
+            devices = list(self.paired_devices)
+        reader = next((d for d in devices if d.public_key == device_public_key), None)
+        good = reader and re.fullmatch(r"[0-9a-f]{32}", nonce)
+        if not good or not verify_ed25519(device_public_key, message, signature):
+            raise SignatureError(f"Only a paired computer can {what}")
+        return reader
+
+    def devices(
+        self, *, nonce: str, device_public_key: str | None, signature: str | None
+    ) -> DevicesReport:
+        reader = self.require_reader(
+            devices_signing_message(self.identity.public_key, nonce),
+            nonce=nonce,
+            device_public_key=device_public_key,
+            signature=signature,
+            what="list the paired computers",
+        )
+        with self._engine_lock:
+            return DevicesReport(
+                devices=[
+                    DeviceSummary(
+                        id=device.device_id,
+                        label=device.device_name,
+                        fingerprint=short_fingerprint(device),
+                        paired_at=device.paired_at,
+                        current=reader is not None and device.device_id == reader.device_id,
+                    )
+                    for device in self.paired_devices
+                ]
+            )
+
+    def _require_revocable(self, params: dict[str, Any], *, signer: str | None = None) -> None:
+        """Whoever revokes keeps the access, so there is always one computer that works.
+
+        `fingerprint` is what the owner compares with the list. The desktop sends it, and then it
+        is part of what is signed; a proposal made before it existed only has the id.
+        """
+        device = next(
+            (d for d in self.paired_devices if d.device_id == params.get("device_id")), None
+        )
+        if device is None or not set(params) <= {"device_id", "fingerprint"}:
+            raise GuardrailError("Paired device not found")
+        if params.get("fingerprint", short_fingerprint(device)) != short_fingerprint(device):
+            raise GuardrailError("The fingerprint is not that of the paired device")
+        if len(self.paired_devices) < 2:
+            raise GuardrailError("The only paired computer cannot be revoked")
+        if signer is not None and signer == device.public_key:
+            raise GuardrailError("A computer cannot revoke its own access")
 
     def _forget_samples(self) -> None:
         self.store.clear_samples()
@@ -1116,6 +1188,8 @@ class BastionSimulator:
         if problem:
             raise GuardrailError(problem)
         params = self._backup_params(action, params or {})
+        if action == "device.revoke":
+            self._require_revocable(params)
 
         tier, title_pt, title_en = catalogued(action, params)
         proposal = ActionProposal(
@@ -1207,6 +1281,9 @@ class BastionSimulator:
             raise GuardrailError(
                 "RED-tier actions require both OS biometric verification and double confirmation"
             )
+
+        if proposal.action == "device.revoke":  # again: the others may be gone by now
+            self._require_revocable(proposal.params, signer=device_public_key)
 
         with self._all_or_nothing():
             self._dispatch_or_execute(proposal, actor="human_approved")
@@ -1389,11 +1466,8 @@ class BastionSimulator:
                 raise GuardrailError("No backup snapshot available to restore")
             msg = f"Restored encrypted snapshot #{self.backup.snapshots_count}"
         elif action == "device.revoke":
-            dev_id = str(params.get("device_id", ""))
-            before = len(self.paired_devices)
+            dev_id = params["device_id"]
             self.paired_devices = [d for d in self.paired_devices if d.device_id != dev_id]
-            if len(self.paired_devices) == before:
-                raise GuardrailError(f"Paired device not found: {dev_id}")
             msg = f"Revoked device {dev_id}"
         elif action == "system.factory_reset":
             self.paired = False

@@ -55,6 +55,11 @@
     "nonce": "0123456789abcdef0123456789abcdef",
     "message": "logs.read:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:uptime-kuma:0123456789abcdef0123456789abcdef"
   },
+  "devices": {
+    "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "nonce": "0123456789abcdef0123456789abcdef",
+    "message": "devices.read:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:0123456789abcdef0123456789abcdef"
+  },
   "recovery": {
     "recovery_key": " bstn-test-only-abcd-2345-wxyz ",
     "request": {

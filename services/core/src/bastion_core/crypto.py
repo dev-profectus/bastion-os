@@ -123,6 +123,11 @@ def logs_signing_message(box_public_key: str, service: str, nonce: str) -> bytes
     return f"logs.read:{box_public_key}:{service}:{nonce}".encode()
 
 
+def devices_signing_message(box_public_key: str, nonce: str) -> bytes:
+    """`nonce` as in `logs_signing_message`, here and below."""
+    return f"devices.read:{box_public_key}:{nonce}".encode()
+
+
 def verify_ed25519(public_key_str: str | None, message: bytes, signature_hex: str | None) -> bool:
     if not public_key_str or not signature_hex:
         return False

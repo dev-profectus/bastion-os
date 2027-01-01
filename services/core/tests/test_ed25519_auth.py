@@ -67,13 +67,16 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
     assert r3.status_code == 200
     assert r3.json()["status"] == "approved"
 
-    # 4. RED device.revoke executes in live mode and actually removes device
+    # 4. RED device.revoke executes in live mode and actually removes the other device
+    engine = app.state.engine
+    other = engine._new_device("Outro", attacker_pub)
+    engine.paired_devices.append(other)
     rev = client.post(
         "/api/actions/propose",
-        json={"action": "device.revoke", "params": {"device_id": owner_dev_id}},
+        json={"action": "device.revoke", "params": {"device_id": other.device_id}},
     ).json()
     rev_sig = owner_priv.sign(
-        approval_signing_message(rev["id"], "device.revoke", {"device_id": owner_dev_id})
+        approval_signing_message(rev["id"], "device.revoke", {"device_id": other.device_id})
     ).hex()
     r4 = client.post(
         f"/api/actions/{rev['id']}/approve",
@@ -86,7 +89,8 @@ def test_live_mode_enforces_ed25519_signature_and_binds_params(tmp_path: Path) -
     )
     assert r4.status_code == 200
     assert r4.json()["status"] == "executed"
-    assert client.get("/api/state").json()["paired_devices"] == []
+    left = client.get("/api/state").json()["paired_devices"]
+    assert [device["device_id"] for device in left] == [owner_dev_id]
 
 
 def test_wizard_complete_cannot_repeat_and_sandbox_blocked_in_live(tmp_path: Path) -> None:

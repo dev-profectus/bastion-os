@@ -212,6 +212,20 @@ class PairedDevice(BaseModel):
     paired_at: datetime
 
 
+class DeviceSummary(BaseModel):
+    """What tells one paired computer from another, without its whole key."""
+
+    id: str
+    label: str
+    fingerprint: str
+    paired_at: datetime
+    current: bool  # the one that signed the request
+
+
+class DevicesReport(BaseModel):
+    devices: list[DeviceSummary]
+
+
 AlertSeverity = Literal["info", "warning", "critical"]
 AlertCode = Literal[
     "disk_full",

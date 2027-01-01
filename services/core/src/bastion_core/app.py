@@ -33,6 +33,7 @@ from bastion_core.models import (
     AuditVerification,
     BoxIdentityResponse,
     DeviceSignature,
+    DevicesReport,
     EmergencyKitRequest,
     FaultInjectionRequest,
     NewKit,
@@ -154,6 +155,7 @@ def create_app(
     recovering = [Depends(RequestLimiter(limit=5))]
     printing = [Depends(RequestLimiter())]
     searching = [Depends(RequestLimiter())]
+    listing = [Depends(RequestLimiter())]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -209,6 +211,22 @@ def create_app(
         try:
             return engine.app_logs(
                 cast(ServiceId, service),
+                nonce=request.headers.get(NONCE_HEADER, ""),
+                device_public_key=device_public_key,
+                signature=signature,
+            )
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.get("/api/devices", response_model=DevicesReport, dependencies=listing)
+    def get_devices(
+        request: Request,
+        device_public_key: str | None = Query(default=None, max_length=256),
+        signature: str | None = Query(default=None, max_length=256),
+    ) -> DevicesReport:
+        """The paired computers, for one of them."""
+        try:
+            return engine.devices(
                 nonce=request.headers.get(NONCE_HEADER, ""),
                 device_public_key=device_public_key,
                 signature=signature,
