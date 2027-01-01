@@ -578,6 +578,8 @@ class BastionSimulator:
         self.paired_devices = [
             PairedDevice.model_validate(d) for d in saved.get("paired_devices", [])
         ]
+        if len(self.paired_devices) == 1:
+            self._kits.made_before_names(self.paired_devices[0].device_id)
         for app_id, raw_app in saved.get("apps", {}).items():
             if app_id in self.apps:
                 self.apps[app_id] = AppRuntimeState.model_validate(raw_app)
@@ -1076,7 +1078,7 @@ class BastionSimulator:
             self.paired = True
 
             self._kits.clear()
-            recovery_key = self._kits.issue()
+            recovery_key = self._kits.issue(device.device_id)
             self._persist_state()
 
             self.audit.record(
@@ -1141,7 +1143,7 @@ class BastionSimulator:
             self._kits.use(kit, req.nonce)
             self.paired_devices = [device]
             self.paired = True
-            recovery_key = self._kits.issue()
+            recovery_key = self._kits.issue(device.device_id)
             self._persist_state()
             self.audit.record(
                 actor=device.device_name,
@@ -1198,7 +1200,7 @@ class BastionSimulator:
     def renew_kit(self, req: DeviceSignature) -> NewKit:
         signer = self._require_kit_step("renew", req)
         with self._all_or_nothing():
-            recovery_key = self._kits.issue()
+            recovery_key = self._kits.issue(signer.device_id if signer else None)
             self._record_kit(
                 "renew", signer, "Novo Kit de Emergencia criado.", "New Emergency Kit made."
             )
@@ -1665,6 +1667,8 @@ class BastionSimulator:
             dev_id = params["device_id"]
             self.paired_devices = [d for d in self.paired_devices if d.device_id != dev_id]
             msg = f"Revoked device {dev_id}"
+            if self._kits.forget(dev_id):
+                msg += " and its Emergency Kit"
         elif action == "system.factory_reset":
             self.paired = False
             self.wizard_completed = False

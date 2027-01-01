@@ -33,6 +33,8 @@ class Kit(BaseModel):
     proof_key: str
     # The owner said that the paper is in a safe place.
     saved: bool = False
+    # The device id of whoever made it, and so has seen it. None: made by 1.13.0 or older.
+    made_by: str | None = None
     # Of the claims it signed: a repeated one would be answered with another new key.
     nonces: list[str] = []
 
@@ -64,11 +66,25 @@ class Kits:
     def last(self) -> Kit | None:
         return self._kits[-1] if self._kits else None
 
-    def issue(self) -> str:
+    def issue(self, made_by: str | None) -> str:
         """A new key to print. Only Kits known to be on paper stay valid beside it."""
         key = new_recovery_key()
-        self._kits = [*(kit for kit in self._kits if kit.saved), Kit.of(key, self._box)]
+        new = Kit.of(key, self._box).model_copy(update={"made_by": made_by})
+        self._kits = [*(kit for kit in self._kits if kit.saved), new]
         return key
+
+    def made_before_names(self, device_id: str) -> None:
+        """A box of 1.13.0 had one computer, so that one made whatever does not say who did."""
+        self._kits = [
+            kit.model_copy(update={"made_by": kit.made_by or device_id}) for kit in self._kits
+        ]
+
+    def forget(self, device_id: str) -> bool:
+        """A computer that lost the access does not come back with a Kit of its own."""
+        kept = [kit for kit in self._kits if kit.made_by not in {None, device_id}]
+        gone = len(kept) < len(self._kits)
+        self._kits = kept
+        return gone
 
     def save(self) -> None:
         """The last Kit is on paper: the others stop working."""
