@@ -501,6 +501,38 @@ Com um segundo computador na mesma rede, ou uma VM com a app:
 - [ ] No segundo, cria um Kit de Emergência novo e guarda-o. Depois do passo seguinte, recuperar a caixa com esse Kit tem de ser recusado, e a app do primeiro pede um Kit novo.
 - [ ] No primeiro, **Revogar** o segundo. A app dele avisa que já não controla a caixa, e o que tentar aprovar é recusado.
 
+### Depois da `v1.14.0`
+
+Só com o código que ainda não saiu numa versão. Corre primeiro o provisioner.
+
+**Temperatura.** Na caixa:
+
+```bash
+paste <(cat /sys/class/thermal/thermal_zone*/type) <(cat /sys/class/thermal/thermal_zone*/temp)
+api metrics | grep cpu_temp
+```
+
+- [ ] O valor é o do sensor do processador (`x86_pkg_temp` num N100) a dividir por mil, com um ou dois graus de diferença. A app mostra o mesmo em **Temp. CPU**.
+- [ ] Numa VM sem sensor, a app mostra «—» e o segundo comando não diz nada.
+- [ ] Se a caixa aquecer a sério, acima de 80 °C há um aviso **Atenção** e acima de 90 °C um **Grave**. Não a tapes para o provocar.
+
+**Cópias que ficam.** Usa o disco de teste, já com uma cópia feita:
+
+- [ ] Em **Alterar quantas ficam**, 2 diárias ou 13 semanais não se conseguem pedir.
+- [ ] Pede 30, 12 e 12. O cartão é vermelho, tem os três números no título e diz que as cópias mais antigas são apagadas de vez. Depois de aprovares, a app passa a mostrar os números novos em poucos segundos.
+
+```bash
+sudo cat /etc/bastion/backup-policy.conf
+sudo stat -c '%a %U' /etc/bastion/backup-policy.conf
+echo estragado | sudo tee /etc/bastion/backup-policy.conf
+```
+
+- [ ] O ficheiro tinha os três números e era `600 root`.
+- [ ] Com ele estragado, a app diz que não consegue ler quantas cópias deve guardar. **Fazer Cópia Agora** faz a cópia, acaba com erro e não apaga nenhuma das anteriores.
+- [ ] Ao pedires os números outra vez e aprovares, o aviso desaparece e a cópia seguinte acaba bem.
+
+Antes de voltares à `v1.14.0`, lembra-te de que o script dela guarda sempre 7, 4 e 6: a cópia seguinte apaga as que passarem disso.
+
 ## 17. Reposição de fábrica
 
 **Só numa VM com snapshot**, e com o Syncthing instalado e as cópias automáticas ligadas. Tira o acesso aos computadores emparelhados. Na app, pede ao assistente «reposição de fábrica» e aprova. Na caixa:

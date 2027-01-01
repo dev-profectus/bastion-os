@@ -541,9 +541,14 @@ because it is what most owners need and few of them use SSH. What was weighed:
   `{"enabled": false}`, and the audit log keeps it. The assistant can propose it, not approve it. The agent only accepts those two values, and
   only turns that one timer on or off: the name of the unit is not a parameter.
 - **It can write, and it removes old backups.** That is why it is narrower than it could be: the place comes from the setup or from a
-  signed `backup.change_target`, there are only two, and the retention is written in the script. Nothing that the network says reaches it.
+  signed `backup.change_target`, there are only two, and how many old backups stay comes from a signed `backup.policy`. Nothing else that the network says reaches it.
 - `bastion-backup.service` has the same limits as that of the weekly check. It queues nothing before the setup ends, without a place, or
   while another backup waits or runs.
+- **How many old backups stay is a red action.** A smaller number removes backups, and they do not come back. The core and the agent each check
+  that there are exactly three whole numbers, within limits. The agent writes them to `/etc/bastion/backup-policy.conf`, which the core cannot
+  write. The script compares that file with the only form it may have, and never runs it: no other text reaches `restic`. Without the file
+  it keeps 7, 4 and 6. With one that is damaged, a link or of another user it removes nothing and the backup counts as failed.
+- The numbers stay after a factory reset, as the backups do. The app shows them to the next owner.
 - **A factory reset turns it off:** the next owner did not allow it.
 - What the app shows is what systemd says on the box, not what was asked for.
 - **The drive is mounted by its name,** with `nosuid`, `nodev`, `noexec` and `nosymfollow`. Somebody who can plug a drive into the box can give it that
@@ -673,6 +678,7 @@ guarded in three ways:
 - When the agent stops, the metrics keep its last figures, `bastion_service_up` too. A monitor has to look at `bastion_snapshot_age_seconds` or
   `bastion_alerts`.
 - A service that is stopped by hand, with SSH, is an alert until it runs again: the box cannot tell why it stopped.
+- The temperature is that of the sensor that Linux names as one of the processor. A box where it has another name shows none.
 - The room for a backup is checked before it starts, not while it runs. On the disk of the box, much new data at once can still fill it.
 - Whoever has root on the box, or steals it with the drive connected, has the backups too.
 - A backup that is not whole, because of one app or of files that could not be read, is still the newest one, and a restore uses it. The
@@ -680,7 +686,8 @@ guarded in three ways:
 - The agent does one thing at a time. While it makes a backup, for up to 6 hours, or checks them, for up to 55 minutes, other approved
   actions wait and the figures of the box are not refreshed.
 - A compromised core can read the lines of the apps as they were written, before the secrets are taken out.
-- The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
+- The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue. That includes
+  keeping fewer backups, but never less than 3 daily, 1 weekly and 1 monthly. Whoever controls a paired computer can do the same.
 - The limits per minute are kept in memory and count addresses. They restart with the service.
 
 ## After updating an installed box

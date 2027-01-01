@@ -4,6 +4,18 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+Update the box before the desktop app, and run the provisioner again: it brings the backup script that goes by the new numbers. Until then the agent refuses them, and the app does not show them. Apps and boxes of 1.14.0 work with the new ones.
+
+**Before going back to 1.14.0:** its backup script always keeps 7 daily, 4 weekly and 6 monthly backups. If you chose to keep more, its next backup removes the others for good.
+
+### Added
+- **The temperature of the processor,** on the first page of the app, as `bastion_cpu_temp_celsius` in `GET /api/metrics`, and as the alert `temp_high`: a warning above 80 °C, critical above 90 °C. A box without such a sensor, such as most virtual machines, shows "—" and has neither the figure nor the alert.
+- **How many old backups stay:** 3 to 30 daily, 1 to 12 weekly and 1 to 12 monthly, from the backups card. `backup.policy` is a red action: a paired computer signs the three numbers, and the audit log keeps them. Without a choice it is as before: 7, 4 and 6. Fewer of them means that old backups are removed for good after the next one.
+
+### Changed
+- The temperature in the diagnostics comes from a sensor of the processor, and is unknown without one. Before, it was that of the first sensor of the box, whatever it measured.
+- If the file with those numbers is damaged, no old backup is removed, the backup is reported as failed although it was made, and the app asks for the numbers again.
+
 ## [1.14.0] - 2027-01-01
 
 Update the box before the desktop app, and run the provisioner again. A new app works with a box of 1.13.0 and says that it does not list its computers; an app of 1.13.0 works with a new box, but cannot add a computer. To go back to 1.13.0 nothing has to be undone: the computers that were added stay.
