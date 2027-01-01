@@ -160,6 +160,11 @@ fn devices_message(box_public_key: &str, nonce: &str) -> Result<String, String> 
     Ok(format!("devices.read:{}:{}", box_public_key, nonce))
 }
 
+fn invite_message(box_public_key: &str, nonce: &str) -> Result<String, String> {
+    check_nonce(nonce)?;
+    Ok(format!("devices.invite:{}:{}", box_public_key, nonce))
+}
+
 fn audit_export_message(box_public_key: &str, format: &str, nonce: &str) -> Result<String, String> {
     check_nonce(nonce)?;
     if !AUDIT_FORMATS.contains(&format) {
@@ -171,6 +176,11 @@ fn audit_export_message(box_public_key: &str, format: &str, nonce: &str) -> Resu
 #[tauri::command]
 fn sign_devices(box_public_key: String, nonce: String) -> Result<SignedApproval, String> {
     sign(&devices_message(&box_public_key, &nonce)?)
+}
+
+#[tauri::command]
+fn sign_invite(box_public_key: String, nonce: String) -> Result<SignedApproval, String> {
+    sign(&invite_message(&box_public_key, &nonce)?)
 }
 
 #[tauri::command]
@@ -462,6 +472,7 @@ pub fn run() {
             sign_kit,
             sign_logs,
             sign_devices,
+            sign_invite,
             sign_audit_export,
             load_box_keys,
             keep_box_key,
@@ -521,6 +532,12 @@ mod tests {
             devices_message(&logs_box, &text(&devices["nonce"])).unwrap(),
             text(&devices["message"])
         );
+        let invite = &vectors["invite"];
+        assert_eq!(
+            invite_message(&logs_box, &text(&invite["nonce"])).unwrap(),
+            text(&invite["message"])
+        );
+        assert!(invite_message(&logs_box, "a:b").is_err());
         let export = &vectors["audit_export"];
         let nonce = text(&export["nonce"]);
         assert_eq!(

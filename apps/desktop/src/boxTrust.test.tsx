@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
 import vectors from "./protocol-vectors.json";
-import { answerIsFrom, isThisComputer, pairingKey, pairingProof, recoveryClaim } from "./trust";
+import { answerIsFrom, isThisComputer, joinProof, pairingKey, paramsDigest, pairingProof, recoveryClaim } from "./trust";
 
 const CODE = "BSTN-TEST-CODE";
 const PAPER = "BSTN-TEST-ONLY-ABCD-2345-WXYZ";
@@ -681,4 +681,17 @@ test.each([
   ["not an address", false],
 ])("%s is this computer: %s", (url, expected) => {
   expect(isThisComputer(url)).toBe(expected);
+});
+
+test("the code of an invitation is proved with the same words as the box", () => {
+  const { stretched, request, client_proof, box_proof } = vectors.join;
+  const key = hexToBytes(stretched);
+  expect(joinProof(key, "client", request)).toBe(client_proof);
+  expect(joinProof(key, "box", request)).toBe(box_proof);
+});
+
+test("parameters with accents are signed as the box reads them", () => {
+  const { params, sha256: expected } = vectors.params;
+  expect(paramsDigest(params)).toBe(expected);
+  expect(paramsDigest(Object.fromEntries(Object.entries(params).reverse()))).toBe(expected);
 });

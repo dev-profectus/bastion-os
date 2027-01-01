@@ -82,6 +82,14 @@
     "client_proof": "c9146d16920d3551c71c30cf35d9ef51472da8f25e5478ab8757ed5d89152cf7",
     "box_proof": "cad411183186043ebde07111021286532614f72abdf0913f54d89bc818a1aea3"
   },
+  "params": {
+    "params": {
+      "device_name": "Port\u00e1til da Z\u00e9 \ud83c\udfe0 \"1\"\u007f",
+      "fingerprint": "ABCDEF012345",
+      "n": 5
+    },
+    "sha256": "9d4e155ee8a0a86b93be96aebd646ecdaa76756363e364956f12646fe888f666"
+  },
   "recovery": {
     "recovery_key": " bstn-test-only-abcd-2345-wxyz ",
     "request": {

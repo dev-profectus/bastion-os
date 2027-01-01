@@ -182,6 +182,9 @@ export const copy: Record<Language, Record<string, string>> = {
     exportJson: "Guardar Completo (JSON)",
     exportDownloaded: "Registo de auditoria descarregado.",
     exportFailed: "Não foi possível guardar o registo. Espera um minuto e tenta de novo.",
+    noInvites: "Esta caixa ainda não aceita mais computadores: atualiza-a primeiro.",
+    joinRefused:
+      "A caixa recusou: o código está errado, já foi usado, passaram os 10 minutos, este computador já tem acesso, ou houve demasiadas tentativas (espera 1 minuto). Cria outro código no computador emparelhado.",
     notPaired: "A caixa só responde a isto a um computador emparelhado com ela.",
     devicesTitle: "Computadores Emparelhados",
     devicesDesc:
@@ -426,6 +429,9 @@ export const copy: Record<Language, Record<string, string>> = {
     exportJson: "Save It All (JSON)",
     exportDownloaded: "Audit log downloaded.",
     exportFailed: "The log could not be saved. Wait a minute and try again.",
+    noInvites: "This box does not take more computers yet: update it first.",
+    joinRefused:
+      "The box refused: the code is wrong, it was already used, the 10 minutes are over, this computer already has access, or there were too many attempts (wait 1 minute). Make another code on the paired computer.",
     notPaired: "The box only answers this to a computer that is paired with it.",
     devicesTitle: "Paired Computers",
     devicesDesc:

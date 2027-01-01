@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -63,3 +66,9 @@ def test_signature_does_not_transfer_to_different_params() -> None:
     sig = priv.sign(approval_signing_message("p-1", "device.revoke", {"id": 7})).hex()
     assert _verify(pub, sig, {"id": 8}) is False
     assert _verify(pub, sig, None) is False
+
+
+def test_the_desktop_reads_parameters_with_accents_the_same_way() -> None:
+    vectors = Path(__file__).resolve().parents[3] / "apps/desktop/src/protocol-vectors.json"
+    said = json.loads(vectors.read_text(encoding="utf-8"))["params"]
+    assert approval_signing_message("p", "a", said["params"]).decode().endswith(said["sha256"])

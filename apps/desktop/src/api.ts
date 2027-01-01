@@ -16,6 +16,8 @@ import {
   answerIsFrom,
   isThisComputer,
   newNonce,
+  joinProof,
+  paramsDigest,
   pairingKey,
   pairingProof,
   recoveryClaim,
@@ -49,6 +51,8 @@ export class BoxError extends Error {
       | "logsRefused"
       | "noDevices"
       | "notPaired"
+      | "noInvites"
+      | "joinRefused"
   ) {
     super(code);
   }
@@ -235,11 +239,12 @@ async function prove<T extends { box_proof: string }>(
   key: string,
   body: object,
   boxProof: string,
-  refusal: "refused" | "kitRefused"
+  refusal: "refused" | "kitRefused" | "joinRefused"
 ): Promise<T> {
   const init = { method: "POST", body: JSON.stringify(body) };
   const answer = await send(path, init, { base, boxKey: key });
   if (!answer.ok) {
+    if (refusal === "joinRefused" && answer.status === 404) throw new BoxError("noInvites");
     // The words of a box that proved nothing are not shown.
     if (refusal === "refused" && (boxKey || isThisComputer(base))) throw new Error(reasonIn(answer));
     throw new BoxError(refusal);
@@ -268,6 +273,21 @@ async function pairBox(
   return await prove<PairedBox>(box, "/api/wizard/pair", key, body, boxProof, "refused");
 }
 
+/** Ask the box in use for access, with the code of a paired computer. That one still decides. */
+async function joinBox(
+  code: string,
+  mine: { device_name: string; device_public_key: string }
+): Promise<void> {
+  const box = current;
+  const key = box.boxKey ?? (await identify(box.base));
+  const request = { ...mine, nonce: newNonce() };
+  const secret = await pairingKey(code, key);
+  const about = { ...request, box_public_key: key };
+  const body = { ...request, proof: joinProof(secret, "client", about) };
+  const boxProof = joinProof(secret, "box", about);
+  await prove(box, "/api/devices/join", key, body, boxProof, "joinRefused");
+}
+
 /** Take over the box in use with the key on paper, which is not sent either. */
 async function recoverBox(
   recoveryKey: string,
@@ -287,6 +307,15 @@ async function recoverBox(
     "kitRefused"
   );
 }
+
+export interface Invitation {
+  code: string;
+  seconds: number;
+}
+
+const INVITE_CODE = /^ADD-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+/** Whether this was written from the screen of another computer, and not from the box. */
+export const isInviteCode = (code: string) => /^\s*ADD-/i.test(code);
 
 /** Shown once, to be printed. */
 export interface NewKit {
@@ -335,6 +364,7 @@ export const api = {
   getAiStatus: () => req<OllamaStatus>("/api/ai/status"),
   pairBox,
   recoverBox,
+  joinBox,
   /** A new Kit. The one before opens the box until this one is confirmed. */
   renewKit: async () => {
     const { recovery_kit } = await req<ApplianceState>("/api/state");
@@ -416,6 +446,18 @@ export const api = {
       [d?.id, d?.label, d?.fingerprint, d?.paired_at].every((text) => typeof text === "string");
     return (devices as DeviceSummary[]).filter(named).slice(0, 100);
   },
+  /** A code for one more computer. Shown here, and typed there. */
+  invite: async (): Promise<Invitation> => {
+    const nonce = newNonce();
+    const body = JSON.stringify(await sign("sign_invite", { nonce }));
+    const answer = await send("/api/devices/invite", { method: "POST", body, nonce });
+    if (answer.status === 404) throw new BoxError("noInvites"); // a box up to 1.13
+    if (answer.status === 403) throw new BoxError("notPaired");
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    const said = answer.json() as Invitation;
+    if (!INVITE_CODE.test(said.code) || !(said.seconds > 0)) throw new Error("Not an invitation");
+    return said;
+  },
   /** The whole audit log, as the box wrote it. A box up to 1.13 does not ask who wants it. */
   exportAudit: async (format: AuditFormat): Promise<Uint8Array<ArrayBuffer>> => {
     const answer = await sendSigned("/api/audit/export", "sign_audit_export", { format });
@@ -437,23 +479,7 @@ export const api = {
   ) => {
     let authFields: DeviceSignature = {};
     if (inTauri()) {
-      const sortObj = (v: unknown): unknown => {
-        if (Array.isArray(v)) return v.map(sortObj);
-        if (v && typeof v === "object") {
-          return Object.keys(v as Record<string, unknown>)
-            .sort()
-            .reduce<Record<string, unknown>>((acc, k) => {
-              acc[k] = sortObj((v as Record<string, unknown>)[k]);
-              return acc;
-            }, {});
-        }
-        return v;
-      };
-      const canonical = JSON.stringify(sortObj(params || {}));
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
-      const paramsSha256 = Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
+      const paramsSha256 = paramsDigest(params || {});
       authFields = await sign("sign_approval", { proposalId: id, action, paramsSha256 });
     }
     return req<ActionProposal>(`/api/actions/${id}/approve`, {

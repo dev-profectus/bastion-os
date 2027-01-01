@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { api, connect, loadBoxKeys } from "../src/api";
+import { fingerprintOf } from "../src/trust";
 
 const python = process.env.BASTION_E2E;
 const CODE = "BSTN-4829-K7Q2";
@@ -34,6 +35,8 @@ class Computer {
           ? `approve:${a.boxPublicKey}:${a.proposalId}:${a.action}:${a.paramsSha256}`
           : command === "sign_logs"
             ? `logs.read:${a.boxPublicKey}:${a.service}:${a.nonce}`
+            : command === "sign_invite"
+            ? `devices.invite:${a.boxPublicKey}:${a.nonce}`
             : command === "sign_devices"
               ? `devices.read:${a.boxPublicKey}:${a.nonce}`
               : command === "sign_audit_export"
@@ -44,6 +47,7 @@ class Computer {
   }
 }
 const first = new Computer("PC");
+const guest = new Computer("Portátil");
 const second = new Computer("PC novo");
 const { device_name, device_public_key } = first;
 const owner = { device_name, device_public_key, box_name: "Bastion Casa", language: "pt" as const };
@@ -174,11 +178,56 @@ describe.skipIf(!python)("a real box", () => {
     expect(kept).toHaveLength(1);
   });
 
-  test("the Kit typed in front of someone in the middle is worthless to them", async () => {
+  test("a second computer gets in with a code and the approval of the first", async () => {
     leadsTo = ports.box;
     expect(await connect(BOX)).toBe("trusted");
     const choices = { enable_apps: [], backup_target: "usb" as const, emergency_kit_printed: true };
     expect((await api.completeWizard(deviceId, choices)).recovery_kit_saved).toBe(true);
+    const { code } = await api.invite();
+    const before = await seenInTheMiddle();
+
+    me = guest;
+    leadsTo = ports.middle;
+    expect(await connect(BOX)).toBe("unknown");
+    await expect(api.joinBox(code, guest)).rejects.toThrow("joinRefused");
+    const [asked, ...more] = (await seenInTheMiddle()).slice(before.length);
+    expect(more).toEqual([]);
+    expect(asked).toMatch(/^POST \/api\/devices\/join .*does not work/);
+    expect(asked).not.toContain(code);
+    expect(guest.boxes).toEqual([]);
+
+    leadsTo = ports.box;
+    expect(await connect(BOX)).toBe("unknown");
+    await api.joinBox(code, guest);
+    expect(guest.boxes).toEqual(first.boxes);
+    await expect(api.getDevices()).rejects.toThrow("notPaired");
+    await expect(api.invite()).rejects.toThrow("notPaired");
+    const [card] = (await api.getState()).pending_actions;
+    expect(card.params).toEqual({
+      device_name: guest.device_name,
+      fingerprint: fingerprintOf(guest.device_public_key),
+      public_key: guest.device_public_key,
+    });
+    const approve = () => api.approveAction(card.id, card.action, card.params, true, true);
+    await expect(approve()).rejects.toThrow(/signature/);
+    me = first;
+    expect((await approve()).status).toBe("executed");
+    me = guest;
+    const [, mine] = await api.getDevices();
+    expect(mine).toMatchObject({ label: guest.device_name, current: true });
+
+    me = first;
+    const gone = { device_id: mine.id, fingerprint: mine.fingerprint };
+    const revoke = await api.proposeAction("device.revoke", gone);
+    await api.approveAction(revoke.id, revoke.action, gone, true, true);
+    me = guest;
+    await expect(api.getDevices()).rejects.toThrow("notPaired");
+    me = first;
+  });
+
+  test("the Kit typed in front of someone in the middle is worthless to them", async () => {
+    leadsTo = ports.box;
+    expect(await connect(BOX)).toBe("trusted");
     const before = await seenInTheMiddle();
 
     me = second;

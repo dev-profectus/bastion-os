@@ -50,6 +50,39 @@ export function pairingProof(key: Uint8Array, role: "client" | "box", r: Pairing
   return bytesToHex(hmac(sha256, key, utf8ToBytes(lines.join("\n"))));
 }
 
+const sorted = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(sorted)
+    : v && typeof v === "object"
+      ? Object.fromEntries(Object.keys(v).sort().map((key) => [key, sorted((v as never)[key])]))
+      : v;
+
+/** What an approval signs about the parameters: the box writes accents and the like as \uXXXX. */
+export const paramsDigest = (params: Record<string, unknown>) =>
+  digest(
+    JSON.stringify(sorted(params)).replace(
+      /[\u007f-\uffff]/g,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`
+    )
+  );
+
+export interface JoinRequest {
+  box_public_key: string;
+  nonce: string;
+  device_public_key: string;
+  device_name: string;
+}
+
+/** As `pairingProof`, for the code that a paired computer shows to let another one ask. */
+export function joinProof(key: Uint8Array, role: "client" | "box", r: JoinRequest): string {
+  const freeText = [r.device_public_key, r.device_name].map(digest);
+  const lines = ["bastion-join-v1", role, r.box_public_key, r.nonce, ...freeText];
+  return bytesToHex(hmac(sha256, key, utf8ToBytes(lines.join("\n"))));
+}
+
+/** What the owner compares on two screens. Each computer works it out from the key it has. */
+export const fingerprintOf = (publicKey: string) => digest(publicKey).slice(0, 12).toUpperCase();
+
 export interface RecoveryRequest {
   box_public_key: string;
   nonce: string;
