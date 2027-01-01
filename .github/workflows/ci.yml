@@ -192,7 +192,9 @@ jobs:
 
           [*_, sample] = box.get("/api/metrics/history").raise_for_status().json()["samples"]
           print(sample)
-          assert all(0 <= sample[name] <= 100 for name in ("cpu_percent", "ram_percent", "disk_percent"))
+          # The first reading of an agent cannot tell how busy the processor is yet.
+          assert {"at", "ram_percent", "disk_percent"} <= set(sample) <= {"at", "cpu_percent", "ram_percent", "disk_percent"}
+          assert all(0 <= value <= 100 for name, value in sample.items() if name != "at")
 
           key, public = new_key()
           pair(box, public, code=os.environ["CODE"]).raise_for_status()
