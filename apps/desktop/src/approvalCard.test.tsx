@@ -136,6 +136,14 @@ test.each([
   expect(screen.getByText(title)).toBeTruthy();
 });
 
+test("the card says how many old backups stay, and that the others are removed for good", async () => {
+  const params = { keep_daily: 3, keep_weekly: 1, keep_monthly: 1 };
+  await show(proposal({ action: "backup.policy", tier: "yellow", params, title_pt: "Guardar 30" }));
+  expect(screen.getByText("Guardar 3 cópias diárias, 1 semanais e 1 mensais")).toBeTruthy();
+  expect(screen.getByText(/apagadas de vez/)).toBeTruthy();
+  expect(screen.getByText("RED · CRITICO")).toBeTruthy();
+});
+
 test("a red approval carries both confirmations even if the box called it yellow", async () => {
   const fetchMock = await show(proposal({ action: "backup.restore" }));
 

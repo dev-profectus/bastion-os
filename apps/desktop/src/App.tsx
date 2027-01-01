@@ -40,6 +40,7 @@ import { AlertsPanel, appNames, isPressing } from "./AlertsPanel";
 import { AuditCheck } from "./AuditCheck";
 import { fullestDisk } from "./disk";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
+import { BackupRetention } from "./BackupRetention";
 import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
 import { AuditExport } from "./AuditExport";
 import { Devices } from "./Devices";
@@ -904,6 +905,9 @@ export default function App() {
                           ? `${p.action} · ${JSON.stringify(p.params)}`
                           : p.action}
                       </code>
+                      {p.action === "backup.policy" && (
+                        <p className="mt-2 text-xs text-rose-200">{t.keepFewer}</p>
+                      )}
                       {p.action === "device.add" && (
                         <p className="mt-2 text-xs text-rose-200">
                           {t.addCheck}{" "}
@@ -1205,7 +1209,7 @@ export default function App() {
                       ? `${(ramUsed / 1024).toFixed(1)} / ${(ramTotal / 1024).toFixed(0)} GB (${ramPct}%)`
                       : "—"}
                   </span>
-                  <span className="ml-auto text-xs font-normal text-slate-400" data-testid="cpu-temp">
+                  <span className="ml-auto whitespace-nowrap text-xs font-normal text-slate-400" data-testid="cpu-temp">
                     {t.cpuTemp}: {tempKnown ? `${Math.round(degrees)} °C` : "—"}
                   </span>
                 </div>
@@ -1275,6 +1279,13 @@ export default function App() {
                 </div>
                 {!waiting && (
                   <BackupPlan
+                    t={t}
+                    backup={state.backup}
+                    onPropose={(action, params) => void propose(action, params)}
+                  />
+                )}
+                {!waiting && (
+                  <BackupRetention
                     t={t}
                     backup={state.backup}
                     onPropose={(action, params) => void propose(action, params)}

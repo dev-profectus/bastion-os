@@ -138,7 +138,7 @@ test.each([
   current = { ...liveState, hardware: { ...liveState.hardware, cpu_temp_c: said as number } };
   stubApi();
   render(<App />);
-  expect((await screen.findByTestId("cpu-temp")).textContent).toBe(`Temperatura do processador: ${text}`);
+  expect((await screen.findByTestId("cpu-temp")).textContent).toBe(`Temp. CPU: ${text}`);
 });
 
 test("an old temperature is not shown while the box waits for a report", async () => {
