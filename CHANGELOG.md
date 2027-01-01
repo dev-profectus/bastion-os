@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.12.0] - 2027-01-01
+
 Update the box before the desktop app, and run the provisioner again: the backup script changed. To go back to 1.11.0, remove Syncthing in the app first: that version does not know it.
 
 ### Added

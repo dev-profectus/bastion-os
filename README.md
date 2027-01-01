@@ -182,6 +182,7 @@ To update an installed appliance, follow the steps at the end of [`SECURITY_AUDI
 - [x] **`v1.10.0`** — A password vault (Vaultwarden) in the certified catalogue, and `backup.verify`, which reads the backups back with `restic check` after a signed approval.
 - [x] **`v1.10.1`** — Security release: no root writes through links swapped by an app, changes of the box kept whole or not at all, idle connections closed, and approvals that name the box (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B14–B23).
 - [x] **`v1.11.0`** — Backups every night, turned on by the owner with a signature, a USB drive that the box mounts by itself, failures that show in the app, a service monitor (Uptime Kuma) and diagnostics to share (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B24–B32).
+- [x] **`v1.12.0`** — Folder sync (Syncthing), what is wrong with the box in one place (`GET /api/alerts` and a panel in the app), more figures in `GET /api/metrics`, and the processor measured (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B33–B41).
 
 ## License
 
