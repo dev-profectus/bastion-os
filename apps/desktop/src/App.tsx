@@ -217,7 +217,7 @@ export default function App() {
     logsOf,
   ]);
   const [steadyCards, setSteadyCards] = useState("");
-  const steady = steadyCards === cards;
+  const steady = steadyCards === cards && !logsOf;
   useEffect(() => {
     setSteadyCards(""); // also when something was there for less than that, and is gone again
     const timer = setTimeout(() => setSteadyCards(cards), STEADY_MS);
@@ -714,7 +714,7 @@ export default function App() {
         />
       )}
       {/* Sidebar */}
-      <aside className="w-60 bg-slate-900/70 border-r border-slate-800/80 p-5 flex flex-col justify-between">
+      <aside inert={Boolean(logsOf)} className="w-60 bg-slate-900/70 border-r border-slate-800/80 p-5 flex flex-col justify-between">
         <div>
           <div className="flex items-center gap-3 mb-8">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
@@ -778,7 +778,7 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-7 overflow-y-auto space-y-6">
+      <main inert={Boolean(logsOf)} className="flex-1 p-7 overflow-y-auto space-y-6">
         {toast && (
           <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm text-emerald-200">
             {toast}

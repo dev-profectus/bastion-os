@@ -84,6 +84,30 @@ test("the keyboard stays in it, and Escape closes it", async () => {
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+test("the keyboard does not leave it when the focus is lost or the lines are asked again", async () => {
+  const { dialog, onClose, fetch } = await open(logs());
+  // A click beside it takes the focus to the page.
+  (document.activeElement as HTMLElement).blur();
+  fireEvent.keyDown(document.body, { key: "Tab" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+
+  fetch.mockImplementation(() => new Promise(() => undefined));
+  const refresh = within(dialog).getByRole("button", { name: t.logsRefresh }) as HTMLButtonElement;
+  refresh.focus();
+  fireEvent.click(refresh);
+  await act(async () => {});
+  // A button that is turned off loses the focus. This one does nothing until the answer comes.
+  expect(refresh.disabled).toBe(false);
+  expect(refresh.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(refresh);
+  await act(async () => {});
+  expect(fetch).toHaveBeenCalledTimes(2);
+
+  (document.activeElement as HTMLElement).blur();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 const app = (id: string) => ({
   id, enabled: true, status: "running", version: "1", ram_mb: 0, auto_heal_attempts: 0,
   needs_attention: false, extra: {},
@@ -147,6 +171,19 @@ test("each card opens its own, and the focus goes back to its button", async () 
 test("an app that the box does not know has no logs to open", async () => {
   await showApp(["nextcloud", "adguard"]);
   expect(screen.getAllByRole("button", { name: /^Ver registos: / })).toHaveLength(2);
+});
+
+test("nothing behind it can be approved while it is open", async () => {
+  await showApp(["nextcloud", "adguard"], [proposal]);
+  const confirm = screen.getByRole("button", { name: t.confirm1Click }) as HTMLButtonElement;
+  await waitFor(() => expect(confirm.disabled).toBe(false), { timeout: 3000 });
+  fireEvent.click(screen.getByRole("button", { name: `Ver registos: ${t.filesTitle}` }));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1500)));
+  expect(confirm.disabled).toBe(true);
+  for (const part of document.querySelectorAll("aside, main"))
+    expect(part.hasAttribute("inert")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: t.logsClose }));
+  expect(document.querySelector("[inert]")).toBeNull();
 });
 
 test("a second click on its way out does not approve the card that was under it", async () => {

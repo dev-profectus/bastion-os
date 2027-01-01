@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, XCircle } from "lucide-react";
 import { api, BoxError, getConnection } from "./api";
 import type { copy } from "./i18n";
@@ -84,15 +84,20 @@ export function LogsDialog({
     if (end.current) end.current.scrollTop = end.current.scrollHeight;
   }, [logs]);
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") onClose();
-    if (event.key !== "Tab" || !box.current) return;
-    const stops = [...box.current.querySelectorAll<HTMLElement>("button:not(:disabled), pre")];
-    const at = stops.indexOf(document.activeElement as HTMLElement);
-    event.preventDefault();
-    const next = event.shiftKey ? (at > 0 ? at : stops.length) - 1 : (at + 1) % stops.length;
-    stops[next]?.focus();
-  };
+  // Of the whole page: a click beside the dialog takes the focus out of it.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key !== "Tab" || !box.current) return;
+      const stops = [...box.current.querySelectorAll<HTMLElement>("button, pre")];
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      event.preventDefault();
+      const next = event.shiftKey ? (at > 0 ? at : stops.length) - 1 : (at + 1) % stops.length;
+      stops[next]?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const lines = logs?.status === "ok" ? logs.lines : [];
   const when = logs?.collected_at
@@ -109,7 +114,6 @@ export function LogsDialog({
         aria-modal="true"
         aria-label={`${t.logsTitle}: ${name}`}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
         className="w-full max-w-4xl max-h-full flex flex-col gap-3 p-5 rounded-2xl bg-slate-900 border border-slate-700 outline-none"
       >
         <div className="flex items-center justify-between gap-4">
@@ -121,9 +125,10 @@ export function LogsDialog({
           </div>
           <div className="flex gap-2 shrink-0">
             <button
-              onClick={() => void load()}
-              disabled={busy}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs flex items-center gap-1"
+              // Not `disabled`, which would take the focus away from it.
+              onClick={() => (busy ? undefined : void load())}
+              aria-disabled={busy}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 aria-disabled:opacity-40 text-xs flex items-center gap-1"
             >
               <RefreshCw aria-hidden className="w-3.5 h-3.5" /> {t.logsRefresh}
             </button>
