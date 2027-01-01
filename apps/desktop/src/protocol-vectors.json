@@ -49,6 +49,11 @@
     "proposal_id": "act-0123456789",
     "message": "reject:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:act-0123456789"
   },
+  "logs": {
+    "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "service": "uptime-kuma",
+    "message": "logs.read:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:uptime-kuma"
+  },
   "recovery": {
     "recovery_key": " bstn-test-only-abcd-2345-wxyz ",
     "request": {

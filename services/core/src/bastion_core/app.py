@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast, get_args
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from bastion_core import __version__, history, metrics
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
 from bastion_core.alerts import report as alerts_report
+from bastion_core.app_logs import AppLogs
 from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.diagnostics import to_markdown
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
@@ -38,6 +39,7 @@ from bastion_core.models import (
     ProposeActionRequest,
     RecoveryClaimRequest,
     RecoveryClaimResponse,
+    ServiceId,
     WizardCompleteRequest,
     WizardPairRequest,
     WizardPairResponse,
@@ -151,6 +153,7 @@ def create_app(
     # Apart from the pairing, so that nobody can use up the attempts of the owner.
     recovering = [Depends(RequestLimiter(limit=5))]
     printing = [Depends(RequestLimiter())]
+    searching = [Depends(RequestLimiter())]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -192,6 +195,22 @@ def create_app(
     @api.get("/api/catalog", response_model=list[AppManifest])
     def get_catalog() -> list[AppManifest]:
         return list(engine.manifests.values())
+
+    @api.get("/api/apps/{service}/logs", response_model=AppLogs, dependencies=searching)
+    def get_app_logs(
+        service: str,
+        device_public_key: str | None = Query(default=None, max_length=256),
+        signature: str | None = Query(default=None, max_length=256),
+    ) -> AppLogs:
+        """The last lines of a certified app, without secrets, for a paired computer."""
+        if service not in get_args(ServiceId):
+            raise HTTPException(status_code=404, detail="Unknown service")
+        try:
+            return engine.app_logs(
+                cast(ServiceId, service), device_public_key=device_public_key, signature=signature
+            )
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @api.post("/api/wizard/pair", response_model=WizardPairResponse)
     def wizard_pair(req: WizardPairRequest) -> WizardPairResponse:

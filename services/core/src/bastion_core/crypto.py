@@ -117,6 +117,12 @@ def recovery_step_message(box_public_key: str, step: str, kit_id: str | None) ->
     return f"recovery.{step}:{box_public_key}:{kit_id or 'none'}".encode()
 
 
+def logs_signing_message(box_public_key: str, service: str) -> bytes:
+    """It has no date, because the clock of the box may be wrong. It only ever goes over TLS, and is
+    worth nothing once the computer is revoked."""
+    return f"logs.read:{box_public_key}:{service}".encode()
+
+
 def verify_ed25519(public_key_str: str | None, message: bytes, signature_hex: str | None) -> bool:
     if not public_key_str or not signature_hex:
         return False

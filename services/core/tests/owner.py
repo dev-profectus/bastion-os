@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from bastion_core.crypto import (
+    logs_signing_message,
     pairing_key,
     pairing_proof,
     recovery_claim_message,
@@ -68,6 +69,11 @@ def complete_body(client, key, public: str, device_id: str, **over) -> dict:
 
 def reject_body(client, key, public: str, proposal_id: str) -> dict:
     return signed(key, public, rejection_signing_message(box_key(client), proposal_id))
+
+
+def logs_params(client, key, public: str, service: str) -> dict:
+    """What a desktop adds to the address to read the lines of an app."""
+    return signed(key, public, logs_signing_message(box_key(client), service))
 
 
 def claim_body(client, public: str, recovery_key: str, *, box: str | None = None, **over) -> dict:

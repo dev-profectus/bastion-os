@@ -22,10 +22,12 @@ from pydantic import ValidationError
 
 from bastion_core import __version__, history
 from bastion_core.alerts import evaluate
+from bastion_core.app_logs import AppLogs, read_logs
 from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
 from bastion_core.crypto import (
     approval_signing_message,
+    logs_signing_message,
     pairing_key,
     pairing_proof,
     recovery_box_proof,
@@ -56,6 +58,7 @@ from bastion_core.models import (
     PairedDevice,
     RecoveryClaimRequest,
     RecoveryClaimResponse,
+    ServiceId,
     VerifyRecord,
     WizardCompleteRequest,
     WizardPairRequest,
@@ -278,6 +281,9 @@ class BastionSimulator:
         self.snapshot_path = Path(
             snapshot_path
             or os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json")
+        )
+        self.logs_path = Path(
+            os.environ.get("BASTION_LOGS_PATH", "/run/bastion-agent/logs.json")
         )
         self.store = BastionStore(db_path=db_path, agent_secret=agent_secret)
         self.audit = AuditLog(store=self.store)
@@ -729,6 +735,25 @@ class BastionSimulator:
         until = int(now.timestamp())
         rows = self.store.load_samples(self.mode, after=until - hours * 3600, until=until)
         return history.report(rows, hours=hours, now=now)
+
+    def app_logs(
+        self, service: ServiceId, *, device_public_key: str | None, signature: str | None
+    ) -> AppLogs:
+        """The last lines of an app, for a paired computer.
+
+        Unlike the other readings this is free text, which may name people and their files. A
+        refusal is not audited: it changes nothing, and would let anyone fill the audit log.
+        """
+        if self.mode != "live":
+            return AppLogs(service=service, status="sandbox")
+        with self._engine_lock:
+            keys = {d.public_key for d in self.paired_devices}
+        message = logs_signing_message(self.identity.public_key, service)
+        if device_public_key not in keys or not verify_ed25519(
+            device_public_key, message, signature
+        ):
+            raise SignatureError("Only a paired computer can read the logs")
+        return read_logs(self.logs_path, service)
 
     def _forget_samples(self) -> None:
         self.store.clear_samples()
