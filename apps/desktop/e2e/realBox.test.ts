@@ -34,7 +34,11 @@ class Computer {
           ? `approve:${a.boxPublicKey}:${a.proposalId}:${a.action}:${a.paramsSha256}`
           : command === "sign_logs"
             ? `logs.read:${a.boxPublicKey}:${a.service}:${a.nonce}`
-            : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
+            : command === "sign_devices"
+              ? `devices.read:${a.boxPublicKey}:${a.nonce}`
+              : command === "sign_audit_export"
+                ? `audit.export:${a.boxPublicKey}:${a.format}:${a.nonce}`
+                : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
     const signature = bytesToHex(ed25519.sign(utf8ToBytes(message), this.secret));
     return { device_public_key: this.device_public_key, signature };
   }
@@ -142,6 +146,15 @@ describe.skipIf(!python)("a real box", () => {
     expect((await api.getHistory()).samples).toEqual([]);
     // It has no agent, so no lines, but it did not refuse.
     expect(await api.getLogs("uptime-kuma")).toMatchObject({ status: "unavailable", lines: [] });
+    const [me, ...others] = await api.getDevices();
+    expect(others).toEqual([]);
+    expect(me).toMatchObject({ id: deviceId, label: device_name, current: true });
+    expect(me.fingerprint).toMatch(/^[0-9A-F]{12}$/);
+    const log = JSON.parse(new TextDecoder().decode(await api.exportAudit("json")));
+    expect(log.integrity).toMatchObject({ algorithm: "SHA-256", valid: true });
+    expect(new TextDecoder().decode(await api.exportAudit("csv"))).toContain("integrity.sha256");
+    const revoke = api.proposeAction("device.revoke", { device_id: deviceId, fingerprint: me.fingerprint });
+    await expect(revoke).rejects.toThrow("only paired computer");
     await expect(api.getLogs("something")).rejects.toThrow("noLogs");
     expect(await seenInTheMiddle()).toEqual(before);
   });
@@ -153,6 +166,7 @@ describe.skipIf(!python)("a real box", () => {
     await expect(api.downloadEmergencyKitPdf("BSTN-TEST-ONLY", "pt")).rejects.toThrow("unproven");
     await expect(api.getDiagnostics("md")).rejects.toThrow("unproven");
     await expect(api.getLogs("nextcloud")).rejects.toThrow("unproven");
+    await expect(api.exportAudit("csv")).rejects.toThrow("unproven");
     expect(await connect(BOX)).toBe("unknown");
     await expect(api.getState()).rejects.toThrow("unproven");
 
@@ -196,6 +210,8 @@ describe.skipIf(!python)("a real box", () => {
     expect(await connect(BOX)).toBe("trusted");
     await expect(api.renewKit()).rejects.toThrow(/signature/);
     await expect(api.getLogs("nextcloud")).rejects.toThrow("logsRefused");
+    await expect(api.getDevices()).rejects.toThrow("notPaired");
+    await expect(api.exportAudit("json")).rejects.toThrow("notPaired");
     me = second;
     const next = await api.renewKit();
     expect((await api.confirmKit(next.recovery_kit)).recovery_kit).toBe(next.recovery_kit);

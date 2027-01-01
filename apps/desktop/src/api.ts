@@ -6,6 +6,7 @@ import type {
   AuditVerification,
   BackupTarget,
   ChatResponse,
+  DeviceSummary,
   Language,
   MetricsHistory,
   OllamaStatus,
@@ -46,6 +47,8 @@ export class BoxError extends Error {
       | "noHistory"
       | "noLogs"
       | "logsRefused"
+      | "noDevices"
+      | "notPaired"
   ) {
     super(code);
   }
@@ -299,6 +302,7 @@ interface PairedBox {
 }
 
 export type ReportFormat = "md" | "json";
+export type AuditFormat = "json" | "csv";
 
 type DeviceSignature = { device_public_key?: string; signature?: string };
 
@@ -307,6 +311,14 @@ async function sign(command: string, args: Record<string, unknown>): Promise<Dev
   if (!inTauri()) return {};
   const boxPublicKey = current.boxKey ?? (await identify(current.base));
   return await native<DeviceSignature>(command, { boxPublicKey, ...args });
+}
+
+/** Asks for something that a real box only tells a paired computer, which signs this one request. */
+async function sendSigned(path: string, command: string, args: Record<string, string> = {}) {
+  const nonce = newNonce();
+  const signed = (await sign(command, { ...args, nonce })) as Record<string, string>;
+  const query = new URLSearchParams({ ...args, ...signed }).toString();
+  return await send(query ? `${path}?${query}` : path, { nonce });
 }
 
 /** `kit` names the last Kit of the box, so that neither step can be repeated later. */
@@ -391,6 +403,25 @@ export const api = {
     if (!Array.isArray(said.lines)) throw new Error("Not the lines of an app");
     const lines = said.lines.filter((line) => typeof line === "string").slice(-200);
     return { ...said, lines: lines.map((line) => line.slice(0, 401)) };
+  },
+  /** The paired computers, as the box tells one of them. */
+  getDevices: async (): Promise<DeviceSummary[]> => {
+    const answer = await sendSigned("/api/devices", "sign_devices");
+    if (answer.status === 404) throw new BoxError("noDevices"); // a box up to 1.13
+    if (answer.status === 403) throw new BoxError("notPaired");
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    const { devices } = answer.json() as { devices?: unknown };
+    if (!Array.isArray(devices)) throw new Error("Not a list of computers");
+    const named = (d: DeviceSummary | null) =>
+      [d?.id, d?.label, d?.fingerprint, d?.paired_at].every((text) => typeof text === "string");
+    return (devices as DeviceSummary[]).filter(named).slice(0, 100);
+  },
+  /** The whole audit log, as the box wrote it. A box up to 1.13 does not ask who wants it. */
+  exportAudit: async (format: AuditFormat): Promise<Uint8Array<ArrayBuffer>> => {
+    const answer = await sendSigned("/api/audit/export", "sign_audit_export", { format });
+    if (answer.status === 403) throw new BoxError("notPaired");
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    return answer.body;
   },
   proposeAction: (action: string, params: Record<string, unknown> = {}) =>
     req<ActionProposal>("/api/actions/propose", {
@@ -502,6 +533,16 @@ export async function saveDiagnostics(
   if (inTauri())
     return await native<string>("save_diagnostics", { bytes: Array.from(report), format });
   downloadInBrowser(new Blob([report]), `BastionOS-diagnostics.${format}`);
+  return null;
+}
+
+/** As `saveDiagnostics`. */
+export async function saveAudit(
+  log: Uint8Array<ArrayBuffer>,
+  format: AuditFormat
+): Promise<string | null> {
+  if (inTauri()) return await native<string>("save_audit", { bytes: Array.from(log), format });
+  downloadInBrowser(new Blob([log]), `BastionOS-audit.${format}`);
   return null;
 }
 

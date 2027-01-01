@@ -40,6 +40,8 @@ import { AuditCheck } from "./AuditCheck";
 import { fullestDisk } from "./disk";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
 import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
+import { AuditExport } from "./AuditExport";
+import { Devices } from "./Devices";
 import { DiagnosticsExport } from "./DiagnosticsExport";
 import { KitSheet, RecoverForm } from "./EmergencyKit";
 import { History } from "./History";
@@ -1450,6 +1452,7 @@ export default function App() {
               </span>
             </div>
             <AuditCheck t={t} />
+            <AuditExport t={t} />
             <section className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
               <h2 className="font-semibold flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-emerald-400" />
@@ -1470,6 +1473,18 @@ export default function App() {
                 </button>
               )}
             </section>
+            {!replaced && (
+              <Devices
+                key={activeApi}
+                t={t}
+                lang={lang}
+                paired={state.paired_devices.map((d) => d.device_id).join()}
+                pending={state.pending_actions}
+                onRevoke={({ id, fingerprint }) =>
+                  propose("device.revoke", { device_id: id, fingerprint })
+                }
+              />
+            )}
             <DiagnosticsExport t={t} />
             <div className="space-y-2">
               {audit.events.map((ev) => (

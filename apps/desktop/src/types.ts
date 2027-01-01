@@ -116,6 +116,15 @@ export interface PairedDevice {
   paired_at: string;
 }
 
+/** What tells one paired computer from another in the list of the box. */
+export interface DeviceSummary {
+  id: string;
+  label: string;
+  fingerprint: string;
+  paired_at: string;
+  current: boolean;
+}
+
 export interface Alert {
   severity: string;
   /** Boxes up to 1.11.0 only have the sentences, which this app does not show. */

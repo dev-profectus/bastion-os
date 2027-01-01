@@ -144,10 +144,42 @@ fn logs_message(box_public_key: &str, service: &str, nonce: &str) -> Result<Stri
     if service.is_empty() || service.len() > 32 || !service.bytes().all(named) {
         return Err("Invalid service".to_string());
     }
+    check_nonce(nonce)?;
+    Ok(format!("logs.read:{}:{}:{}", box_public_key, service, nonce))
+}
+
+fn check_nonce(nonce: &str) -> Result<(), String> {
     if nonce.len() != 32 || !nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err("Invalid nonce".to_string());
     }
-    Ok(format!("logs.read:{}:{}:{}", box_public_key, service, nonce))
+    Ok(())
+}
+
+fn devices_message(box_public_key: &str, nonce: &str) -> Result<String, String> {
+    check_nonce(nonce)?;
+    Ok(format!("devices.read:{}:{}", box_public_key, nonce))
+}
+
+fn audit_export_message(box_public_key: &str, format: &str, nonce: &str) -> Result<String, String> {
+    check_nonce(nonce)?;
+    if !AUDIT_FORMATS.contains(&format) {
+        return Err("Invalid format".to_string());
+    }
+    Ok(format!("audit.export:{}:{}:{}", box_public_key, format, nonce))
+}
+
+#[tauri::command]
+fn sign_devices(box_public_key: String, nonce: String) -> Result<SignedApproval, String> {
+    sign(&devices_message(&box_public_key, &nonce)?)
+}
+
+#[tauri::command]
+fn sign_audit_export(
+    box_public_key: String,
+    format: String,
+    nonce: String,
+) -> Result<SignedApproval, String> {
+    sign(&audit_export_message(&box_public_key, &format, &nonce)?)
 }
 
 #[tauri::command]
@@ -341,10 +373,19 @@ fn downloads_dir() -> PathBuf {
     }
 }
 
+const DIAGNOSTICS_FORMATS: &[&str] = &["md", "json"];
+const AUDIT_FORMATS: &[&str] = &["json", "csv"];
+
 /// Saves the report beside the ones before it, never over one, and only as text or data: the bytes
 /// come from the box, so the window chooses neither the name nor any other extension.
-fn save_report(dir: &Path, format: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    if !matches!(format, "md" | "json") {
+fn save_report(
+    dir: &Path,
+    name: &str,
+    formats: &[&str],
+    format: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    if !formats.contains(&format) {
         return Err("Invalid report format".to_string());
     }
     for n in 1..1000 {
@@ -353,7 +394,7 @@ fn save_report(dir: &Path, format: &str, bytes: &[u8]) -> Result<PathBuf, String
         } else {
             format!(" ({})", n)
         };
-        let dest = dir.join(format!("BastionOS-diagnostics{}.{}", copy, format));
+        let dest = dir.join(format!("{}{}.{}", name, copy, format));
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -372,7 +413,16 @@ fn save_report(dir: &Path, format: &str, bytes: &[u8]) -> Result<PathBuf, String
 
 #[tauri::command]
 fn save_diagnostics(bytes: Vec<u8>, format: String) -> Result<String, String> {
-    save_report(&downloads_dir(), &format, &bytes).map(|dest| dest.to_string_lossy().into_owned())
+    let (dir, name) = (downloads_dir(), "BastionOS-diagnostics");
+    save_report(&dir, name, DIAGNOSTICS_FORMATS, &format, &bytes)
+        .map(|dest| dest.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn save_audit(bytes: Vec<u8>, format: String) -> Result<String, String> {
+    let (dir, name) = (downloads_dir(), "BastionOS-audit");
+    save_report(&dir, name, AUDIT_FORMATS, &format, &bytes)
+        .map(|dest| dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -411,13 +461,16 @@ pub fn run() {
             sign_wizard,
             sign_kit,
             sign_logs,
+            sign_devices,
+            sign_audit_export,
             load_box_keys,
             keep_box_key,
             tls::box_key,
             tls::box_request,
             open_explorer_folder,
             save_and_open_pdf,
-            save_diagnostics
+            save_diagnostics,
+            save_audit
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bastion desktop application");
@@ -463,6 +516,22 @@ mod tests {
         for nonce in ["", "a:b", &"A".repeat(32), &"a".repeat(31)] {
             assert!(logs_message(&logs_box, "adguard", nonce).is_err());
         }
+        let devices = &vectors["devices"];
+        assert_eq!(
+            devices_message(&logs_box, &text(&devices["nonce"])).unwrap(),
+            text(&devices["message"])
+        );
+        let export = &vectors["audit_export"];
+        let nonce = text(&export["nonce"]);
+        assert_eq!(
+            audit_export_message(&logs_box, &text(&export["fmt"]), &nonce).unwrap(),
+            text(&export["message"])
+        );
+        for format in ["", "md", "CSV", "csv:x"] {
+            assert!(audit_export_message(&logs_box, format, &nonce).is_err());
+        }
+        assert!(audit_export_message(&logs_box, "csv", "a:b").is_err());
+        assert!(devices_message(&logs_box, "a:b").is_err());
         let asked = &vectors["wizard"]["request"];
         let apps: Vec<String> = asked["enable_apps"]
             .as_array()
@@ -525,9 +594,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bastion-report-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
 
-        let first = save_report(&dir, "md", b"one").unwrap();
-        let second = save_report(&dir, "md", b"two").unwrap();
-        let data = save_report(&dir, "json", b"{}").unwrap();
+        let report = |format: &str, bytes: &[u8]| {
+            save_report(&dir, "BastionOS-diagnostics", DIAGNOSTICS_FORMATS, format, bytes)
+        };
+        let audit = |format: &str, bytes: &[u8]| {
+            save_report(&dir, "BastionOS-audit", AUDIT_FORMATS, format, bytes)
+        };
+        let first = report("md", b"one").unwrap();
+        let second = report("md", b"two").unwrap();
+        let data = report("json", b"{}").unwrap();
 
         assert_eq!(first, dir.join("BastionOS-diagnostics.md"));
         assert_eq!(second, dir.join("BastionOS-diagnostics (2).md"));
@@ -535,10 +610,16 @@ mod tests {
         assert_eq!(fs::read(&first).unwrap(), b"one");
         assert_eq!(fs::read(&second).unwrap(), b"two");
         for format in ["", "exe", "MD", "md.bat", "/../../x.md", "json\0"] {
-            assert!(save_report(&dir, format, b"no").is_err(), "{format:?}");
+            assert!(report(format, b"no").is_err(), "{format:?}");
+            assert!(audit(format, b"no").is_err(), "{format:?}");
         }
+        assert!(report("csv", b"no").is_err() && audit("md", b"no").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
-        assert!(save_report(&dir.join("missing"), "md", b"no").is_err());
+        for (n, name) in ["BastionOS-audit.csv", "BastionOS-audit (2).csv"].iter().enumerate() {
+            assert_eq!(audit("csv", &[n as u8]).unwrap(), dir.join(name));
+        }
+        assert_eq!(fs::read(dir.join("BastionOS-audit.csv")).unwrap(), [0]);
+        assert!(save_report(&dir.join("missing"), "x", &["md"], "md", b"no").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
