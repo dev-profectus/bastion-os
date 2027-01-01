@@ -10,10 +10,19 @@ Update the box before the desktop app, and run the provisioner again: the backup
 - **Folder sync** (Syncthing) in the certified catalogue, off until the owner chooses it. It scores 100/100, runs with its own user and a read-only root, and only its page answers, on the box itself. The nightly backup keeps the folders, the configuration and the keys. [How to use it, and what it says to the public servers of Syncthing](README.md#7-keep-folders-in-sync).
 - **What is wrong with the box, in one place:** `GET /api/alerts`, and a panel on the first page of the app. It tells of a disk above 85%, memory above 90%, no backup or one older than 7 days, a check of the backups that found problems or did not end, a service that is turned on and not working, and readings that stopped. The rules are fixed and use no language model.
 - **More figures in `GET /api/metrics`:** each service, uptime, disk, how full the memory is, the age of the last backup and of the readings, how the last check of the backups ended, and the number of alerts. The names that were there stay.
+- **Restart an app from its alert.** The files and the shield had no other button for it. It asks for approval like any restart.
 - **The processor is measured.** The app always said that it did not know. It takes two readings, so the first 15 seconds after the agent starts still have none.
 
+### Security
+A review of the above, on 2027-01-01. Each finding is described in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (B33 to B41). None of them opens the box to someone without credentials.
+- **P2:** a compromised core could have the agent, which is root, publish a JSON file that only root may read, through a link in the folder they share. The agent no longer follows it. This was already in 1.11.0 and before.
+- **P2:** a factory reset left the folder sync running, with the devices of the previous owner. It now stops. The files stay: [a reset is not a wipe](SECURITY_AUDIT.md#known-limits).
+
 ### Fixed
-- **P2:** a service that went down looked like one that was turned off, so nothing said that it had stopped. It is now shown as not working, also when Docker itself does not answer.
+- **P2:** a service that went down looked like one that was turned off, so nothing said that it had stopped. It is now shown as not working, also when Docker itself does not answer, and when the box starts again without it.
+- **P2:** with the folder of the apps on a disk of its own, that disk was not measured. It now is, and the app shows the fullest one.
+- **P3:** with two requests at the same time, the app or a monitor could be told for a moment that nobody knows whether the automatic backups are on.
+- **P3:** the assistant did not understand "reinicia" as an order to restart an app, or "fábrica", "anúncios" and "exceção" written with their accents.
 - **P3:** when the agent stopped, the app went on showing its last readings as current. After 10 minutes it now says that they stopped, or after 7 hours if a backup or another job was running.
 - **P3:** a reading that was not a number (`NaN`) went out in the metrics. It is left out, like any other that is not known.
 
