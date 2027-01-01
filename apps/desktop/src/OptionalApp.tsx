@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { AppRuntimeState } from "./types";
 
@@ -7,6 +8,7 @@ export function OptionalApp({
   app,
   icon: Icon,
   text,
+  logs,
   onPropose,
 }: {
   id: string;
@@ -14,6 +16,8 @@ export function OptionalApp({
   app: AppRuntimeState | undefined;
   icon: LucideIcon;
   text: Record<"title" | "desc" | "hint" | "missing" | "enable" | "disable" | "restart", string>;
+  /** The button that shows what the app wrote. */
+  logs: ReactNode;
   onPropose: (action: string, params: Record<string, unknown>) => void;
 }) {
   return (
@@ -35,6 +39,7 @@ export function OptionalApp({
               {app.status}
             </span>
           )}
+          {app && logs}
         </div>
         <p className="text-xs text-slate-400">{text.desc}</p>
         {(!app || app.enabled) && (

@@ -163,6 +163,15 @@ export interface MetricsHistory {
   samples: HistorySample[];
 }
 
+/** The last lines of an app, which the box already cleaned of secrets. */
+export interface AppLogs {
+  service: string;
+  status: "ok" | "empty" | "off" | "unavailable" | "sandbox";
+  collected_at: string | null;
+  truncated: boolean;
+  lines: string[];
+}
+
 export interface ChatResponse {
   reply: string;
   engine_used: string;

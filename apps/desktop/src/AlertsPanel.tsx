@@ -16,7 +16,7 @@ const looks: Record<string, string> = {
 /** Whether the owner has something to do. A newer box may have severities this app does not know. */
 export const isPressing = ({ severity }: Alert) => severity !== "info";
 
-const appNames = (t: Copy): Record<string, string> => ({
+export const appNames = (t: Copy): Record<string, string> => ({
   nextcloud: t.filesTitle,
   adguard: t.shieldTitle,
   vaultwarden: t.vaultTitle,

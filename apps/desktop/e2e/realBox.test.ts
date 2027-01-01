@@ -32,7 +32,9 @@ class Computer {
         ? `recovery.${a.step}:${a.boxPublicKey}:${a.kit ?? "none"}`
         : command === "sign_approval"
           ? `approve:${a.boxPublicKey}:${a.proposalId}:${a.action}:${a.paramsSha256}`
-          : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
+          : command === "sign_logs"
+            ? `logs.read:${a.boxPublicKey}:${a.service}:${a.nonce}`
+            : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
     const signature = bytesToHex(ed25519.sign(utf8ToBytes(message), this.secret));
     return { device_public_key: this.device_public_key, signature };
   }
@@ -137,6 +139,10 @@ describe.skipIf(!python)("a real box", () => {
       expect(report).not.toContain(secret);
 
     expect(await connect(BOX)).toBe("trusted");
+    expect((await api.getHistory()).samples).toEqual([]);
+    // It has no agent, so no lines, but it did not refuse.
+    expect(await api.getLogs("uptime-kuma")).toMatchObject({ status: "unavailable", lines: [] });
+    await expect(api.getLogs("something")).rejects.toThrow("noLogs");
     expect(await seenInTheMiddle()).toEqual(before);
   });
 
@@ -146,6 +152,7 @@ describe.skipIf(!python)("a real box", () => {
     await expect(api.getState()).rejects.toThrow("unproven");
     await expect(api.downloadEmergencyKitPdf("BSTN-TEST-ONLY", "pt")).rejects.toThrow("unproven");
     await expect(api.getDiagnostics("md")).rejects.toThrow("unproven");
+    await expect(api.getLogs("nextcloud")).rejects.toThrow("unproven");
     expect(await connect(BOX)).toBe("unknown");
     await expect(api.getState()).rejects.toThrow("unproven");
 
@@ -188,6 +195,7 @@ describe.skipIf(!python)("a real box", () => {
     me = first;
     expect(await connect(BOX)).toBe("trusted");
     await expect(api.renewKit()).rejects.toThrow(/signature/);
+    await expect(api.getLogs("nextcloud")).rejects.toThrow("logsRefused");
     me = second;
     const next = await api.renewKit();
     expect((await api.confirmKit(next.recovery_kit)).recovery_kit).toBe(next.recovery_kit);

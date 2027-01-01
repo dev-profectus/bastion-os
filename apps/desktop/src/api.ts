@@ -1,5 +1,6 @@
 import type {
   ActionProposal,
+  AppLogs,
   ApplianceState,
   AuditResponse,
   AuditVerification,
@@ -43,6 +44,8 @@ export class BoxError extends Error {
       | "outdated"
       | "noDiagnostics"
       | "noHistory"
+      | "noLogs"
+      | "logsRefused"
   ) {
     super(code);
   }
@@ -131,13 +134,13 @@ async function askThisComputer(url: string, init: RequestInit, nonce: string): P
  */
 async function send(
   path: string,
-  init: { method?: string; body?: string; signal?: AbortSignal } = {},
+  init: { method?: string; body?: string; signal?: AbortSignal; nonce?: string } = {},
   { base, boxKey }: Connection = current,
   keyFrom?: (answer: unknown) => string
 ): Promise<Answer> {
   const trusted = isThisComputer(base) && !boxKey && !keyFrom;
   if (!trusted && !boxKey && !keyFrom) throw new BoxError("unproven");
-  const nonce = newNonce();
+  const nonce = init.nonce ?? newNonce();
   const method = init.method ?? "GET";
   let answer: Received;
   if (isThisComputer(base)) {
@@ -372,6 +375,18 @@ export const api = {
     if (!answer.ok) throw new Error(reasonIn(answer));
     const said = answer.json() as MetricsHistory;
     if (!Array.isArray(said.samples)) throw new Error("Not a history");
+    return said;
+  },
+  /** The last lines of an app. A real box only gives them to a computer that it knows. */
+  getLogs: async (service: string): Promise<AppLogs> => {
+    const nonce = newNonce();
+    const query = new URLSearchParams(await sign("sign_logs", { service, nonce })).toString();
+    const answer = await send(`/api/apps/${service}/logs${query && `?${query}`}`, { nonce });
+    if (answer.status === 404) throw new BoxError("noLogs"); // a box up to 1.12
+    if (answer.status === 403) throw new BoxError("logsRefused");
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    const said = answer.json() as AppLogs;
+    if (!Array.isArray(said.lines)) throw new Error("Not the lines of an app");
     return said;
   },
   proposeAction: (action: string, params: Record<string, unknown> = {}) =>

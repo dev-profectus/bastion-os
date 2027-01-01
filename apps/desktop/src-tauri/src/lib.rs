@@ -137,6 +137,28 @@ fn kit_message(box_public_key: &str, step: &str, kit: Option<&str>) -> Result<St
     Ok(format!("recovery.{}:{}:{}", step, box_public_key, kit))
 }
 
+/// The lines of an app are free text, so the box only shows them to a computer that it knows.
+/// `nonce` goes in a header of the same request, so what is signed is worth nothing in another.
+fn logs_message(box_public_key: &str, service: &str, nonce: &str) -> Result<String, String> {
+    let named = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    if service.is_empty() || service.len() > 32 || !service.bytes().all(named) {
+        return Err("Invalid service".to_string());
+    }
+    if nonce.len() != 32 || !nonce.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("Invalid nonce".to_string());
+    }
+    Ok(format!("logs.read:{}:{}:{}", box_public_key, service, nonce))
+}
+
+#[tauri::command]
+fn sign_logs(
+    box_public_key: String,
+    service: String,
+    nonce: String,
+) -> Result<SignedApproval, String> {
+    sign(&logs_message(&box_public_key, &service, &nonce)?)
+}
+
 #[tauri::command]
 fn sign_kit(
     box_public_key: String,
@@ -388,6 +410,7 @@ pub fn run() {
             sign_rejection,
             sign_wizard,
             sign_kit,
+            sign_logs,
             load_box_keys,
             keep_box_key,
             tls::box_key,
@@ -428,6 +451,18 @@ mod tests {
             ),
             text(&reject["message"])
         );
+        let logs = &vectors["logs"];
+        let logs_box = text(&logs["box_public_key"]);
+        assert_eq!(
+            logs_message(&logs_box, &text(&logs["service"]), &text(&logs["nonce"])).unwrap(),
+            text(&logs["message"])
+        );
+        for service in ["", "a:b", "a/b", "A", &"a".repeat(33)] {
+            assert!(logs_message(&logs_box, service, &"a".repeat(32)).is_err());
+        }
+        for nonce in ["", "a:b", &"A".repeat(32), &"a".repeat(31)] {
+            assert!(logs_message(&logs_box, "adguard", nonce).is_err());
+        }
         let asked = &vectors["wizard"]["request"];
         let apps: Vec<String> = asked["enable_apps"]
             .as_array()

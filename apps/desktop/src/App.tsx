@@ -35,7 +35,7 @@ import {
   type NewKit,
 } from "./api";
 import { knownAction } from "./actions";
-import { AlertsPanel, isPressing } from "./AlertsPanel";
+import { AlertsPanel, appNames, isPressing } from "./AlertsPanel";
 import { AuditCheck } from "./AuditCheck";
 import { fullestDisk } from "./disk";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
@@ -44,6 +44,7 @@ import { DiagnosticsExport } from "./DiagnosticsExport";
 import { KitSheet, RecoverForm } from "./EmergencyKit";
 import { History } from "./History";
 import { copy } from "./i18n";
+import { LogsButton, LogsDialog } from "./LogsDialog";
 import { OptionalApp } from "./OptionalApp";
 import type {
   ActionProposal,
@@ -84,6 +85,7 @@ export default function App() {
   const [link, setLink] = useState<"checking" | "trusted" | "unknown" | "silent">("checking");
   const [hasOwnBox, setHasOwnBox] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [logsOf, setLogsOf] = useState<string | null>(null);
 
   // Wizard state
   const [wizStep, setWizStep] = useState<1 | 2 | 3>(1);
@@ -154,6 +156,7 @@ export default function App() {
     setAudit(null);
     setAiStatus(null);
     setMessages([]);
+    setLogsOf(null);
     setRedConfirm({});
     setError(null);
     setWizStep(1);
@@ -210,10 +213,13 @@ export default function App() {
     error,
     tab,
     lang,
+    // It covers them: a second click on its way out must not land on one.
+    logsOf,
   ]);
   const [steadyCards, setSteadyCards] = useState("");
   const steady = steadyCards === cards;
   useEffect(() => {
+    setSteadyCards(""); // also when something was there for less than that, and is gone again
     const timer = setTimeout(() => setSteadyCards(cards), STEADY_MS);
     return () => clearTimeout(timer);
   }, [cards]);
@@ -690,8 +696,23 @@ export default function App() {
     (!waiting && backupProblem(t, state.backup) !== "") ||
     Object.values(state.apps).some((a) => a.status === "unhealthy" || a.needs_attention);
 
+  const names = appNames(t);
+  const logsButton = (id: string) => (
+    <LogsButton t={t} name={names[id]} onOpen={() => setLogsOf(id)} />
+  );
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex">
+      {logsOf && (
+        <LogsDialog
+          key={logsOf}
+          t={t}
+          lang={lang}
+          service={logsOf}
+          name={names[logsOf]}
+          onClose={() => setLogsOf(null)}
+        />
+      )}
       {/* Sidebar */}
       <aside className="w-60 bg-slate-900/70 border-r border-slate-800/80 p-5 flex flex-col justify-between">
         <div>
@@ -926,22 +947,25 @@ export default function App() {
             <div className="grid md:grid-cols-2 gap-5">
               {/* Nextcloud Card */}
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="font-semibold">{t.filesTitle}</h2>
                     <p className="text-xs text-slate-400">{t.filesDesc}</p>
                   </div>
-                  <span
-                    className={`text-xs px-2.5 py-1 rounded-full font-medium ${
-                      nc?.status === "running"
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : nc?.status === "unhealthy"
-                          ? "bg-rose-500/20 text-rose-300"
-                          : "bg-slate-800 text-slate-400"
-                    }`}
-                  >
-                    {nc?.status}
-                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {logsButton("nextcloud")}
+                    <span
+                      className={`text-xs px-2.5 py-1 rounded-full font-medium ${
+                        nc?.status === "running"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : nc?.status === "unhealthy"
+                            ? "bg-rose-500/20 text-rose-300"
+                            : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      {nc?.status}
+                    </span>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80">
@@ -977,20 +1001,23 @@ export default function App() {
 
               {/* AdGuard Shield Card */}
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="font-semibold">{t.shieldTitle}</h2>
                     <p className="text-xs text-slate-400">{t.shieldDesc}</p>
                   </div>
-                  <span
-                    className={`text-xs px-2.5 py-1 rounded-full font-medium ${
-                      shieldPaused
-                        ? "bg-amber-500/20 text-amber-300"
-                        : "bg-emerald-500/15 text-emerald-300"
-                    }`}
-                  >
-                    {shieldPaused ? "paused" : ag?.status}
-                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {logsButton("adguard")}
+                    <span
+                      className={`text-xs px-2.5 py-1 rounded-full font-medium ${
+                        shieldPaused
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-emerald-500/15 text-emerald-300"
+                      }`}
+                    >
+                      {shieldPaused ? "paused" : ag?.status}
+                    </span>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80">
@@ -1052,6 +1079,7 @@ export default function App() {
                 id="vaultwarden"
                 app={state.apps.vaultwarden}
                 icon={KeyRound}
+                logs={logsButton("vaultwarden")}
                 text={{
                   title: t.vaultTitle,
                   desc: t.vaultDesc,
@@ -1067,6 +1095,7 @@ export default function App() {
                 id="uptime-kuma"
                 app={state.apps["uptime-kuma"]}
                 icon={Activity}
+                logs={logsButton("uptime-kuma")}
                 text={{
                   title: t.monitorTitle,
                   desc: t.monitorDesc,
@@ -1082,6 +1111,7 @@ export default function App() {
                 id="syncthing"
                 app={state.apps.syncthing}
                 icon={FolderSync}
+                logs={logsButton("syncthing")}
                 text={{
                   title: t.syncTitle,
                   desc: t.syncDesc,
