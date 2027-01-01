@@ -791,3 +791,27 @@ test("the fingerprint to compare comes from the key that is signed, not from the
   expect(told.textContent).toContain(fingerprintOf(public_key));
   expect(told.textContent).not.toContain("AAAAAAAAAAAA");
 });
+
+test("the wait can be left, and says when the box does not answer", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const box = new Box(CODE, stateOf({ paired_devices: OTHERS }));
+    box.invite = INVITE;
+    await askedToJoin(box);
+    await screen.findByText("Confirma no outro computador");
+    network({});
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/não respondeu/);
+    fireEvent.click(screen.getByRole("button", { name: /Sair desta página/ }));
+    await screen.findByRole("button", { name: "Resolver" });
+
+    // It was let in meanwhile.
+    const mine = { device_id: "dev-1", device_name: "PC", public_key: devicePublic };
+    box.state = { ...box.state, pending_actions: [], paired_devices: [...OTHERS, mine] };
+    network({ [REAL]: box });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await screen.findByText("Este computador já tem acesso à caixa.")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});

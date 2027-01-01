@@ -84,11 +84,14 @@ export function JoinWaiting({
   t,
   myKey,
   asking,
+  error,
   onRefresh,
   onLeave,
 }: {
   t: Texts;
   myKey: string;
+  /** Why the box could not be asked how it went. */
+  error: string | null;
   /** False once the request is gone without an answer that lets this computer in. */
   asking: boolean;
   onRefresh: () => void;
@@ -107,12 +110,20 @@ export function JoinWaiting({
           <Monitor aria-hidden className="w-6 h-6 text-emerald-400" />
           {asking ? t.joinWaiting : t.joinOver}
         </h1>
+        {error && (
+          <p role="alert" className="text-sm text-rose-300">
+            {error}
+          </p>
+        )}
         {asking ? (
           <>
             <p className="text-sm text-slate-300">{t.joinCompare}</p>
             <p className="text-2xl font-mono font-semibold tracking-wider text-emerald-300">
               {fingerprintOf(myKey)}
             </p>
+            <button onClick={onLeave} className="w-full text-xs text-slate-400 hover:underline">
+              {t.joinStop}
+            </button>
           </>
         ) : (
           <>

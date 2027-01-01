@@ -210,6 +210,7 @@ export const copy: Record<Language, Record<string, string>> = {
     joinWaiting: "Confirma no outro computador",
     joinCompare:
       "O pedido aparece no topo da app do outro computador, durante 10 minutos. Confirma só se a impressão digital for esta:",
+    joinStop: "Sair desta página. O pedido continua à espera.",
     joinOver: "O pedido terminou sem acesso",
     joinOverWhy: "Foi recusado no outro computador, ou passaram os 10 minutos. Para tentar de novo, cria lá outro código.",
     joinLeave: "Continuar",
@@ -476,6 +477,7 @@ export const copy: Record<Language, Record<string, string>> = {
     joinWaiting: "Confirm on the other computer",
     joinCompare:
       "The request is at the top of the app on the other computer, for 10 minutes. Confirm only if the fingerprint is this one:",
+    joinStop: "Leave this page. The request goes on waiting.",
     joinOver: "The request ended without access",
     joinOverWhy: "It was refused on the other computer, or the 10 minutes are over. To try again, make another code there.",
     joinLeave: "Continue",

@@ -108,6 +108,8 @@ export default function App() {
   const [myKey, setMyKey] = useState<string | null>(null);
   // This computer asked for access with a code, and has not been told how it ended.
   const [joining, setJoining] = useState(false);
+  // The owner of this computer does not want to look at the waiting any more.
+  const [notWaiting, setNotWaiting] = useState(false);
 
   // Dashboard & AI state
   const [allowDomain, setAllowDomain] = useState("");
@@ -170,6 +172,7 @@ export default function App() {
     setRecoveryKey("");
     setRecovering(false);
     setJoining(false);
+    setNotWaiting(false);
     setNewKit(null);
     const opening = connect(url);
     const asked = getConnection();
@@ -262,6 +265,7 @@ export default function App() {
       setLink("trusted");
       await refresh();
       setJoining(true);
+      setNotWaiting(false);
       void refreshAiStatus();
     } catch (err) {
       if (getApiBase() === box) setError(problem(err, "Request failed"));
@@ -729,14 +733,18 @@ export default function App() {
   const asking =
     replaced &&
     state.pending_actions.some((p) => p.action === "device.add" && p.params.public_key === myKey);
-  if (replaced && (asking || joining)) {
+  if (replaced && (asking || joining) && !notWaiting) {
     return (
       <JoinWaiting
         t={t}
         myKey={myKey}
         asking={asking}
+        error={error}
         onRefresh={() => void load(true)}
-        onLeave={() => setJoining(false)}
+        onLeave={() => {
+          if (asking) setNotWaiting(true); // it may still be let in
+          else setJoining(false);
+        }}
       />
     );
   }
