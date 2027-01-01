@@ -6,6 +6,7 @@ import type {
   BackupTarget,
   ChatResponse,
   Language,
+  MetricsHistory,
   OllamaStatus,
 } from "./types";
 import { hexToBytes } from "@noble/hashes/utils.js";
@@ -34,7 +35,14 @@ export interface DeviceIdentity {
 /** What went wrong with the box itself; the app says it in its own words, not in the box's. */
 export class BoxError extends Error {
   constructor(
-    readonly code: "unproven" | "refused" | "kitRefused" | "silent" | "outdated" | "noDiagnostics"
+    readonly code:
+      | "unproven"
+      | "refused"
+      | "kitRefused"
+      | "silent"
+      | "outdated"
+      | "noDiagnostics"
+      | "noHistory"
   ) {
     super(code);
   }
@@ -356,6 +364,15 @@ export const api = {
     if (answer.status === 404) throw new BoxError("noDiagnostics"); // a box up to 1.10
     if (!answer.ok) throw new Error(reasonIn(answer));
     return answer.body;
+  },
+  /** The last 24 hours of the processor, the memory and the disk. */
+  getHistory: async (): Promise<MetricsHistory> => {
+    const answer = await send("/api/metrics/history?hours=24");
+    if (answer.status === 404) throw new BoxError("noHistory"); // a box up to 1.12
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    const said = answer.json() as MetricsHistory;
+    if (!Array.isArray(said.samples)) throw new Error("Not a history");
+    return said;
   },
   proposeAction: (action: string, params: Record<string, unknown> = {}) =>
     req<ActionProposal>("/api/actions/propose", {

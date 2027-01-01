@@ -148,6 +148,21 @@ export interface ApplianceState {
   alerts: Alert[];
 }
 
+/** What was not measured is not there. */
+export interface HistorySample {
+  at: string;
+  cpu_percent?: number;
+  ram_percent?: number;
+  disk_percent?: number;
+}
+
+export interface MetricsHistory {
+  generated_at: string;
+  hours: number;
+  interval_seconds: number;
+  samples: HistorySample[];
+}
+
 export interface ChatResponse {
   reply: string;
   engine_used: string;

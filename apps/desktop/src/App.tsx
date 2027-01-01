@@ -42,6 +42,7 @@ import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
 import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
 import { DiagnosticsExport } from "./DiagnosticsExport";
 import { KitSheet, RecoverForm } from "./EmergencyKit";
+import { History } from "./History";
 import { copy } from "./i18n";
 import { OptionalApp } from "./OptionalApp";
 import type {
@@ -1122,6 +1123,7 @@ export default function App() {
                     {waiting ? "—" : state.hardware.ollama_loaded ? "Active" : "Standby (0 GB RAM)"}
                   </span>
                 </div>
+                <History t={t} lang={lang} />
               </div>
 
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
