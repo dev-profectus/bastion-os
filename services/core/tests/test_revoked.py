@@ -6,7 +6,16 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from owner import approve, claim_body, complete_body, kit_body, new_key
+from owner import (
+    approve,
+    claim_body,
+    complete_body,
+    devices_params,
+    invite,
+    join,
+    kit_body,
+    new_key,
+)
 from test_devices import Other, _ids
 from test_queue_integrity import Box
 
@@ -79,3 +88,17 @@ def test_a_kit_from_before_kits_said_who_made_them(box: Box) -> None:
     other = Other(box)
     revoke(box, other, box.device_id)
     assert claim(box, paper) == 403
+
+
+def test_who_it_let_in_is_still_told(box: Box) -> None:
+    client, thief = box.client, Other(box)
+    key, public = new_key()
+    code = invite(client, thief.key, thief.public).json()["code"]
+    assert join(client, public, code).status_code == 200
+    (card,) = client.get("/api/state").json()["pending_actions"]
+    assert approve(client, thief.key, thief.public, card).status_code == 200
+    revoke(box, box, thief.device_id)
+    nonce = "0123456789abcdef" * 2
+    signed = devices_params(client, box.key, box.public, nonce)
+    listed = client.get("/api/devices", params=signed, headers={"X-Bastion-Nonce": nonce}).json()
+    assert [d["added_by"] for d in listed["devices"]] == [None, thief.device_id]

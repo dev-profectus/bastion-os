@@ -65,7 +65,7 @@ def test_the_list_tells_them_apart_without_their_keys(box: Box) -> None:
     assert reply.headers["cache-control"] == "no-store"
     assert reply.headers["x-content-type-options"] == "nosniff"
     first, second = reply.json()["devices"]
-    assert set(first) == {"id", "label", "fingerprint", "paired_at", "current"}
+    assert set(first) == {"id", "label", "fingerprint", "paired_at", "current", "added_by"}
     assert (first["label"], first["current"]) == ("PC", False)
     assert (second["label"], second["current"]) == ("Portátil", True)
     assert second["id"] == other.device_id

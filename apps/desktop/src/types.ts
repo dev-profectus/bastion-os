@@ -123,6 +123,8 @@ export interface DeviceSummary {
   fingerprint: string;
   paired_at: string;
   current: boolean;
+  /** The id of the computer that approved this one, which may be gone. */
+  added_by?: string | null;
 }
 
 export interface Alert {

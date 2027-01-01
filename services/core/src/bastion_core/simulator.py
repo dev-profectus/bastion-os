@@ -833,6 +833,7 @@ class BastionSimulator:
                         fingerprint=short_fingerprint(device),
                         paired_at=device.paired_at,
                         current=reader is not None and device.device_id == reader.device_id,
+                        added_by=device.added_by,
                     )
                     for device in self.paired_devices
                 ]
@@ -1661,6 +1662,7 @@ class BastionSimulator:
             msg = f"Restored encrypted snapshot #{self.backup.snapshots_count}"
         elif action == "device.add":
             device = self._new_device(params["device_name"], params["public_key"])
+            device.added_by = signer.device_id if signer else None
             self.paired_devices = [*self.paired_devices, device]
             msg = f"Added device {device.device_id}"
         elif action == "device.revoke":

@@ -55,6 +55,16 @@ test("the others can be revoked, and this computer cannot", async () => {
   expect(onRevoke.mock.calls).toEqual([[device(2)]]);
 });
 
+test("a computer let in by one that is gone is pointed at", async () => {
+  await list({
+    devices: [device(1), device(2, { added_by: "dev-00000001" }), device(3, { added_by: "dev-9" })],
+  });
+  const [mine, known, left] = screen.getAllByRole("listitem");
+  expect(mine.textContent).not.toMatch(/aprovado por/i);
+  expect(known.textContent).toContain("aprovado por PC 1");
+  expect(left.textContent).toContain(t.deviceAddedByGone);
+});
+
 test("the only computer has no button, and is told why", async () => {
   await list({ devices: [device(1, { current: false })] });
   expect(buttons()).toEqual([]);

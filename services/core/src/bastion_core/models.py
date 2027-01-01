@@ -210,6 +210,8 @@ class PairedDevice(BaseModel):
     public_key: str = ""
     biometric_bound: bool = True
     paired_at: datetime
+    # The device id of the computer that approved this one; None for the first.
+    added_by: str | None = None
 
 
 class DeviceSummary(BaseModel):
@@ -220,6 +222,7 @@ class DeviceSummary(BaseModel):
     fingerprint: str
     paired_at: datetime
     current: bool  # the one that signed the request
+    added_by: str | None  # it may not be in the list any more
 
 
 class DevicesReport(BaseModel):

@@ -194,6 +194,9 @@ export const copy: Record<Language, Record<string, string>> = {
     noDevices: "Esta caixa ainda não mostra os computadores emparelhados: atualiza-a primeiro.",
     deviceCurrent: "Este computador",
     devicePaired: "emparelhado em {day}",
+    deviceAddedBy: "aprovado por",
+    deviceAddedByGone:
+      "Foi aprovado por um computador que já não tem acesso. Se não o reconheces, revoga-o também.",
     deviceRevoke: "Revogar",
     deviceWaiting: "À espera de confirmação, no topo da página",
     devicesFull: "A caixa aceita 5 computadores. Para juntar outro, revoga um primeiro.",
@@ -457,6 +460,9 @@ export const copy: Record<Language, Record<string, string>> = {
     noDevices: "This box does not show its paired computers yet: update it first.",
     deviceCurrent: "This computer",
     devicePaired: "paired on {day}",
+    deviceAddedBy: "approved by",
+    deviceAddedByGone:
+      "It was approved by a computer that no longer has access. If you do not know it, revoke it too.",
     deviceRevoke: "Revoke",
     deviceWaiting: "Waiting for confirmation, at the top of the page",
     devicesFull: "The box takes 5 computers. To add another, revoke one first.",

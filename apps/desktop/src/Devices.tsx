@@ -82,6 +82,11 @@ export function Devices({
     await onRevoke(device);
     setAsking(false);
   };
+  // One that let another in and then lost the access may have done it for whoever took it.
+  const addedBy = (id: string) => {
+    const host = devices?.find((d) => d.id === id);
+    return host ? `${t.deviceAddedBy} ${host.label}` : t.deviceAddedByGone;
+  };
   const day = (text: string) => {
     const date = new Date(text);
     return Number.isNaN(date.getTime())
@@ -123,6 +128,13 @@ export function Devices({
                   <span className="font-mono">{device.id}</span> ·{" "}
                   {t.devicePaired.replace("{day}", day(device.paired_at))}
                 </div>
+                {typeof device.added_by === "string" && (
+                  <div
+                    className={`mt-0.5 break-all ${devices.some((d) => d.id === device.added_by) ? "text-slate-400" : "text-amber-200"}`}
+                  >
+                    {addedBy(device.added_by)}
+                  </div>
+                )}
               </div>
               {devices.length > 1 && !device.current && (
                 <button
