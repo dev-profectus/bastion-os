@@ -27,6 +27,7 @@ from bastion_core.models import (
 VERSION = r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$"
 Version = Annotated[str, StringConstraints(pattern=VERSION)]
 MAX_NUMBER = 10**12
+MAX_CPU_TEMP = 125  # degrees Celsius: no processor works above this
 
 
 def _version(value: Any) -> str | None:
@@ -39,6 +40,12 @@ def _number(value: Any) -> float | None:
         return None
     # False for NaN and infinity too; float() alone would raise on an integer that is too long.
     return round(float(value), 1) if abs(value) < MAX_NUMBER else None
+
+
+def cpu_temp(state: ApplianceState) -> float | None:
+    """How hot the processor is, when that is something that a processor can be."""
+    degrees = _number(state.hardware.cpu_temp_c)
+    return degrees if degrees is not None and 0 < degrees <= MAX_CPU_TEMP else None
 
 
 def _count(value: Any) -> int | None:
@@ -108,6 +115,7 @@ class Backup(BaseModel):
     running: bool
     overdue: bool
     automatic: bool | None
+    retention_damaged: bool
     last_verify_status: Literal["never", "ok", "damaged", "error"]
     last_verified_at: datetime | None
     verify_running: bool
@@ -208,6 +216,7 @@ def build(
             running=backup.running,
             overdue=backup.overdue,
             automatic=backup.automatic,
+            retention_damaged=backup.retention_damaged,
             last_verify_status=backup.last_verify_status,
             last_verified_at=_utc(backup.last_verified_at),
             verify_running=backup.verify_running,
@@ -220,7 +229,7 @@ def build(
             ),
             compose_guard_available=agent.compose_guard_available,
             cpu_percent=_number(hardware.cpu_percent),
-            cpu_temp_c=_number(hardware.cpu_temp_c),
+            cpu_temp_c=cpu_temp(state),
             # A box that is still waiting for its agent has zeros here, which are not readings.
             ram_used_mb=_count(hardware.ram_used_mb) if hardware.ram_total_mb else None,
             ram_total_mb=_count(hardware.ram_total_mb) or None,
@@ -301,6 +310,7 @@ def to_markdown(report: Diagnostics) -> str:
         f"- Backup running: {_show(backup.running)}",
         f"- Every night: {_show(backup.automatic)}",
         f"- Snapshots: {_show(backup.snapshots_count)}",
+        f"- Number of old backups to keep: {'damaged' if backup.retention_damaged else 'ok'}",
         f"- Last check: {backup.last_verify_status}, {_show(backup.last_verified_at)}",
         f"- Check running: {_show(backup.verify_running)}",
     ]

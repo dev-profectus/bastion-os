@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import get_args
 
-from bastion_core.diagnostics import _number
+from bastion_core.diagnostics import _number, cpu_temp
 from bastion_core.models import (
     Alert,
     AlertSeverity,
@@ -27,7 +27,6 @@ RAM_WARNING = 90.0
 # Degrees Celsius. Small processors slow down by themselves somewhere between 95 and 105.
 TEMP_WARNING = 80.0
 TEMP_CRITICAL = 90.0
-TEMP_MAX = 125.0
 # The agent writes a snapshot every 15 seconds, but none while it works: a backup may take 6 hours.
 STALE_AFTER = timedelta(minutes=10)
 STALE_WHILE_WORKING = timedelta(hours=7)
@@ -51,12 +50,6 @@ def _percent(used: float | None, total: float | None) -> float | None:
 
 def ram_percent(state: ApplianceState) -> float | None:
     return _percent(_number(state.hardware.ram_used_mb), _number(state.hardware.ram_total_mb))
-
-
-def cpu_temp(state: ApplianceState) -> float | None:
-    """How hot the processor is, when that is something that a processor can be."""
-    degrees = _number(state.hardware.cpu_temp_c)
-    return degrees if degrees is not None and 0 < degrees <= TEMP_MAX else None
 
 
 def evaluate(
@@ -162,6 +155,13 @@ def _services(state: ApplianceState) -> Iterator[Alert]:
 
 def _backups(state: ApplianceState, now: datetime) -> Iterator[Alert]:
     backup = state.backup
+    if backup.retention_damaged:
+        yield Alert(
+            code="retention_damaged",
+            severity="warning",
+            pt="A caixa nao consegue ler quantas copias antigas deve guardar: nao apaga nenhuma.",
+            en="The box cannot read how many old backups to keep: it removes none.",
+        )
     last = backup.last_snapshot_at
     if last is None:
         # Before the setup ends there is nothing to keep yet.

@@ -187,6 +187,7 @@ def test_each_service_that_is_down_is_named_and_an_unknown_one_is_not() -> None:
         ({"last_snapshot_at": None, "snapshots_count": 0}, [("backup_missing", "warning")]),
         ({"last_snapshot_at": None, "snapshots_count": 0, "running": True}, []),
         ({"overdue": True}, [("backup_overdue", "warning")]),
+        ({"retention_damaged": True}, [("retention_damaged", "warning")]),
         ({"last_verify_status": "damaged"}, [("verify_damaged", "critical")]),
         # Until it ends well, what is known is that they are damaged.
         (

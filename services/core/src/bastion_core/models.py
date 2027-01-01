@@ -252,6 +252,7 @@ AlertCode = Literal[
     "readings_stale",
     "backup_missing",
     "backup_overdue",
+    "retention_damaged",
     "verify_damaged",
     "verify_unfinished",
     "verify_never",

@@ -95,6 +95,28 @@ def test_one_that_is_damaged_is_said_to_be(box: LiveBox, said: Any) -> None:
     assert (box.backup()["retention"], box.backup()["retention_damaged"]) == (None, True)
 
 
+def test_a_monitor_is_told_of_one_that_is_damaged(box: LiveBox) -> None:
+    def told() -> tuple[bool, bool]:
+        alerts = box.client.get("/api/alerts").json()["alerts"]
+        report = box.client.get("/api/diagnostics", params={"format": "json"}).json()
+        codes = [alert["code"] for alert in alerts]
+        return "retention_damaged" in codes, report["backup"]["retention_damaged"]
+
+    box.report(backup_policy=None)
+    assert told() == (True, True)
+    assert "old backups to keep: damaged" in box.client.get("/api/diagnostics").text
+    for after in ({"backup_policy": GOOD}, {}):
+        box.report(**after)
+        assert told() == (False, False)
+
+
+@pytest.mark.parametrize("degrees, shown", [(9000, None), (-5, None), (0, None), (47, 47.0)])
+def test_the_diagnostics_only_tell_a_heat_that_can_be(box: LiveBox, degrees, shown) -> None:
+    box.report(hardware={"disks": [], "cpu_temp_c": degrees})
+    report = box.client.get("/api/diagnostics", params={"format": "json"}).json()
+    assert report["system"]["cpu_temp_c"] == shown
+
+
 def test_the_sandbox_goes_by_it_at_once(tmp_path: Path) -> None:
     client = TestClient(create_app(db_path=tmp_path / "s.db"))
     assert client.get("/api/state").json()["backup"]["retention"] == USUAL

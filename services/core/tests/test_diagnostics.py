@@ -235,6 +235,7 @@ def test_a_new_field_has_to_be_added_here_too(tmp_path: Path) -> None:
         "backup.running",
         "backup.overdue",
         "backup.automatic",
+        "backup.retention_damaged",
         "backup.last_verify_status",
         "backup.last_verified_at",
         "backup.verify_running",
