@@ -222,13 +222,11 @@ def test_many_readers_never_see_half_of_an_answer(box: tuple[Box, Path]) -> None
     expected = {(): 40.0, ("disk_full", "service_down"): 99.0}
 
     def read(turn: int) -> None:
-        if turn % 4 == 0:
+        # Windows does not let a file be replaced while it is read, and the box is not Windows.
+        if turn % 4 == 0 and os.name == "posix":
             fresh = snapshot.with_name(f"next-{turn}")
             fresh.write_text(json.dumps(bad if turn % 8 else calm), encoding="utf-8")
-            try:
-                os.replace(fresh, snapshot)
-            except PermissionError:
-                fresh.unlink()  # Windows, while somebody reads it
+            os.replace(fresh, snapshot)
         state = made.client.get("/api/state").json()
         codes = tuple(a["code"] for a in state["alerts"] if a["severity"] == "critical")
         assert expected[codes] == state["hardware"]["disks"][0]["used_gb"]

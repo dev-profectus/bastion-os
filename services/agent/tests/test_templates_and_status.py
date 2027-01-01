@@ -156,7 +156,7 @@ def test_backup_status_ignores_malformed_files(tmp_path: Path, content: str) -> 
 
 def test_backup_status_missing_file_and_valid_object(tmp_path: Path) -> None:
     assert collect_backup_status(tmp_path) is None
-    payload = {"status": "ok", "last_snapshot_at": "2026-12-06T03:10:00Z"}
+    payload = {"last_status": "healthy", "last_snapshot_at": "2026-12-06T03:10:00Z"}
     (tmp_path / "backup-status.json").write_text(json.dumps(payload), encoding="utf-8")
     assert collect_backup_status(tmp_path) == payload
 
