@@ -429,7 +429,9 @@ fn save_diagnostics(bytes: Vec<u8>, format: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn save_audit(bytes: Vec<u8>, format: String) -> Result<String, String> {
+fn save_audit(hex: String, format: String) -> Result<String, String> {
+    // Tens of megabytes as a list of numbers would be too much for the window.
+    let bytes = hex::decode(hex).map_err(|e| e.to_string())?;
     let (dir, name) = (downloads_dir(), "BastionOS-audit");
     save_report(&dir, name, AUDIT_FORMATS, &format, &bytes)
         .map(|dest| dest.to_string_lossy().into_owned())

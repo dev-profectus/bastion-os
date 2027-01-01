@@ -26,6 +26,16 @@ const CONNECT: Duration = Duration::from_secs(4);
 /// The assistant may take half a minute.
 const ANSWER: Duration = Duration::from_secs(60);
 const MAX_ANSWER: usize = 8 * 1024 * 1024;
+/// The whole audit log, which only grows and which others on the network can make grow faster.
+const MAX_EXPORT: usize = 32 * 1024 * 1024;
+
+fn max_answer(path: &str) -> usize {
+    if path.starts_with("/api/audit/export?") {
+        MAX_EXPORT
+    } else {
+        MAX_ANSWER
+    }
+}
 
 /// How every Ed25519 public key starts in a certificate (RFC 8410); the 32 bytes of the key follow.
 const ED25519: [u8; 12] = [
@@ -235,7 +245,7 @@ pub async fn box_request(
     let status = answer.status().as_u16();
     let mut bytes: Vec<u8> = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(|e| reason(&e))? {
-        if bytes.len() + chunk.len() > MAX_ANSWER {
+        if bytes.len() + chunk.len() > max_answer(&path) {
             return Err(UNPROVEN.to_string());
         }
         bytes.extend_from_slice(&chunk);
@@ -517,6 +527,18 @@ mod tests {
         let endless = format!("HTTP/1.1 200 OK\r\n\r\n{}", "x".repeat(MAX_ANSWER + 1));
         let lan = Lan::honest(&key, &endless).await;
         assert_eq!(lan.ask(&key).await.unwrap_err(), UNPROVEN);
+
+        for (path, limit) in [
+            ("/api/audit/export?format=csv", MAX_EXPORT),
+            ("/api/audit/exported", MAX_ANSWER),
+            ("/api/state?/api/audit/export?", MAX_ANSWER),
+        ] {
+            assert_eq!(max_answer(path), limit, "{path}");
+        }
+        let long = format!("HTTP/1.1 200 OK\r\n\r\n{}", "x".repeat(MAX_ANSWER + 1));
+        let lan = Lan::honest(&key, &long).await;
+        let answer = ask(&lan.url(), &name_of(&key), "/api/audit/export?format=csv").await;
+        assert_eq!(answer.unwrap().body.len(), 2 * (MAX_ANSWER + 1));
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { connect } from "./api";
+import { connect, saveAudit } from "./api";
 import { AuditExport } from "./AuditExport";
 import { copy } from "./i18n";
 
@@ -48,4 +48,11 @@ test.each([
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
   expect((await save(/CSV/, status)).text).toBe(text);
   expect(click).not.toHaveBeenCalled();
+});
+
+test("the native side gets every byte, in a form that a long log does not choke", async () => {
+  const invoke = vi.fn(async () => "C:\\Downloads\\BastionOS-audit.csv");
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  expect(await saveAudit(new Uint8Array([0, 10, 255]), "csv")).toContain("BastionOS-audit.csv");
+  expect(invoke.mock.calls[0].slice(0, 2)).toEqual(["save_audit", { hex: "000aff", format: "csv" }]);
 });

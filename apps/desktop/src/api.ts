@@ -11,7 +11,7 @@ import type {
   MetricsHistory,
   OllamaStatus,
 } from "./types";
-import { hexToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
   answerIsFrom,
   isThisComputer,
@@ -567,7 +567,7 @@ export async function saveAudit(
   log: Uint8Array<ArrayBuffer>,
   format: AuditFormat
 ): Promise<string | null> {
-  if (inTauri()) return await native<string>("save_audit", { bytes: Array.from(log), format });
+  if (inTauri()) return await native<string>("save_audit", { hex: bytesToHex(log), format });
   downloadInBrowser(new Blob([log]), `BastionOS-audit.${format}`);
   return null;
 }
