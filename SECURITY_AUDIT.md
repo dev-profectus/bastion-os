@@ -555,7 +555,22 @@ guarded in three ways:
   the lines before you send them to anyone. To ask for help, the diagnostics are the safer choice.
 - Tests pass 71 kinds of secret, random keys and a private key through it, and CI reads the lines of a real container over TLS.
 
+## Who reads the computers and the audit log
+
+- `GET /api/devices` and `GET /api/audit/export` take the signature of a paired computer over the box, what is asked and the number of that request, as the
+  [logs](#what-the-logs-of-the-apps-say) do. In the export it is checked before the chain is read.
+- **The last computer stays.** A revocation is checked when it is asked for and again when it is approved, one at a time: two computers that revoke each other at
+  once leave one. Whoever signs keeps its access, because the others may be lost or broken.
+- **What is signed** is the id and, from the app, the fingerprint. The box refuses it if the two are not of the same computer.
+- **The CSV** has text that anyone on the network wrote, such as the parameters of a request. A test opens it with commas and with semicolons, and no cell
+  may begin as a formula.
+
 ## Known limits
+
+- **The state still shows the keys.** `GET /api/state` gives any device on the network the names and public keys of the paired computers, and `GET /api/audit`
+  the newest entries, because the apps up to 1.13.0 read them without a signature. Public keys open nothing.
+- **Revoking a computer does not change the Emergency Kit.** Whoever saw the current one can still take the box over: make a new one.
+- **The app takes 8 MiB in an answer.** An audit log larger than that, some ten thousand entries, cannot be saved from it.
 
 - TLS hides what is said, not that it is said: addresses, times and sizes can still be seen on the network.
 - A recording made before the update still shows what it showed, such as the recovery key of a pairing done over plain HTTP.

@@ -483,6 +483,16 @@ sleep 70
 - [ ] Com os registos abertos, carrega em **Atualizar**, clica fora da janela e usa a tecla Tab: o foco nunca chega à página de trás. Escape fecha.
 - [ ] Ao fechar, o botão de aprovar só funciona um segundo depois.
 
+### Depois da `v1.13.0`
+
+Só com o código que ainda não saiu numa versão. Na página **Segurança**:
+
+- [ ] **Computadores Emparelhados** mostra este computador, com a data certa, e diz que é o único. Não há botão **Revogar**.
+- [ ] `api devices` e `api audit/export`, na caixa, são recusados: `Only a paired computer can…`.
+- [ ] Guarda o registo de auditoria duas vezes em CSV: ficam dois ficheiros nas Transferências. No Excel, a última linha diz `integrity.sha256` e `valid`, e não há avisos de fórmulas.
+
+Revogar outro computador não se consegue testar numa caixa: ela só aceita um. Está coberto pelos testes automáticos.
+
 ## 17. Reposição de fábrica
 
 **Só numa VM com snapshot**, e com o Syncthing instalado e as cópias automáticas ligadas. Tira o acesso aos computadores emparelhados. Na app, pede ao assistente «reposição de fábrica» e aprova. Na caixa:
