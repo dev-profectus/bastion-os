@@ -51,10 +51,15 @@ ASKED = re.compile(
 NEGATED = re.compile(r"\b(nao|nunca|not|never|dont|don't)\b")
 
 
+def _plain(message: str) -> str:
+    """In small letters and without accents, so that words are found with and without them."""
+    said = unicodedata.normalize("NFKD", message.lower().replace("\u2019", "'"))
+    return "".join(c for c in said if not unicodedata.combining(c))
+
+
 def _wants_automatic(message: str) -> bool | None:
     """Whether the automatic backups are asked for or refused, or None when that is not clear."""
-    said = unicodedata.normalize("NFKD", message.lower().replace("\u2019", "'"))
-    said = REMINDER.sub(" ", "".join(c for c in said if not unicodedata.combining(c)))
+    said = REMINDER.sub(" ", _plain(message))
     off, on, negated = OFF.search(said), ON.search(said), NEGATED.search(said)
     if off:
         return None if on or negated else False
@@ -190,8 +195,8 @@ class LocalAICopilot:
             return None
 
     def _deterministic_intent(self, message: str) -> tuple[str, str, dict[str, Any] | None]:
-        low = message.lower()
-        about_backups = any(k in low for k in ("copia", "cópia", "backup", "salvaguarda"))
+        low = _plain(message)
+        about_backups = any(k in low for k in ("copia", "backup", "salvaguarda"))
 
         if not about_backups and any(
             k in low
@@ -215,7 +220,8 @@ class LocalAICopilot:
             )
 
         if any(k in low for k in ("permitir", "excecao", "allow", "whitelist")):
-            dom_match = DOMAIN_PATTERN.search(low)
+            # As it was written: without its accents it would be the site of somebody else.
+            dom_match = DOMAIN_PATTERN.search(message.lower())
             if dom_match:
                 domain = dom_match.group(1)
                 return (
@@ -245,9 +251,7 @@ class LocalAICopilot:
                 {"action": "backup.verify", "params": {}},
             )
 
-        if about_backups and any(
-            k in low for k in ("automatic", "automátic", "todas as noites", "every night")
-        ):
+        if about_backups and any(k in low for k in ("automatic", "todas as noites", "every night")):
             enabled = _wants_automatic(message)
             if enabled is None:
                 return (

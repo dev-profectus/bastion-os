@@ -64,6 +64,28 @@ def test_the_assistant_does_not_restart_an_app_that_is_not_there(message: str, a
     assert (proposal["action"], proposal["params"]) == ("app.restart", {"app_id": app_id})
 
 
+@pytest.mark.parametrize(
+    "message, action",
+    [
+        ("Reposi\u00e7\u00e3o de f\u00e1brica", "system.factory_reset"),
+        ("Reposicao de fabrica", "system.factory_reset"),
+        ("Podes desligar an\u00fancios?", "shield.pause"),
+        ("Cria uma exce\u00e7\u00e3o para loja.example.com", "shield.allow_domain"),
+        ("Faz uma c\u00f3pia", "backup.run_now"),
+        ("Faz uma co\u0301pia", "backup.run_now"),  # as a Mac writes it
+    ],
+)
+def test_the_assistant_reads_words_with_their_accents(message: str, action: str) -> None:
+    _, _, proposed = create_app().state.copilot._deterministic_intent(message)
+    assert proposed is not None and proposed["action"] == action
+
+
+def test_a_site_with_an_accent_is_not_taken_for_the_one_without_it() -> None:
+    body = {"message": "Permitir caf\u00e9.example.com", "prefer_ollama": False}
+    proposal = TestClient(create_app()).post("/api/ai/chat", json=body).json()["proposal"]
+    assert proposal["params"].get("domain") != "cafe.example.com"
+
+
 @pytest.mark.parametrize("message", ["Reinicia a Nextcloud", "reinicia os ficheiros, por favor"])
 def test_the_assistant_understands_an_order_too(message: str) -> None:
     body = {"message": message, "prefer_ollama": False}
