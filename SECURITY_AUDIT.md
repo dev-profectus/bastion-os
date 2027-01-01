@@ -21,6 +21,10 @@ A fourth review, on 2027-01-01, covered what comes after 1.11.0: the folder sync
 metrics and the panel of the app. It found B33 to B41, fixed before any release with that code. B33, B34, B36, B37 and B41, and the order in
 Portuguese that B38 tells of, were already in **versions up to and including 1.11.0**. None of them opens the box to someone without credentials.
 
+A fifth review, on 2027-01-01, covered what comes after 1.12.0: the last 24 hours of the box, the logs of the apps and both in the desktop
+app. It found B42 to B49, fixed before any release with that code: **no released version has them.** Only a paired computer can read the logs,
+so what was not taken out of them reached that computer and nobody else.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -64,6 +68,14 @@ Portuguese that B38 tells of, were already in **versions up to and including 1.1
 | B39 | P3 | The alerts took sight and colours | The severity is in words, and what is new is announced |
 | B40 | P3 | "Try to restart it" had no button | One in the alert, which only proposes |
 | B41 | P3 | The assistant did not know words with accents | They are found with and without them |
+| B42 | P2 | The logs showed links that open shared folders | The secret part of such an address goes |
+| B43 | P2 | The logs showed password hashes and secrets by other names | More names, and the form of a hash |
+| B44 | P2 | A secret was shown when its name was on an older line | The oldest line and whole lists are hidden |
+| B45 | P3 | Anyone on the network could hide the logs | A key only takes lines that can be part of one |
+| B46 | P3 | A quote inside a name ended it in the logs | Quotes written with a backslash are known |
+| B47 | P3 | The logs of one app could fill the memory of the agent | It keeps 1 MB of them while it reads |
+| B48 | P3 | Odd samples of a box stopped the app | They are checked and counted before they are drawn |
+| B49 | P2 | The keyboard could approve what the logs covered | Nothing behind them answers while they are open |
 
 ## Findings
 
@@ -334,6 +346,52 @@ Portuguese that B38 tells of, were already in **versions up to and including 1.1
 - **Effect:** "reposição de fábrica", "desligar anúncios" and "exceção", written as they should be, got the health of the box for an answer.
 - **Fix:** the accents are taken out before the words are looked for. Not from the name of a site, which would be another one without them.
 
+### B42 · P2 · The logs showed links that open shared folders
+- **Where:** `app_logs.py` of the core. Nextcloud writes the address of each request.
+- **Effect:** `/s/` and 15 letters is all it takes to open a shared folder. Without a digit in them, as in one link of twelve, they were taken
+  for ordinary words.
+- **Fix:** what follows `/s/`, `/call/`, `/api/push/`, an invitation and others like them goes, whatever it looks like.
+
+### B43 · P2 · The logs showed password hashes and secrets by other names
+- **Where:** `app_logs.py` of the core.
+- **Effect:** "pw", "psk", "seed phrase", "recovery code", "sid", "auth=" and "MYSQL_USER=" were shown with their value. So were bcrypt and argon2
+  hashes, which can be attacked at leisure, TOTP seeds without digits and phone numbers.
+- **Fix:** those names, the form `$kind$…` of a hash, and capitals in a row.
+
+### B44 · P2 · A secret was shown when its name was on an older line
+- **Where:** `app_logs.py` of the core and of the agent.
+- **Effect:** after "New passwords:" only the first line of a list was hidden. And the lines move: a password printed below its name was the oldest line
+  for a while, with the name already gone, and was shown. With exactly 200 lines nothing said that there were older ones.
+- **Fix:** the list is hidden for as long as it goes on. When there are older lines, the first one is hidden too. The agent asks for one line more, to know.
+
+### B45 · P3 · Anyone on the network could hide the logs
+- **Where:** `app_logs.py` of the core.
+- **Effect:** everything from `-----BEGIN` on was taken for a private key. A device that asked an app for such an address hid what it did next, and
+  one with `END` hid what it had done before.
+- **Fix:** only lines that can be part of a key go with it: base64 without spaces, and the headers of a PEM file.
+
+### B46 · P3 · A quote inside a name ended it in the logs
+- **Where:** `app_logs.py` of the core.
+- **Effect:** of `"username":"a\"silva"` the part after the quote was shown, and of JSON inside JSON, all but the first name.
+- **Fix:** a quote with a backslash before it is part of the value.
+
+### B47 · P3 · The logs of one app could fill the memory of the agent
+- **Where:** `app_logs.py` of the agent.
+- **Effect:** the last 200 lines are all the 30 MB that Docker keeps when an app writes without line breaks. The agent, which runs as root, held them
+  several times over, 85 MB in a test, once a minute.
+- **Fix:** it keeps the newest 1 MB while it reads, and drops the half line that is left at the start.
+
+### B48 · P3 · Odd samples of a box stopped the app
+- **Where:** `api.ts`, `History.tsx`. It takes a box that somebody else controls.
+- **Effect:** a sample that is not an object, or a few hundred thousand of them, made the first page fail, with the approvals and the alerts in it.
+- **Fix:** the app takes 288 samples and 200 lines at most, and only those of the right kind.
+
+### B49 · P2 · The keyboard could approve what the logs covered
+- **Where:** `LogsDialog.tsx`, `App.tsx`.
+- **Effect:** "Refresh" turned itself off while it waited, and a button that is off loses the focus. So did a click beside the window. Then Tab went on in the
+  page behind it, where Enter approved a request that nobody could see, and Escape did nothing.
+- **Fix:** the page behind is `inert` and approves nothing while the window is open. Tab and Escape work wherever the focus is.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -359,6 +417,18 @@ Portuguese that B38 tells of, were already in **versions up to and including 1.1
 - **The processor:** counters that go back, the time of guests counted twice, and a file that is cut short. An unknown figure is left out.
 - **The folder sync:** only its page is published, on the box itself. It has its own user, no capabilities and a read-only root, which CI checks on a
   running container. Two real devices were not tried.
+
+## What the fifth review tried and did not break
+
+- **Who can read the logs:** no key, another key, a signature for another app or another request, the address without its header, and a computer that was
+  revoked. All got 403, without a word of the logs. Names that are not in the catalogue, paths and commands got 404, without being repeated.
+- **The ring:** three days of samples, a clock that goes back or forward, `NaN`, infinite and huge figures, rows edited by hand, and a place outside the 288.
+  For 12 seconds two threads wrote 10,000 samples while two read and one reset the box: no error, and never more than 288.
+- **The text:** 7,000 random pieces with control characters, colours, right-to-left marks and letters that become 18. None raised an error, and no repeated
+  shape of 64 KB took more than a second.
+- **The file of the agent:** cut short, nested 9,000 deep, of another kind, and with half an emoji.
+- **The window:** HTML in the lines and a status such as `constructor`. React writes text.
+- **The history says something to anyone on the network:** at what times the box works. It is a [choice](#what-the-alerts-and-the-metrics-say), not a finding.
 
 ## How the desktop knows its box
 
@@ -467,16 +537,16 @@ guarded in three ways:
 
 - **Who reads it:** on a real box, a paired computer that signs the box, the service and the number of that request. That number is not in the address,
   so the address that stays in the log of the server cannot be used again. A refusal is not audited, or anyone could fill the audit log.
-- **What is taken out:** whatever follows, on the same line, a word such as "password", "token", "secret", "cookie" or "authorization"; private
-  keys, also when only a part of one is there; long runs of letters and digits; e-mails and URLs with a user; what follows the `?` of a URL; IPv4,
+- **What is taken out:** whatever follows, on the same line, a word such as "password", "token", "secret", "cookie" or "authorization", and the next
+  line or list when it ends there; the hash of a password; the secret part of a link that lets people in; phone numbers that start with `+`; private keys, also when only a part of one is there; long runs of letters and digits; e-mails and URLs with a user; what follows the `?` of a URL; IPv4,
   IPv6 and MAC addresses; and the value of names such as `user=`. Colours and invisible characters go first, because they could hide the word.
   It takes out too much rather than too little.
 - **How much:** 200 lines, 400 characters in each and 48 KiB in all.
 - **Where it is until then:** `bastion-agent` runs `docker logs` once a minute for the five names of the catalogue, and writes to
   `/run/bastion-agent`, in memory, which only root and the group of the core can open. It is in no snapshot, backup, database or diagnostics.
-- **What can still be there:** a short password alone on a line, or after words that say nothing about it, and the names of people, files and sites. Read
+- **What can still be there:** a short password alone on a line, before its name or after words that say nothing about it, and the names of people, files and sites. Read
   the lines before you send them to anyone. To ask for help, the diagnostics are the safer choice.
-- Tests pass 44 kinds of secret, random keys and a private key through it, and CI reads the lines of a real container over TLS.
+- Tests pass 71 kinds of secret, random keys and a private key through it, and CI reads the lines of a real container over TLS.
 
 ## Known limits
 

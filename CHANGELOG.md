@@ -15,6 +15,13 @@ Update the box before the desktop app, and run the provisioner again. A new app 
 - **A real box only shows logs to a paired computer,** which signs each request. Every other reading is a closed list of figures and words; these are free text, and no rule can recognise every secret or name in it. See [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#what-the-logs-of-the-apps-say).
 - The approvals also wait when something covered them for less than a second, such as the window of the logs.
 
+A review of the above, on 2027-01-01, before it was released. Each finding is described in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (B42 to B49).
+
+- The logs no longer show links that open shared folders (B42), password hashes and secrets by names such as "pw" or "seed" (B43), or a secret whose name is on an older line (B44). A quote inside a name does not end it (B46).
+- Nobody on the network can hide the logs by asking for an address with `BEGIN` in it (B45).
+- `bastion-agent` keeps 1 MB at most while it reads the logs of an app (B47).
+- A box cannot stop the app with odd samples (B48), and nothing behind the window of the logs can be approved with the keyboard (B49).
+
 ## [1.12.0] - 2027-01-01
 
 Update the box before the desktop app, and run the provisioner again: the backup script changed. To go back to 1.11.0, remove Syncthing in the app first: that version does not know it.

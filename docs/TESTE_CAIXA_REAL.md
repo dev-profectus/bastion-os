@@ -1,8 +1,8 @@
-# Guião de teste numa caixa real (antes da `v1.12.0`)
+# Guião de teste numa caixa real (`v1.13.0`)
 
-Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para o commit `e9b03d4`.
+Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.13.0`.
 
-**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 15 no dia seguinte, 16 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **O que é novo na `v1.12.0` está nos passos 12 a 16**, e só precisa do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
+**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 16 no dia seguinte, 17 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **Os passos 12 a 15 e o 17 são os da `v1.12.0`, e o que é novo na `v1.13.0` está no 16.** Só precisam do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
 
 ## 0. Antes de começar
 
@@ -12,7 +12,7 @@ Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o 
 - **Se for uma VM, tira um snapshot** com ela desligada. No Windows, com o VirtualBox e o nome da tua VM:
 
 ```powershell
-& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.12
+& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.13
 ```
 
 Entra na caixa por SSH e usa sempre a mesma janela, porque os passos usam estas funções:
@@ -45,14 +45,14 @@ Nos dois casos:
 
 ```bash
 sudo bash /opt/bastion-os/deploy/provision-appliance.sh
-sudo git -C /opt/bastion-os rev-parse --short HEAD
+grep -m 1 '^version' /opt/bastion-os/services/core/pyproject.toml
 systemctl is-active bastion-core bastion-agent
 systemctl is-enabled bastion-backup.timer 'media-bastion\x2dusb.mount'
 ```
 
-**Esperado:** `e9b03d4` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
+**Esperado:** `1.13.0` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
 
-**Se atualizaste uma caixa da `1.10.1` ou da `1.11.0`**, abre a app antes de mudares alguma coisa:
+**Se atualizaste uma caixa da `1.10.1`, da `1.11.0` ou da `1.12.0`**, abre a app antes de mudares alguma coisa:
 
 - [ ] O teu computador continua emparelhado e não pede o código. O nome da caixa, os serviços e o destino das cópias são os mesmos.
 - [ ] Um pedido que ficou por aprovar antes da atualização ainda se consegue confirmar.
@@ -74,7 +74,7 @@ python3 -m venv ~/bastion-teste/.venv
 (cd ~/bastion-teste/services/agent && ../../.venv/bin/pytest -q -rs)
 ```
 
-**Esperado:** `237 passed` (`231 passed` na `v1.12.0`), sem `failed` nem `skipped`. Se falhar algum, para aqui.
+**Esperado:** `240 passed`, sem `failed` nem `skipped`. Se falhar algum, para aqui.
 
 ## 2. App e emparelhamento
 
@@ -450,7 +450,40 @@ São precisos dois avisos de gravidade diferente. Enche o disco como no passo 13
 - [ ] Com o Narrador do Windows (`Ctrl+Win+Enter`), um aviso novo é anunciado uma vez, e não se repete a cada minuto.
 - [ ] No assistente, sem o modelo local: «reinicia a Nextcloud» propõe reiniciar os ficheiros.
 
-## 16. Reposição de fábrica
+## 16. Histórico e registos
+
+Com a caixa ligada há mais de uma hora:
+
+```bash
+api 'metrics/history?hours=24' | python3 -m json.tool | tail -n 12
+sudo python3 -c "import sqlite3; print(sqlite3.connect('file:/var/lib/bastion/core.db?mode=ro', uri=True).execute('SELECT COUNT(*) FROM metric_samples').fetchone()[0])"
+api apps/vaultwarden/logs; echo
+sudo stat -c '%a %U:%G %n' /run/bastion-agent /run/bastion-agent/logs.json
+```
+
+- [ ] As amostras só têm datas e percentagens. O número de linhas nunca passa de `288`, nem ao fim de dois dias.
+- [ ] Os registos pedidos assim, sem assinatura, são recusados: `Only a paired computer can read the logs`.
+- [ ] A pasta é `750 root:bastion` e o ficheiro `640 root:bastion`.
+- [ ] Na app, as três linhas batem certo com o que a caixa fez. Uma hora com ela desligada é uma falha na linha, e não uma linha reta.
+
+**Segredos nos registos** (B42 a B46). Faz a Nextcloud escrever endereços inventados e espera que o agente os recolha:
+
+```bash
+for p in s/CanarioSemDigit 'x?token=canario1' 'pw=canario2' '-----BEGIN' status.php; do curl -s -o /dev/null "http://127.0.0.1:8082/$p"; done
+sudo docker logs --tail 20 bastion-nextcloud 2>&1 | grep -ci canario
+sleep 70
+```
+
+- [ ] O comando diz `3`. Se disser `0`, a Nextcloud não escreve os pedidos, e este teste não prova nada.
+- [ ] Na app, em **Ver registos** dos ficheiros, não aparece «canario». A linha de `status.php`, depois da que tem `BEGIN`, continua lá.
+- [ ] Os registos das cinco apps leem-se bem. Procura neles o teu nome, o teu email e as tuas palavras-passe: qualquer palavra-passe é uma falha.
+
+**A janela** (B49), com um pedido por aprovar na página inicial:
+
+- [ ] Com os registos abertos, carrega em **Atualizar**, clica fora da janela e usa a tecla Tab: o foco nunca chega à página de trás. Escape fecha.
+- [ ] Ao fechar, o botão de aprovar só funciona um segundo depois.
+
+## 17. Reposição de fábrica
 
 **Só numa VM com snapshot**, e com o Syncthing instalado e as cópias automáticas ligadas. Tira o acesso aos computadores emparelhados. Na app, pede ao assistente «reposição de fábrica» e aprova. Na caixa:
 
@@ -466,7 +499,7 @@ sudo ls /srv/bastion/apps/syncthing/data
 
 Os outros serviços e todos os dados ficam: uma reposição não apaga o disco. Antes de dares a caixa a alguém, apaga-o.
 
-## 17. Limpar
+## 18. Limpar
 
 O restauro deixa as palavras-passe dos serviços em `/srv/bastion/restores/latest`, por isso apaga-o:
 
@@ -476,11 +509,11 @@ sudo rm -rf /srv/bastion/restores/latest
 rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini ~/syncthing.txt ~/metricas.txt
 ```
 
-O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.12`.
+O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.13`.
 
 ## Resultados
 
-| Passo | O que prova | Bloqueia a `v1.12.0`? | Resultado |
+| Passo | O que prova | Bloqueia a `v1.13.0`? | Resultado |
 | :-: | :-- | :-: | :-- |
 | 1 | Instalar ou atualizar (Ubuntu: …) | Sim | |
 | 2 | Emparelhar e configurar | Sim | |
@@ -497,6 +530,7 @@ O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o u
 | 13 | Avisos: serviço, Docker, agente e disco | Sim | |
 | 14 | Alertas e métricas por TLS, CPU e atalho do core | Sim | |
 | 15 | Painel, teclado e Narrador | Sim, exceto o Narrador | |
-| 16 | Reposição de fábrica | Sim | |
+| 16 | Histórico, registos sem segredos e a sua janela | Sim | |
+| 17 | Reposição de fábrica | Sim | |
 
 **Se algo falhar**, guarda a versão do Ubuntu, o passo, o texto que a app mostrou, o diagnóstico em Markdown e a saída de `registo`. Lê o `registo` antes de o partilhares, porque pode ter nomes de ficheiros. Nunca partilhes `/etc/bastion/` (chave das cópias, código e segredo da caixa).
