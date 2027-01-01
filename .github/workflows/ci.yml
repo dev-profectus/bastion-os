@@ -170,6 +170,56 @@ jobs:
 
           sudo docker rm -f bastion-vaultwarden bastion-syncthing
           expect ""
+      - name: That box keeps a history, and shows the lines of an app without their secrets
+        run: |
+          # As root writes them, so that Docker has real ones from both outputs of a container.
+          sudo docker run -d --name bastion-vaultwarden busybox:1.37 sh -c \
+            'echo Ready to serve; echo db_password=ci-marker-1; echo "Authorization: Bearer ci-marker-2"
+             echo "client 192.168.77.8 is ci-marker-3@example.org" >&2; exec sleep 600'
+          sudo cp /var/lib/bastion/box_tls.crt "$RUNNER_TEMP/box.crt"
+          sudo chmod 0644 "$RUNNER_TEMP/box.crt"
+          echo "127.0.0.1 bastion.local" | sudo tee -a /etc/hosts > /dev/null
+          code="$(sudo grep '^BASTION_PAIRING_CODE=' /etc/bastion/core.env | cut -d= -f2)"
+          echo "::add-mask::$code"
+          CODE="$code" PYTHONPATH=services/core/tests python - "$RUNNER_TEMP/box.crt" <<'PY'
+          import os, secrets, ssl, sys, time
+          import httpx
+          from owner import logs_params, new_key, pair
+
+          tls = ssl.create_default_context(cafile=sys.argv[1])
+          tls.verify_flags &= ~ssl.VERIFY_X509_STRICT  # a box signs its own certificate
+          box = httpx.Client(base_url="https://bastion.local:8420", verify=tls, timeout=30)
+
+          [*_, sample] = box.get("/api/metrics/history").raise_for_status().json()["samples"]
+          print(sample)
+          assert all(0 <= sample[name] <= 100 for name in ("cpu_percent", "ram_percent", "disk_percent"))
+
+          key, public = new_key()
+          pair(box, public, code=os.environ["CODE"]).raise_for_status()
+          def ask(service="vaultwarden"):
+              nonce = secrets.token_hex(16)
+              signed = logs_params(box, key, public, service, nonce)
+              return box.get(f"/api/apps/{service}/logs", params=signed, headers={"X-Bastion-Nonce": nonce})
+
+          deadline = time.monotonic() + 100  # the agent collects them once a minute
+          while (said := ask().raise_for_status()).json()["status"] != "ok" and time.monotonic() < deadline:
+              time.sleep(5)
+          print(*said.json()["lines"], sep="\n")
+          assert said.json()["status"] == "ok" and "Ready to serve" in said.json()["lines"]
+          assert len(said.json()["lines"]) == 4
+          assert "marker" not in said.text and "192.168" not in said.text
+          assert said.headers["cache-control"] == "no-store"
+          assert ask("adguard").json()["status"] == "off"
+          assert ask("portainer").status_code == 404
+          assert box.get("/api/apps/vaultwarden/logs").status_code == 403
+          PY
+
+          test "$(sudo stat -c '%a %U:%G' /run/bastion-agent)" = "750 root:bastion"
+          test "$(sudo stat -c '%a %U:%G' /run/bastion-agent/logs.json)" = "640 root:bastion"
+          if cat /run/bastion-agent/logs.json; then exit 1; fi
+          if sudo grep -r ci-marker /var/lib/bastion; then exit 1; fi
+          if sudo journalctl -u bastion-core -u bastion-agent | grep ci-marker; then exit 1; fi
+          sudo docker rm -f bastion-vaultwarden
 
   python-agent:
     name: Host Agent (Pytest & Ruff, ${{ matrix.os }})
