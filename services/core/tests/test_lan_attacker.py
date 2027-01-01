@@ -13,6 +13,7 @@ from owner import new_key, pair, reject_body
 
 from bastion_core.ai_copilot import LLMPlanOutput
 from bastion_core.app import create_app
+from bastion_core.audit_export import json_entry, to_csv
 from bastion_core.limits import RequestLimiter
 
 JSON = {"content-type": "application/json"}
@@ -72,7 +73,6 @@ READS = (
     "/api/alerts",
     "/api/queue",
     "/api/audit",
-    "/api/audit/export",
     "/api/metrics",
 )
 
@@ -120,7 +120,10 @@ def test_a_box_already_poisoned_answers_again(params: str, tmp_path: Path) -> No
     assert [client.get(path).status_code for path in READS] == [200] * len(READS)
     assert [p["id"] for p in client.get("/api/state").json()["pending_actions"]] == [good.id]
     assert client.get("/api/audit").json()["chain_valid"] is True
-    assert client.get("/api/audit/export").json()["entries_checked"] == 3
+    assert client.get("/api/audit/verify").json()["entries_checked"] == 3
+    report, rows = client.app.state.engine.audit.export_persisted()
+    json.dumps([json_entry(row) for row in rows], allow_nan=False).encode()
+    assert to_csv(rows, report).encode()
 
 
 def restart(client: TestClient):

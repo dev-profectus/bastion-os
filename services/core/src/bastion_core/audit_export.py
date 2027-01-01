@@ -6,7 +6,10 @@ import csv
 import io
 import json
 import math
+import re
 from typing import Any
+
+from bastion_core.models import AuditVerification
 
 COLUMNS = (
     "seq",
@@ -22,8 +25,12 @@ COLUMNS = (
     "entry_hash",
 )
 
-# A spreadsheet evaluates a cell starting with one of these as a formula.
-FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# A spreadsheet evaluates a cell starting with one of these as a formula. The wide ones count in
+# some languages.
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
+# Where the system uses a comma for decimals, as in Portugal, a spreadsheet cuts the file at each
+# semicolon, and a quote that is not the first thing in a cell does not protect it.
+INNER_FORMULA = re.compile(r"([;\r\n][\s\"']*)(?=[=+\-@＝＋－＠])")
 
 
 def _plain(value: Any) -> Any:
@@ -63,13 +70,29 @@ def csv_cell(value: Any) -> str:
     if value is None:
         return ""
     text = str(_plain(value))
-    return f"'{text}" if text.startswith(FORMULA_PREFIXES) else text
+    text = INNER_FORMULA.sub(r"\1'", text)
+    return f"'{text}" if text.lstrip(" ").startswith(FORMULA_PREFIXES) else text
 
 
-def to_csv(rows: list[dict[str, Any]]) -> str:
-    """RFC 4180 CSV (CRLF, doubled quotes) with every cell defused against formulas."""
+def integrity(report: AuditVerification) -> dict[str, Any]:
+    """What the check of the chain found when the file was made."""
+    return {"algorithm": "SHA-256", **report.model_dump()}
+
+
+def to_csv(rows: list[dict[str, Any]], report: AuditVerification) -> str:
+    """RFC 4180 CSV (CRLF, doubled quotes) with every cell defused against formulas.
+
+    The last row is the check of the chain, in the same columns. It is the only one without `seq`.
+    """
+    said = integrity(report)
+    summary = {
+        "action": "integrity.sha256",
+        "status": "valid" if report.valid else "broken",
+        "details_json": json.dumps(said, sort_keys=True, separators=(",", ":")),
+        "entry_hash": report.head_hash,
+    }
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(COLUMNS)
-    writer.writerows([csv_cell(row.get(column)) for column in COLUMNS] for row in rows)
+    writer.writerows([csv_cell(row.get(column)) for column in COLUMNS] for row in [*rows, summary])
     return buffer.getvalue()

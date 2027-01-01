@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from bastion_core.crypto import (
+    audit_export_signing_message,
     devices_signing_message,
     logs_signing_message,
     pairing_key,
@@ -79,6 +80,11 @@ def logs_params(client, key, public: str, service: str, nonce: str) -> dict:
 
 def devices_params(client, key, public: str, nonce: str) -> dict:
     return signed(key, public, devices_signing_message(box_key(client), nonce))
+
+
+def export_params(client, key, public: str, fmt: str, nonce: str) -> dict:
+    message = audit_export_signing_message(box_key(client), fmt, nonce)
+    return {"format": fmt, **signed(key, public, message)}
 
 
 def claim_body(client, public: str, recovery_key: str, *, box: str | None = None, **over) -> dict:

@@ -27,6 +27,7 @@ from bastion_core.audit import AuditLog
 from bastion_core.catalog import load_catalog
 from bastion_core.crypto import (
     approval_signing_message,
+    audit_export_signing_message,
     devices_signing_message,
     logs_signing_message,
     pairing_key,
@@ -48,6 +49,7 @@ from bastion_core.models import (
     AppManifest,
     AppRuntimeState,
     AppStatus,
+    AuditVerification,
     BackupRun,
     BackupState,
     BackupTarget,
@@ -812,6 +814,19 @@ class BastionSimulator:
                     for device in self.paired_devices
                 ]
             )
+
+    def audit_export(
+        self, fmt: str, *, nonce: str, device_public_key: str | None, signature: str | None
+    ) -> tuple[AuditVerification, list[dict[str, Any]]]:
+        """Who asks is checked before the whole chain is read."""
+        self.require_reader(
+            audit_export_signing_message(self.identity.public_key, fmt, nonce),
+            nonce=nonce,
+            device_public_key=device_public_key,
+            signature=signature,
+            what="export the audit log",
+        )
+        return self.audit.export_persisted()
 
     def _require_revocable(self, params: dict[str, Any], *, signer: str | None = None) -> None:
         """Whoever revokes keeps the access, so there is always one computer that works.

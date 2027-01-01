@@ -10,9 +10,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from owner import export_params, new_key
+from test_queue_integrity import Box
 
 from bastion_core.app import create_app
-from bastion_core.audit_export import COLUMNS
+from bastion_core.audit_export import COLUMNS, FORMULA_PREFIXES
+from bastion_core.crypto import audit_export_signing_message
 from bastion_core.models import ActionTier
 
 
@@ -43,7 +46,9 @@ def _sql(db: Path, statement: str) -> None:
 def _csv_rows(client: TestClient) -> list[dict[str, str]]:
     response = client.get("/api/audit/export", params={"format": "csv"})
     assert response.status_code == 200
-    return list(csv.DictReader(io.StringIO(response.text, newline="")))
+    *rows, check = csv.DictReader(io.StringIO(response.text, newline=""))
+    assert (check["seq"], check["action"]) == ("", "integrity.sha256")
+    return rows
 
 
 def test_json_is_the_default_and_matches_verify(tmp_path: Path) -> None:
@@ -53,7 +58,7 @@ def test_json_is_the_default_and_matches_verify(tmp_path: Path) -> None:
     verify = client.get("/api/audit/verify").json()
 
     assert response.headers["content-type"] == "application/json"
-    assert set(body) == {"valid", "entries_checked", "head_hash", "entries"}
+    assert set(body) == {"valid", "entries_checked", "head_hash", "integrity", "entries"}
     assert body["valid"] is True
     assert body["entries_checked"] == 3
     assert body["head_hash"] == verify["head_hash"] == body["entries"][-1]["entry_hash"]
@@ -63,7 +68,9 @@ def test_json_is_the_default_and_matches_verify(tmp_path: Path) -> None:
 
 def test_empty_chain() -> None:
     client = _client(":memory:")
-    assert client.get("/api/audit/export").json() == {
+    body = client.get("/api/audit/export").json()
+    assert body.pop("integrity")["valid"] is True
+    assert body == {
         "valid": True,
         "entries_checked": 0,
         "head_hash": None,
@@ -93,7 +100,8 @@ def test_unknown_format_is_rejected(fmt: str) -> None:
         "-2+3",
         "@SUM(A1)",
         "\t=1+1",
-        "\r=1+1",
+        "＝1+1",
+        "  =1+1",
     ],
 )
 def test_csv_defuses_formulas(tmp_path: Path, payload: str) -> None:
@@ -102,12 +110,12 @@ def test_csv_defuses_formulas(tmp_path: Path, payload: str) -> None:
 
 
 def test_csv_quoting_survives_a_round_trip(tmp_path: Path) -> None:
-    client = _client(tmp_path / "audit.db", 'x";=1+1')
+    client = _client(tmp_path / "audit.db", 'x"; y')
     text = client.get("/api/audit/export?format=csv").text
     assert text.startswith(",".join(COLUMNS) + "\r\n")
-    assert '"x"";=1+1"' in text
+    assert '"x""; y"' in text
     (row,) = _csv_rows(client)
-    assert row["actor"] == 'x";=1+1'
+    assert row["actor"] == 'x"; y'
     assert row["summary_pt"] == 'ação "0", com vírgula\ne linha'
     assert json.loads(row["details_json"]) == {"i": 0}
 
@@ -151,3 +159,88 @@ def test_export_never_writes_to_the_database(tmp_path: Path) -> None:
         assert observer.execute("PRAGMA data_version").fetchone()[0] == before
     finally:
         observer.close()
+
+
+NASTY = ["=1+1", "+1", "-1", "@A1", "\t=1", "\r=1", "\n=1", "＝1"]
+NASTY += [f"x{sep}{gap}=1+1;" for sep in (";", "\r", "\n", "\r\n") for gap in ("", " ", '"', "\t")]
+
+
+def test_no_cell_is_a_formula_wherever_the_file_is_opened(tmp_path: Path) -> None:
+    """Anyone on the network can have text of theirs in the log: the parameters of a request."""
+    client = _client(tmp_path / "audit.db", *NASTY)
+    for text in NASTY:
+        body = {"action": "app.restart", "params": {"app_id": text}}
+        assert client.post("/api/actions/propose", json=body).status_code == 200
+    text = client.get("/api/audit/export?format=csv").text
+    for separator in (",", ";"):  # the second one where a comma is for decimals
+        cells = [
+            cell
+            for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+            for cell in row
+        ]
+        assert len(cells) > 2 * len(NASTY)
+        signs = tuple(sign for sign in FORMULA_PREFIXES if sign.strip())
+        assert [c for c in cells if c.lstrip(" \t\r\n\"").startswith(signs)] == []
+
+
+def test_the_check_of_the_chain_goes_with_the_file(tmp_path: Path) -> None:
+    db = tmp_path / "audit.db"
+    client = _client(db, "a", "b", "c")
+
+    def checks() -> tuple[dict, dict]:
+        text = client.get("/api/audit/export?format=csv").text
+        *_, last = csv.DictReader(io.StringIO(text, newline=""))
+        return client.get("/api/audit/export").json()["integrity"], last
+
+    said, last = checks()
+    verify = client.get("/api/audit/verify").json()
+    assert said == {"algorithm": "SHA-256", **verify}
+    assert (said["valid"], said["entries_checked"], said["total_entries"]) == (True, 3, 3)
+    assert json.loads(last["details_json"]) == said
+    assert (last["status"], last["entry_hash"]) == ("valid", verify["head_hash"])
+
+    _sql(db, "UPDATE audit_log SET actor = 'intruder' WHERE seq = 2")
+    said, last = checks()
+    assert (said["valid"], said["broken_at"], said["total_entries"]) == (False, 2, 3)
+    assert (last["status"], last["entry_hash"]) == ("broken", "")
+    assert json.loads(last["details_json"]) == said
+
+
+@pytest.mark.parametrize("fmt", ["json", "csv"])
+def test_a_real_box_gives_it_to_a_paired_computer_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: str
+) -> None:
+    box = Box(tmp_path / "live.db")
+    client, nonce = box.client, "0123456789abcdef" * 2
+    good = export_params(client, box.key, box.public, fmt, nonce)
+    other = "csv" if fmt == "json" else "json"
+
+    def ask(params: dict, header: str = nonce):
+        return client.get("/api/audit/export", params=params, headers={"X-Bastion-Nonce": header})
+
+    reply = ask(good)
+    assert (reply.status_code, "wizard.pair" in reply.text) == (200, True)
+    assert reply.headers["cache-control"] == "no-store"
+    assert reply.headers["x-content-type-options"] == "nosniff"
+
+    def walked() -> None:
+        raise AssertionError("the chain was read before asking who wants it")
+
+    monkeypatch.setattr(client.app.state.engine.audit, "export_persisted", walked)
+    refused = [
+        ask({"format": fmt}),
+        ask({**good, "signature": "00" * 64}),
+        ask({**good, "format": other}),
+        ask(good, ""),
+        ask(good, "f" * 32),
+        ask(export_params(client, *new_key(), fmt, nonce)),
+    ]
+    assert [r.status_code for r in refused] == [403] * len(refused)
+    assert not any("wizard.pair" in r.text for r in refused)
+
+
+def test_the_desktop_signs_the_same_words() -> None:
+    vectors = Path(__file__).resolve().parents[3] / "apps/desktop/src/protocol-vectors.json"
+    said = json.loads(vectors.read_text(encoding="utf-8"))["audit_export"]
+    message = said.pop("message")
+    assert audit_export_signing_message(**said).decode() == message

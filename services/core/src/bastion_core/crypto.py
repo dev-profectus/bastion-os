@@ -128,6 +128,10 @@ def devices_signing_message(box_public_key: str, nonce: str) -> bytes:
     return f"devices.read:{box_public_key}:{nonce}".encode()
 
 
+def audit_export_signing_message(box_public_key: str, fmt: str, nonce: str) -> bytes:
+    return f"audit.export:{box_public_key}:{fmt}:{nonce}".encode()
+
+
 def verify_ed25519(public_key_str: str | None, message: bytes, signature_hex: str | None) -> bool:
     if not public_key_str or not signature_hex:
         return False

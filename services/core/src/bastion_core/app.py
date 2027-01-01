@@ -17,7 +17,7 @@ from bastion_core import __version__, history, metrics
 from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, OllamaStatus
 from bastion_core.alerts import report as alerts_report
 from bastion_core.app_logs import AppLogs
-from bastion_core.audit_export import json_entry, safe_details, to_csv
+from bastion_core.audit_export import integrity, json_entry, safe_details, to_csv
 from bastion_core.diagnostics import to_markdown
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.hosts import HostFilter
@@ -366,22 +366,35 @@ def create_app(
 
     @api.get("/api/audit/export", dependencies=walking)
     def export_audit(
+        request: Request,
         fmt: Literal["json", "csv"] = Query(default="json", alias="format"),
+        device_public_key: str | None = Query(default=None, max_length=256),
+        signature: str | None = Query(default=None, max_length=256),
     ) -> Response:
-        """Read-only download of the whole persisted chain, for offline safekeeping."""
-        report, rows = engine.audit.export_persisted()
+        """The whole persisted chain, for a paired computer to keep away from the box."""
+        try:
+            report, rows = engine.audit_export(
+                fmt,
+                nonce=request.headers.get(NONCE_HEADER, ""),
+                device_public_key=device_public_key,
+                signature=signature,
+            )
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         headers = {
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": f'attachment; filename="bastion-audit.{fmt}"',
         }
         if fmt == "csv":
-            return Response(to_csv(rows), media_type="text/csv; charset=utf-8", headers=headers)
+            text = to_csv(rows, report)
+            return Response(text, media_type="text/csv; charset=utf-8", headers=headers)
         return JSONResponse(
             {
                 "valid": report.valid,
                 "entries_checked": report.entries_checked,
                 "head_hash": report.head_hash,
+                "integrity": integrity(report),
                 "entries": [json_entry(row) for row in rows],
             },
             headers=headers,
