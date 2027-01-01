@@ -142,3 +142,63 @@ test("there is nothing to press for an app that is not known, or for another ale
   );
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test("nothing that the box sends becomes a part of the page", () => {
+  const html = `<img src=x onerror="alert(1)"><script>alert(1)</script>{n}`;
+  const everywhere = { code: html, severity: html, service: html, pt: html, en: html };
+  const number = { value: html as unknown as number };
+  const { container } = render(
+    <AlertsPanel
+      onRestart={onRestart}
+      t={copy.en}
+      alerts={[
+        alert({ ...everywhere, ...number }),
+        alert({ ...everywhere, ...number, code: "disk_full" }),
+        alert({ ...everywhere, code: "service_down" }),
+      ]}
+    />
+  );
+  expect(container.querySelector("img, script, button")).toBeNull();
+  expect(container.innerHTML).not.toMatch(/onerror|alert\(1\)|\{n\}/);
+  screen.getAllByRole("listitem").forEach((row) => {
+    expect(row.textContent).toBe("Attention: " + copy.en.alertUnknown);
+  });
+});
+
+test("a long list with the same alert twice is shown whole and without complaints", () => {
+  const complaints = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const many = Array.from({ length: 60 }, (_, i) => alert({ value: i, severity: i % 2 ? "info" : "critical" }));
+  const { rerender } = render(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={many} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(60);
+  rerender(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={many.slice(0, 2)} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(complaints).not.toHaveBeenCalled();
+  complaints.mockRestore();
+});
+
+test.each(["pt", "en"] as const)("every sentence has what it needs in %s", (lang) => {
+  const t = copy[lang];
+  const needs: Record<string, string[]> = {
+    alertsCount: ["{n}"],
+    alertDisk: ["{n}"],
+    alertRam: ["{n}"],
+    alertReadings: ["{n}"],
+    alertService: ["{service}"],
+  };
+  for (const key of Object.keys(copy.pt).filter((name) => /^(alert|severity)/.test(name))) {
+    expect(t[key], key).toBeTruthy();
+    expect(t[key].match(/\{\w+\}/g) ?? [], key).toEqual(needs[key] ?? []);
+  }
+});
+
+test("the panel changes its words with the language, and the button keeps its app", () => {
+  const down = [alert({ code: "service_down", severity: "critical", service: "syncthing" })];
+  const { rerender } = render(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={down} />);
+  expect(screen.getByRole("button", { name: "Reiniciar: Sincronização de Pastas" })).toBeTruthy();
+  rerender(<AlertsPanel onRestart={onRestart} t={copy.en} alerts={down} />);
+  const button = screen.getByRole("button", { name: "Restart: Folder Sync" });
+  button.focus();
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(onRestart.mock.calls).toEqual([["syncthing"]]);
+});
