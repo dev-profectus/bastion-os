@@ -356,15 +356,18 @@ jobs:
           backup 0 usb
           backup 0  # by hand, to where the last one went
           copies() { sudo grep -o '"snapshots_count": [0-9]*' /var/lib/bastion/backup-status.json | grep -o '[0-9]*$'; }
-          # Of those of one day restic keeps the last one, and the first of all until there are enough.
-          test "$(copies)" = 2
+          test "$(copies)" = 2  # those of the last 14 days all stay
+          for day in 1 2 3 4; do
+            sudo RESTIC_PASSWORD_FILE=/etc/bastion/restic.key restic -r /media/bastion-usb/bastion-restic \
+              backup --quiet --time "2020-01-0$day 12:00:00" /srv/bastion/apps /var/lib/bastion/backups/dumps
+          done
           # With a policy that is damaged nothing old goes, and with one that is not it does.
           echo 'keep_daily=0' | sudo tee /etc/bastion/backup-policy.conf > /dev/null
           backup 1 usb
-          test "$(copies)" = 3
+          test "$(copies)" = 7
           printf 'keep_daily=3\nkeep_weekly=1\nkeep_monthly=1\n' | sudo tee /etc/bastion/backup-policy.conf > /dev/null
           backup 0 usb
-          test "$(copies)" = 2
+          test "$(copies)" = 6  # the four of today, and two old days to make three
           sudo cat /var/lib/bastion/backup-status.json
           sudo bash deploy/scripts/bastion-verify.sh
           sudo fallocate -l 2G /media/bastion-usb/something-else
