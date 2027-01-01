@@ -15,8 +15,9 @@ from bastion_core.recovery import ALPHABET
 
 MAX_DEVICES = 5
 LIFETIME = 600  # seconds, for the code and again for the approval
-# Of all computers together: each address also has a limit per minute.
-MAX_FAILURES = 20
+# Of all computers together: each address also has five a minute, so it takes many of them to end an
+# invitation before its time. Of 2^40 codes, a thousand guesses are still nothing.
+MAX_FAILURES = 1000
 
 
 def new_code() -> str:

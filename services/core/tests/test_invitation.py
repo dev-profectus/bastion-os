@@ -28,7 +28,7 @@ from owner import (
 from test_devices import VECTORS, YES, Other, _ids
 from test_queue_integrity import Box
 
-from bastion_core import invitation
+from bastion_core import invitation, simulator
 from bastion_core.app import create_app
 from bastion_core.crypto import invite_signing_message, join_proof
 from bastion_core.models import JoinRequest
@@ -210,10 +210,15 @@ def test_what_does_not_prove_the_code_is_refused(box: Box) -> None:
     assert client.post("/api/devices/join", json=good).status_code == 200
 
 
-def test_guessing_ends_the_invitation(box: Box) -> None:
+def test_one_address_cannot_end_an_invitation_before_its_time() -> None:
+    assert invitation.MAX_FAILURES >= 20 * 5 * invitation.LIFETIME / 60  # nor can twenty
+
+
+def test_guessing_ends_the_invitation(box: Box, monkeypatch) -> None:
+    monkeypatch.setattr(simulator, "MAX_FAILURES", 20)
     code, engine = _code(box), box.app.state.engine
     wrong = JoinRequest.model_validate(join_body(box.client, New(box).public, "ADD-AAAA-AAAA"))
-    for _ in range(invitation.MAX_FAILURES):
+    for _ in range(20):
         with pytest.raises(GuardrailError):
             engine.join(wrong)
     count = box.client.get("/api/audit").json()["count"]
