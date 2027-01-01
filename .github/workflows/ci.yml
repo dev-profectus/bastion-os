@@ -191,7 +191,7 @@ jobs:
           CODE="$code" PYTHONPATH=services/core/tests python - "$RUNNER_TEMP/box.crt" <<'PY'
           import os, secrets, ssl, sys, time
           import httpx
-          from owner import logs_params, new_key, pair
+          from owner import devices_params, export_params, logs_params, new_key, pair
 
           tls = ssl.create_default_context(cafile=sys.argv[1])
           tls.verify_flags &= ~ssl.VERIFY_X509_STRICT  # a box signs its own certificate
@@ -221,6 +221,21 @@ jobs:
           assert ask("adguard").json()["status"] == "off"
           assert ask("portainer").status_code == 404
           assert box.get("/api/apps/vaultwarden/logs").status_code == 403
+
+          nonce = secrets.token_hex(16)
+          def read(path, params):
+              return box.get(path, params=params, headers={"X-Bastion-Nonce": nonce})
+          listed = read("/api/devices", devices_params(box, key, public, nonce)).raise_for_status()
+          [me] = listed.json()["devices"]
+          assert me["current"] and len(me["fingerprint"]) == 12 and public[8:] not in listed.text
+          revoke = {"action": "device.revoke", "params": {"device_id": me["id"]}}
+          assert box.post("/api/actions/propose", json=revoke).status_code == 400
+          for fmt in ("json", "csv"):
+              saved = read("/api/audit/export", export_params(box, key, public, fmt, nonce)).raise_for_status()
+              assert "wizard.pair" in saved.text and "SHA-256" in saved.text
+              assert saved.headers["cache-control"] == "no-store"
+              assert box.get("/api/audit/export", params={"format": fmt}).status_code == 403
+          assert box.get("/api/devices").status_code == 403
           PY
 
           test "$(sudo stat -c '%a %U:%G' /run/bastion-agent)" = "750 root:bastion"
