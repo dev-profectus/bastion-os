@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import stat
-import subprocess
+import sys
+import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -21,18 +23,17 @@ class Docker:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, **says: Any) -> None:
         self.says, self.calls = says, []
-        monkeypatch.setattr(app_logs.subprocess, "run", self.run)
+        monkeypatch.setattr(app_logs, "_newest", self.newest)
 
-    def run(self, cmd: list[str], **options: Any) -> subprocess.CompletedProcess[bytes]:
+    def newest(self, cmd: list[str]) -> tuple[int, bytes, bool]:
         self.calls.append(cmd)
         assert cmd[:3] == ["docker", "logs", "--tail"] and int(cmd[3]) == app_logs.LINES + 1
-        assert options["timeout"] <= 10 and "shell" not in options
         said = self.says.get(cmd[4].removeprefix("bastion-"))
         if isinstance(said, Exception):
             raise said
         if said is None:
-            return subprocess.CompletedProcess(cmd, 1, stdout=b"Error: No such container")
-        return subprocess.CompletedProcess(cmd, 0, stdout=said)
+            return 1, b"Error: No such container", False
+        return 0, said, False
 
 
 def test_only_the_apps_that_are_there_are_asked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,7 +55,7 @@ def test_only_the_apps_that_are_there_are_asked(monkeypatch: pytest.MonkeyPatch)
 
 def test_much_text_is_cut_from_the_oldest(monkeypatch: pytest.MonkeyPatch) -> None:
     many = "".join(f"line {n}\n" for n in range(1000)).encode()
-    long = b"old\n" + b"x" * 30_000_000 + b"\nnew\n"
+    long = b"old\n" + b"x" * 300_000 + b"\nnew\n"
     wide = b"".join(bytes([65 + n]) * 4000 + b"\n" for n in range(26))
     Docker(monkeypatch, vaultwarden=many, adguard=long, syncthing=wide)
     logs = app_logs.collect_logs({"vaultwarden": ON, "adguard": ON, "syncthing": ON})
@@ -69,9 +70,35 @@ def test_much_text_is_cut_from_the_oldest(monkeypatch: pytest.MonkeyPatch) -> No
     assert sum(len(line) + 1 for line in logs["syncthing"]["lines"]) <= app_logs.APP_CHARS
 
 
-@pytest.mark.parametrize(
-    "error", [subprocess.TimeoutExpired("docker", 10), FileNotFoundError("docker")]
-)
+def test_a_line_without_end_does_not_fill_the_memory() -> None:
+    """The last 200 lines of an app may be all that Docker keeps of it, which is 30 MB."""
+    script = "import sys; w = sys.stdout.write; w('old\\n' + 'x' * 30_000_000 + 'end\\nnew\\n')"
+    tracemalloc.start()
+    try:
+        code, text, cut = app_logs._newest([sys.executable, "-c", script])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert (code, text.split(), cut) == (0, [b"new"], True)  # never the end of a line alone
+    assert peak < 8 * 1024 * 1024
+
+
+def test_what_docker_says_is_read_whole() -> None:
+    script = "import sys; print('one', flush=True); print('two', file=sys.stderr); sys.exit(3)"
+    code, text, cut = app_logs._newest([sys.executable, "-c", script])
+    assert (code, text.split(), cut) == (3, [b"one", b"two"], False)
+
+
+def test_a_docker_that_does_not_answer_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_logs, "WAIT_SECONDS", 0.5)
+    script = "import time; print(1, flush=True); time.sleep(20)"
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        app_logs._newest([sys.executable, "-c", script])
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("error", [TimeoutError("docker"), FileNotFoundError("docker")])
 def test_a_docker_that_hangs_is_asked_once(
     monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
