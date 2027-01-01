@@ -187,6 +187,7 @@ To update an installed appliance, follow the steps at the end of [`SECURITY_AUDI
 - [x] **`v1.11.0`** — Backups every night, turned on by the owner with a signature, a USB drive that the box mounts by itself, failures that show in the app, a service monitor (Uptime Kuma) and diagnostics to share (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B24–B32).
 - [x] **`v1.12.0`** — Folder sync (Syncthing), what is wrong with the box in one place (`GET /api/alerts` and a panel in the app), more figures in `GET /api/metrics`, and the processor measured (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B33–B41).
 - [x] **`v1.13.0`** — The last 24 hours of the box in the app, and the last lines of each app without the secrets in them, for paired computers only (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B42–B50).
+- [x] **`v1.14.0`** — Up to five paired computers, each let in with a code and the approval of another, and taken out again, and the audit log saved by paired computers only (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md), B51–B57).
 
 ## License
 

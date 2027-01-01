@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.14.0] - 2027-01-01
+
 Update the box before the desktop app, and run the provisioner again. A new app works with a box of 1.13.0 and says that it does not list its computers; an app of 1.13.0 works with a new box, but cannot add a computer. To go back to 1.13.0 nothing has to be undone: the computers that were added stay.
 
 ### Added

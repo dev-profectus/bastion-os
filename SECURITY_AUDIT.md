@@ -26,7 +26,7 @@ app. It found B42 to B50, fixed before any release with that code: **no released
 so what was not taken out of them reached that computer and nobody else.
 
 A sixth review, on 2027-01-01, covered what comes after 1.13.0: the list of paired computers, how one is added and revoked, and the export of
-the audit log. It found B51 to B57, fixed before any release with that code. B52 was already in **versions up to and including 1.13.0**, and
+the audit log. It found B51 to B57, fixed in 1.14.0, the first release with that code. B52 was already in **versions up to and including 1.13.0**, and
 so were the cells of B56. None of them gives the box to someone without credentials: B51 takes a computer that was paired.
 
 | Id | Severity | Finding | Fix |

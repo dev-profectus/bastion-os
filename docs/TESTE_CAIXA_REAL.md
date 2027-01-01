@@ -1,8 +1,8 @@
-# Guião de teste numa caixa real (`v1.13.0`)
+# Guião de teste numa caixa real (`v1.14.0`)
 
-Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.13.0`.
+Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.14.0`.
 
-**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 16 no dia seguinte, 17 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **Os passos 12 a 15 e o 17 são os da `v1.12.0`, e o que é novo na `v1.13.0` está no 16.** Só precisam do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
+**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 16 no dia seguinte, 17 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **Os passos 12 a 15 e o 17 são os da `v1.12.0`, e o que é novo na `v1.13.0` e na `v1.14.0` está no 16.** Só precisam do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
 
 ## 0. Antes de começar
 
@@ -12,7 +12,7 @@ Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o 
 - **Se for uma VM, tira um snapshot** com ela desligada. No Windows, com o VirtualBox e o nome da tua VM:
 
 ```powershell
-& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.13
+& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.14
 ```
 
 Entra na caixa por SSH e usa sempre a mesma janela, porque os passos usam estas funções:
@@ -50,7 +50,7 @@ systemctl is-active bastion-core bastion-agent
 systemctl is-enabled bastion-backup.timer 'media-bastion\x2dusb.mount'
 ```
 
-**Esperado:** `1.13.0` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
+**Esperado:** `1.14.0` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
 
 **Se atualizaste uma caixa da `1.10.1`, da `1.11.0` ou da `1.12.0`**, abre a app antes de mudares alguma coisa:
 
@@ -483,9 +483,9 @@ sleep 70
 - [ ] Com os registos abertos, carrega em **Atualizar**, clica fora da janela e usa a tecla Tab: o foco nunca chega à página de trás. Escape fecha.
 - [ ] Ao fechar, o botão de aprovar só funciona um segundo depois.
 
-### Depois da `v1.13.0`
+### Computadores e registo de auditoria (`v1.14.0`)
 
-Só com o código que ainda não saiu numa versão. Na página **Segurança**:
+Na página **Segurança**:
 
 - [ ] **Computadores Emparelhados** mostra este computador, com a data certa, e diz que é o único. Não há botão **Revogar**.
 - [ ] `api devices` e `api audit/export`, na caixa, são recusados: `Only a paired computer can…`.
@@ -527,11 +527,11 @@ sudo rm -rf /srv/bastion/restores/latest
 rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini ~/syncthing.txt ~/metricas.txt
 ```
 
-O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.13`.
+O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.14`.
 
 ## Resultados
 
-| Passo | O que prova | Bloqueia a `v1.13.0`? | Resultado |
+| Passo | O que prova | Bloqueia a `v1.14.0`? | Resultado |
 | :-: | :-- | :-: | :-- |
 | 1 | Instalar ou atualizar (Ubuntu: …) | Sim | |
 | 2 | Emparelhar e configurar | Sim | |
@@ -548,7 +548,7 @@ O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o u
 | 13 | Avisos: serviço, Docker, agente e disco | Sim | |
 | 14 | Alertas e métricas por TLS, CPU e atalho do core | Sim | |
 | 15 | Painel, teclado e Narrador | Sim, exceto o Narrador | |
-| 16 | Histórico, registos sem segredos e a sua janela | Sim | |
+| 16 | Histórico, registos sem segredos, segundo computador e exportação | Sim | |
 | 17 | Reposição de fábrica | Sim | |
 
 **Se algo falhar**, guarda a versão do Ubuntu, o passo, o texto que a app mostrou, o diagnóstico em Markdown e a saída de `registo`. Lê o `registo` antes de o partilhares, porque pode ter nomes de ficheiros. Nunca partilhes `/etc/bastion/` (chave das cópias, código e segredo da caixa).

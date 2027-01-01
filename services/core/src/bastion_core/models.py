@@ -260,7 +260,7 @@ class AlertsReport(BaseModel):
 
 
 class ApplianceState(BaseModel):
-    version: str = "1.13.0"
+    version: str = "1.14.0"
     mode: str = "sandbox"
     # sandbox: simulated figures; waiting: live box, no agent snapshot yet; live: measured.
     telemetry: Literal["sandbox", "waiting", "live"] = "sandbox"
