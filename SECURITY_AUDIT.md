@@ -29,6 +29,9 @@ A sixth review, on 2027-01-01, covered what comes after 1.13.0: the list of pair
 the audit log. It found B51 to B57, fixed in 1.14.0, the first release with that code. B52 was already in **versions up to and including 1.13.0**, and
 so were the cells of B56. None of them gives the box to someone without credentials: B51 takes a computer that was paired.
 
+A seventh review, on 2027-01-01, covered what comes after 1.14.0: the temperature of the processor and how many old backups stay. It found B58 to
+B62, fixed before any release with that code: **no released version has them.** B58 takes a paired computer, or a core that somebody else controls.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -88,6 +91,11 @@ so were the cells of B56. None of them gives the box to someone without credenti
 | B55 | P2 | One address could end an invitation in three minutes | It takes a thousand wrong codes |
 | B56 | P2 | Formulas in the CSV where it is cut at tabs | A tab counts like a semicolon |
 | B57 | P2 | The wait of a new computer had no way out | It can be left, and it shows what fails |
+| B58 | P1 | The fewest backups left no good one after three nights | Those of the last 14 days always stay |
+| B59 | P2 | 1 weekly and 1 monthly backup kept nothing more | The app says what the numbers keep |
+| B60 | P3 | The script took a file that the app called damaged | Both take the same form only |
+| B61 | P3 | Nothing told a monitor that the numbers were damaged | An alert, and a line in the diagnostics |
+| B62 | P3 | The diagnostics told temperatures that cannot be | The same limits as the alerts |
 
 ## Findings
 
@@ -440,6 +448,30 @@ so were the cells of B56. None of them gives the box to someone without credenti
 - **Where:** `Joining.tsx`, `App.tsx`. With the box off, the page stayed and said nothing.
 - **Fix:** it shows the error, and a button leaves it without cancelling the request.
 
+### B58 · P1 · The fewest backups left no good one after three nights
+- **Where:** `bastion-backup.sh`.
+- **Effect:** with 3 daily, 1 weekly and 1 monthly, 58 backups of half a year became 3. Of files ruined by then, no good backup was left on the third
+  night. Until 1.14.0 nothing from the network could lower the numbers.
+- **Fix:** `restic forget` also has `--keep-within 14d`, which is not in the file. In the same test 10 good ones were left on the fourth night.
+
+### B59 · P2 · 1 weekly and 1 monthly backup kept nothing more
+- **Where:** `i18n.ts`, `App.tsx`.
+- **Effect:** the newest backup is at once that of its day, week and month. With 7, 1 and 1 the oldest one had 6 days, and the app did not say so.
+- **Fix:** the form and the card that is approved say that the current ones count, and give this example.
+
+### B60 · P3 · The script took a file that the app called damaged
+- **Where:** `bastion-backup.sh`. It takes root to edit the file by hand.
+- **Effect:** with no end of line at the end, or with more than one, the app said that nothing was removed, and the script removed.
+- **Fix:** the script compares the ends of line too.
+
+### B61 · P3 · Nothing told a monitor that the numbers were damaged
+- **Where:** `alerts.py`, `diagnostics.py`. Only the backups card of the app did.
+- **Fix:** the alert `retention_damaged`, and a line in the diagnostics.
+
+### B62 · P3 · The diagnostics told temperatures that cannot be
+- **Where:** `diagnostics.py`. It repeated 9000 °C or -5 °C, which the alerts and the metrics refuse. It takes an agent that reports them.
+- **Fix:** all three read it in the same way.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -547,7 +579,7 @@ because it is what most owners need and few of them use SSH. What was weighed:
 - **How many old backups stay is a red action.** A smaller number removes backups, and they do not come back. The core and the agent each check
   that there are exactly three whole numbers, within limits. The agent writes them to `/etc/bastion/backup-policy.conf`, which the core cannot
   write. The script compares that file with the only form it may have, and never runs it: no other text reaches `restic`. Without the file
-  it keeps 7, 4 and 6. With one that is damaged, a link or of another user it removes nothing and the backup counts as failed.
+  it keeps 7, 4 and 6. Those of the 14 days before the newest one stay in any case. With one that is damaged, a link or of another user it removes nothing and the backup counts as failed.
 - The numbers stay after a factory reset, as the backups do. The app shows them to the next owner.
 - **A factory reset turns it off:** the next owner did not allow it.
 - What the app shows is what systemd says on the box, not what was asked for.
@@ -687,7 +719,8 @@ guarded in three ways:
   actions wait and the figures of the box are not refreshed.
 - A compromised core can read the lines of the apps as they were written, before the secrets are taken out.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue. That includes
-  keeping fewer backups, but never less than 3 daily, 1 weekly and 1 monthly. Whoever controls a paired computer can do the same.
+  keeping fewer backups, but never less than those of the last 14 days. Whoever controls a paired computer can do the same. So files that were
+  ruined have to be noticed within two weeks, and sooner if the box made no backups for some time or its clock was wrong.
 - The limits per minute are kept in memory and count addresses. They restart with the service.
 
 ## After updating an installed box

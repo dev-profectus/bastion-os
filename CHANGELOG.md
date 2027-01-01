@@ -11,6 +11,10 @@ Update the box before the desktop app, and run the provisioner again: it brings 
 ### Added
 - **The temperature of the processor,** on the first page of the app, as `bastion_cpu_temp_celsius` in `GET /api/metrics`, and as the alert `temp_high`: a warning above 80 °C, critical above 90 °C. A box without such a sensor, such as most virtual machines, shows "—" and has neither the figure nor the alert.
 - **How many old backups stay:** 3 to 30 daily, 1 to 12 weekly and 1 to 12 monthly, from the backups card. `backup.policy` is a red action: a paired computer signs the three numbers, and the audit log keeps them. Without a choice it is as before: 7, 4 and 6. Fewer of them means that old backups are removed for good after the next one.
+- **The alert `retention_damaged`,** when the box cannot read those numbers. The diagnostics say so too.
+
+### Security
+- **The backups of the last 14 days always stay,** whatever the numbers say. Otherwise, whoever had a paired computer and ruined the files could have the good backups gone in three nights. By default more of them stay than before, which takes some more room.
 
 ### Changed
 - The temperature in the diagnostics comes from a sensor of the processor, and is unknown without one. Before, it was that of the first sensor of the box, whatever it measured.

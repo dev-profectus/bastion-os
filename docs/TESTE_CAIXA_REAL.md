@@ -519,7 +519,7 @@ api metrics | grep cpu_temp
 **Cópias que ficam.** Usa o disco de teste, já com uma cópia feita:
 
 - [ ] Em **Alterar quantas ficam**, 2 diárias ou 13 semanais não se conseguem pedir.
-- [ ] Pede 30, 12 e 12. O cartão é vermelho, tem os três números no título e diz que as cópias mais antigas são apagadas de vez. Depois de aprovares, a app passa a mostrar os números novos em poucos segundos.
+- [ ] Pede 30, 12 e 12. O cartão é vermelho, tem os três números no título e diz que as dos últimos 14 dias ficam sempre e que as outras, se os números não as guardarem, são apagadas de vez. Depois de aprovares, a app passa a mostrar os números novos em poucos segundos.
 
 ```bash
 sudo cat /etc/bastion/backup-policy.conf
@@ -528,7 +528,7 @@ echo estragado | sudo tee /etc/bastion/backup-policy.conf
 ```
 
 - [ ] O ficheiro tinha os três números e era `600 root`.
-- [ ] Com ele estragado, a app diz que não consegue ler quantas cópias deve guardar. **Fazer Cópia Agora** faz a cópia, acaba com erro e não apaga nenhuma das anteriores.
+- [ ] Com ele estragado, a app diz que não consegue ler quantas cópias deve guardar, também nos **Avisos da Caixa**. **Fazer Cópia Agora** faz a cópia, acaba com erro e não apaga nenhuma das anteriores.
 - [ ] Ao pedires os números outra vez e aprovares, o aviso desaparece e a cópia seguinte acaba bem.
 
 Antes de voltares à `v1.14.0`, lembra-te de que o script dela guarda sempre 7, 4 e 6: a cópia seguinte apaga as que passarem disso.
