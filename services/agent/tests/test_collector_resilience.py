@@ -233,6 +233,7 @@ def _agent_starts(monkeypatch: pytest.MonkeyPatch, folder: Path) -> dict[str, tu
     monkeypatch.setenv("BASTION_DB_PATH", str(folder / "core.db"))
     monkeypatch.setenv("BASTION_SNAPSHOT_PATH", str(folder / "snapshot.json"))
     monkeypatch.setenv("BASTION_APPS_ROOT", str(folder / "apps"))
+    monkeypatch.setenv("BASTION_LOGS_PATH", str(folder / "logs" / "logs.json"))
     monkeypatch.setenv("BASTION_AGENT_SECRET", "test-only")
     monkeypatch.setattr(daemon.time, "sleep", stop)
     with pytest.raises(Stop):

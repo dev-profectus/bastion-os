@@ -6,6 +6,7 @@ import sys
 import time
 from pathlib import Path
 
+from bastion_agent.app_logs import write_logs
 from bastion_agent.collector import last_seen, write_snapshot_atomic
 from bastion_agent.executor import BastionAgentExecutor
 
@@ -17,6 +18,8 @@ def main() -> int:
     )
     db_path = Path(os.environ.get("BASTION_DB_PATH", "/var/lib/bastion/core.db"))
     snapshot_path = Path(os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json"))
+    # In memory, and gone when the box restarts.
+    logs_path = Path(os.environ.get("BASTION_LOGS_PATH", "/run/bastion-agent/logs.json"))
     apps_root = Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
     secret = os.environ.get("BASTION_AGENT_SECRET", "").strip()
     if not secret:
@@ -36,7 +39,7 @@ def main() -> int:
             logging.warning("job %s was interrupted by a restart and is marked failed", job_id)
     except Exception as exc:
         print(f"bastion-agent recovery error: {exc}", file=sys.stderr, flush=True)
-    last_snap = 0.0
+    last_snap = last_logs = 0.0
     snap = last_seen(snapshot_path)
     while True:
         finished: list[tuple[str, str, str]] = []
@@ -51,6 +54,13 @@ def main() -> int:
                 last_snap = now
         except Exception as exc:
             print(f"bastion-agent loop error: {exc}", file=sys.stderr, flush=True)
+        try:
+            now = time.monotonic()
+            if finished or not last_logs or now - last_logs >= 60.0:
+                last_logs = now
+                write_logs(logs_path, snap["apps"])
+        except Exception as exc:
+            print(f"bastion-agent logs error: {exc}", file=sys.stderr, flush=True)
         time.sleep(2.0)
 
 
