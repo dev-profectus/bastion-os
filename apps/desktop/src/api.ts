@@ -375,7 +375,9 @@ export const api = {
     if (!answer.ok) throw new Error(reasonIn(answer));
     const said = answer.json() as MetricsHistory;
     if (!Array.isArray(said.samples)) throw new Error("Not a history");
-    return said;
+    // What a box of ours never sends must not stop the app, which draws this on its first page.
+    const samples = said.samples.filter((s) => typeof s === "object" && s !== null).slice(-288);
+    return { ...said, samples };
   },
   /** The last lines of an app. A real box only gives them to a computer that it knows. */
   getLogs: async (service: string): Promise<AppLogs> => {
@@ -387,7 +389,8 @@ export const api = {
     if (!answer.ok) throw new Error(reasonIn(answer));
     const said = answer.json() as AppLogs;
     if (!Array.isArray(said.lines)) throw new Error("Not the lines of an app");
-    return said;
+    const lines = said.lines.filter((line) => typeof line === "string").slice(-200);
+    return { ...said, lines: lines.map((line) => line.slice(0, 401)) };
   },
   proposeAction: (action: string, params: Record<string, unknown> = {}) =>
     req<ActionProposal>("/api/actions/propose", {

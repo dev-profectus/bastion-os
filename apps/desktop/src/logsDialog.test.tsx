@@ -61,6 +61,15 @@ test.each([
   expect(dialog.querySelector("pre")).toBeNull();
 });
 
+test("only text is shown, and never more than a box of ours sends", async () => {
+  const many = Array.from({ length: 5000 }, (_, i) => `line ${i} ${"x".repeat(1000)}`);
+  const { dialog } = await open(logs({ lines: [null, {}, 7, ...many] as never }));
+  const shown = dialog.querySelector("pre")!.textContent!.split("\n");
+  expect(shown).toHaveLength(200);
+  expect(shown.at(-1)).toMatch(/^line 4999 x+$/);
+  expect(Math.max(...shown.map((line) => line.length))).toBeLessThanOrEqual(401);
+});
+
 test("the keyboard stays in it, and Escape closes it", async () => {
   const { dialog, onClose } = await open(logs());
   expect(document.activeElement).toBe(dialog);

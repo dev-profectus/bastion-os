@@ -90,6 +90,18 @@ test.each([
   expect(screen.queryByRole("img")).toBeNull();
 });
 
+test("a box cannot stop the app with odd or endless samples", async () => {
+  answers(history([null, 5, "x", [], { at: at(5), ram_percent: 12 }]));
+  await show();
+  expect(screen.getByText("12%")).toBeTruthy();
+  cleanup();
+  const many = Array.from({ length: 200_000 }, () => ({ at: at(1), ram_percent: 50 }));
+  answers(history([...many, { at: at(0), ram_percent: 34 }]));
+  await show();
+  expect(screen.getByText("34%")).toBeTruthy();
+  expect(screen.getByRole("img").innerHTML.length).toBeLessThan(10_000);
+});
+
 test("a later failure keeps what was drawn", async () => {
   vi.useFakeTimers();
   answers(history([{ at: at(0), ram_percent: 50 }]));
