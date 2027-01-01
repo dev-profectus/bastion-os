@@ -176,6 +176,13 @@ jobs:
           sudo docker run -d --name bastion-vaultwarden busybox:1.37 sh -c \
             'echo Ready to serve; echo db_password=ci-marker-1; echo "Authorization: Bearer ci-marker-2"
              echo "client 192.168.77.8 is ci-marker-3@example.org" >&2; exec sleep 600'
+          # An earlier step said that the setup was over, and such a box takes no first computer.
+          sudo systemctl stop bastion-core
+          sudo -u bastion /opt/bastion-os/services/core/.venv/bin/python -c \
+            "from bastion_core.store import BastionStore; BastionStore('/var/lib/bastion/core.db', agent_secret='x').save_kv('appliance_state', {})"
+          sudo systemctl start bastion-core
+          sudo curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt \
+            --resolve bastion.local:8420:127.0.0.1 https://bastion.local:8420/api/health
           sudo cp /var/lib/bastion/box_tls.crt "$RUNNER_TEMP/box.crt"
           sudo chmod 0644 "$RUNNER_TEMP/box.crt"
           echo "127.0.0.1 bastion.local" | sudo tee -a /etc/hosts > /dev/null
