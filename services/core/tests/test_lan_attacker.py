@@ -9,12 +9,16 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from owner import new_key, pair, reject_body
+from owner import approve, complete_body, invite, join, new_key, pair, reject_body
+from test_queue_integrity import Box
 
+from bastion_core import simulator
 from bastion_core.ai_copilot import LLMPlanOutput
 from bastion_core.app import create_app
 from bastion_core.audit_export import json_entry, to_csv
 from bastion_core.limits import RequestLimiter
+from bastion_core.models import MAX_PARAMS_BYTES
+from bastion_core.simulator import MAX_WAITING
 
 JSON = {"content-type": "application/json"}
 CHAT = {"message": "ajuda"}
@@ -294,3 +298,42 @@ def test_the_owner_can_allow_a_name_of_their_own(monkeypatch) -> None:
     ]
 
     assert codes == [200, 200, 400, 400]
+
+
+def test_a_flood_of_requests_does_not_lock_the_owner_out(tmp_path: Path) -> None:
+    """The desktop takes 8 MiB in an answer, and only the desktop can refuse what waits."""
+    box = Box(tmp_path / "live.db")
+    body = complete_body(box.client, box.key, box.public, box.device_id)
+    assert box.client.post("/api/wizard/complete", json=body).status_code == 200
+    engine, client = box.app.state.engine, box.client
+    code = invite(client, box.key, box.public).json()["code"]
+    assert join(client, new_key()[1], code).status_code == 200
+    (new_computer,) = client.get("/api/state").json()["pending_actions"]
+    longest = {"app_id": "x" * (MAX_PARAMS_BYTES - 14)}
+    for _ in range(MAX_WAITING + 20):
+        engine.propose_action(action="app.restart", params=longest)
+    mine = box.propose("app.restart", {"app_id": "adguard"})
+
+    reply = client.get("/api/state")
+    waiting = [p["id"] for p in reply.json()["pending_actions"]]
+    assert len(waiting) == MAX_WAITING + 1 and len(reply.content) < 512 * 1024
+    assert waiting[0] == new_computer["id"] and waiting[-1] == mine
+    assert len(engine.store.list_queue(limit=500)) == MAX_WAITING + 1  # nor does the disk fill
+    newest = client.get("/api/audit").json()["events"][0]
+    assert newest["details"]["dropped"] == 1
+    assert box.approve(mine, "app.restart", {"app_id": "adguard"}).status_code == 200
+    assert approve(client, box.key, box.public, new_computer).status_code == 200
+
+
+def test_a_box_that_was_already_flooded_gets_out_of_it(tmp_path: Path, monkeypatch) -> None:
+    box = Box(tmp_path / "live.db")
+    monkeypatch.setattr(simulator, "MAX_WAITING", 1000)
+    for _ in range(150):
+        box.app.state.engine.propose_action(action="app.restart", params={"app_id": "adguard"})
+    monkeypatch.setattr(simulator, "MAX_WAITING", MAX_WAITING)
+    again = create_app(db_path=box.db, mode="live", agent_secret="queue-test-secret")
+    client = TestClient(again, base_url="https://testserver")
+    assert len(client.get("/api/state").json()["pending_actions"]) == MAX_WAITING
+    client.get("/api/state")
+    events = client.get("/api/audit").json()["events"]
+    assert [e["details"] for e in events if e["action"] == "proposals.dropped"] == [{"dropped": 50}]

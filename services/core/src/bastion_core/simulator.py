@@ -262,6 +262,8 @@ CHANGED_TOGETHER = (
 BACKUP_REPORT = ("last_snapshot_at", "last_status", "encrypted_aes256", "snapshots_count")
 NO_CLOUD = "Backups can go to the USB drive or to the disk of the box"
 MAX_AUTO_HEAL_PER_WINDOW = 3
+# Anyone on the network may ask, and only the owner can say no.
+MAX_WAITING = 100
 AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
 
@@ -697,6 +699,17 @@ class BastionSimulator:
         # Reload latest proposal statuses in case bastion-agent resolved live jobs
         self._proposals = self.store.load_proposals()
         self._drop_late_joins()
+        dropped = self._drop_oldest_waiting()  # from before there was a limit
+        if dropped:
+            self.audit.record(
+                actor="core",
+                action="proposals.dropped",
+                tier=ActionTier.YELLOW,
+                status="executed",
+                summary_pt=f"Pedidos a mais retirados, os mais antigos: {dropped}.",
+                summary_en=f"Requests over the limit dropped, the oldest ones: {dropped}.",
+                details={"dropped": dropped},
+            )
         pending = [p for p in self._proposals.values() if p.status == ActionStatus.PENDING]
         hardware, apps = self.hardware, self.apps
         if self.mode == "sandbox":
@@ -1395,6 +1408,7 @@ class BastionSimulator:
             with self._all_or_nothing():
                 self._dispatch_or_execute(proposal, actor=source)
         else:
+            dropped = self._drop_oldest_waiting()
             self.audit.record(
                 actor=source,
                 action=action,
@@ -1402,9 +1416,31 @@ class BastionSimulator:
                 status="pending_approval",
                 summary_pt=f"Proposta criada a aguardar confirmacao humana: {title_pt}",
                 summary_en=f"Proposal created awaiting human confirmation: {title_en}",
-                details={"proposal_id": proposal.id, "params": proposal.params},
+                details={
+                    "proposal_id": proposal.id,
+                    "params": proposal.params,
+                    **({"dropped": dropped} if dropped else {}),
+                },
             )
         return proposal
+
+    def _drop_oldest_waiting(self) -> int:
+        """Keep the newest: refusing new ones would let a stranger stop the owner from asking.
+
+        Without a limit, the state got too long for the app, which then could not refuse them.
+        A computer that waits to get in is not among these: it has limits of its own.
+        """
+        waiting = [
+            p
+            for p in self._proposals.values()
+            if p.status == ActionStatus.PENDING and p.action != "device.add"
+        ]
+        old = sorted(waiting, key=lambda p: p.created_at)[: max(0, len(waiting) - MAX_WAITING)]
+        if old:
+            self.store.delete_actions([p.id for p in old])
+        for proposal in old:
+            del self._proposals[proposal.id]
+        return len(old)
 
     def _backup_params(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         """What the owner is shown and signs, and the agent then does: exactly this."""

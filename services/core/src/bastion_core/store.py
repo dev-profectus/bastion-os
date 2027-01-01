@@ -293,6 +293,12 @@ class BastionStore:
         with self._lock:
             return self._upsert_action_unlocked(proposal)
 
+    def delete_actions(self, proposal_ids: list[str]) -> None:
+        with self._lock:
+            ids = [(proposal_id,) for proposal_id in proposal_ids]
+            self._conn.executemany("DELETE FROM action_queue WHERE id = ?", ids)
+            self._commit()
+
     def _upsert_action_unlocked(self, proposal: ActionProposal) -> str:
         sig = self.sign_action(
             proposal_id=proposal.id,
