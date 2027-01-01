@@ -49,10 +49,12 @@ def collect_logs(apps: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
         logs[app_id] = None
         if silent:  # five apps that each wait for a Docker that hangs would stop the agent
             continue
+        # One line more than it keeps, to know whether there are older ones.
+        asked = ["docker", "logs", "--tail", str(LINES + 1), f"bastion-{app_id}"]
         try:
             # What the stacks write is rotated at 30 MB, which bounds this too.
             proc = subprocess.run(
-                ["docker", "logs", "--tail", str(LINES), f"bastion-{app_id}"],
+                asked,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

@@ -25,7 +25,7 @@ class Docker:
 
     def run(self, cmd: list[str], **options: Any) -> subprocess.CompletedProcess[bytes]:
         self.calls.append(cmd)
-        assert cmd[:3] == ["docker", "logs", "--tail"] and 0 < int(cmd[3]) <= 200
+        assert cmd[:3] == ["docker", "logs", "--tail"] and int(cmd[3]) == app_logs.LINES + 1
         assert options["timeout"] <= 10 and "shell" not in options
         said = self.says.get(cmd[4].removeprefix("bastion-"))
         if isinstance(said, Exception):
@@ -60,6 +60,9 @@ def test_much_text_is_cut_from_the_oldest(monkeypatch: pytest.MonkeyPatch) -> No
     logs = app_logs.collect_logs({"vaultwarden": ON, "adguard": ON, "syncthing": ON})
 
     assert logs["vaultwarden"] == {"lines": [f"line {n}" for n in range(800, 1000)], "cut": True}
+    Docker(monkeypatch, vaultwarden=b"x\n" * app_logs.LINES, adguard=b"x\n" * (app_logs.LINES + 1))
+    full = app_logs.collect_logs({"vaultwarden": ON, "adguard": ON})
+    assert [(len(app["lines"]), app["cut"]) for app in full.values()] == [(200, False), (200, True)]
     assert [len(line) for line in logs["adguard"]["lines"]] == [3, app_logs.LINE_CHARS, 3]
     assert logs["adguard"]["cut"]
     assert logs["syncthing"]["lines"][-1] == "Z" * 4000

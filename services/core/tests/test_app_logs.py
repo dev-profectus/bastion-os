@@ -158,6 +158,30 @@ def test_a_secret_on_the_line_after_its_name() -> None:
     ]
 
 
+def test_a_list_of_secrets_goes_whole() -> None:
+    for start in ("- ", "  admin: ", "1. ", "* "):
+        lines = ["New passwords:", f"{start}hunter2", f"{start}hunter3", f"{start}hunter4", "Ready"]
+        clean = redact(lines)
+        assert "hunter" not in "".join(clean)
+        assert clean[-1] == "Ready"
+    assert redact(["Your new password", "hunter2", "Ready"])[1:] == [REDACTED, "Ready"]
+
+
+def test_a_secret_whose_name_is_older_than_these_lines(box: tuple[Box, Path]) -> None:
+    """Every line is once the oldest one: then nobody can see what the one before it said."""
+    made, logs = box
+    lists = ["hunter2"], ["", "hunter2"], ["- hunter2", "- hunter3"]
+    for lines in ([*lines, "Ready"] for lines in lists):
+        _write(logs, vaultwarden={"lines": lines, "cut": True})
+        said = _read(made)
+        assert "hunter" not in said.text
+        assert said.json()["lines"][-1] == "Ready"
+    _write(logs, vaultwarden={"lines": ["hunter2"] + ["Ready"] * MAX_LINES, "cut": False})
+    assert _read(made).json()["lines"][0] == REDACTED  # the core cut it here
+    _write(logs, vaultwarden={"lines": ["Starting", "Ready"], "cut": False})
+    assert _read(made).json()["lines"] == ["Starting", "Ready"]
+
+
 @pytest.mark.parametrize("length", range(4080, 4130, 7))
 def test_half_a_secret_that_the_agent_cut(length: int) -> None:
     """The agent cuts long lines: what is left of a key may be too short to look like one."""

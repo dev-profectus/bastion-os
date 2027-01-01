@@ -62,6 +62,7 @@ IPV4_IN_NAME = re.compile(r"(?<!\d)\d{1,3}([-_])\d{1,3}\1\d{1,3}\1\d{1,3}(?!\d)"
 # IPv6, MAC addresses and fingerprints. A time has two colons at most, or three.
 COLONS = re.compile(r"(?<![0-9A-Za-z_])[0-9A-Fa-f:]{2,}(?:%\w+)?")
 MAC_WITH_DASHES = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}(?![0-9A-Za-z])")
+ITEM = re.compile(r"\s+\S|[-*\u2022]|\d+[.)]\s")
 RUN = re.compile(r"[A-Za-z0-9+/=_~-]{16,}")
 CASE_CHANGE = re.compile(r"[a-z][A-Z]")
 
@@ -115,7 +116,7 @@ def _redact_line(line: str) -> tuple[str, bool]:
     announces = False
     if found := SECRET_WORD.search(line):
         rest = line[found.end() :].strip(" \"'")
-        announces = rest in (":", "=", ":|", ": |", ":>", ": >") or rest.endswith((":", "="))
+        announces = rest in ("", "s", ":|", ": |", ":>", ": >") or rest.endswith((":", "="))
         kept = found.end()
         for run in RUN.finditer(line):
             # The word is part of a key, by chance: what is before it is part of the key too.
@@ -136,9 +137,12 @@ def _redact_line(line: str) -> tuple[str, bool]:
     return RUN.sub(_looks_made_up, line), announces
 
 
-def redact(lines: list[str]) -> list[str]:
+def redact(lines: list[str], *, older: bool = False) -> list[str]:
     """The same lines with what is secret or personal replaced. The order of the steps matters:
-    a line is cleaned before it is searched, and searched before it is shortened."""
+    a line is cleaned before it is searched, and searched before it is shortened.
+
+    With `older` there were lines before these, and the last of them may have announced a secret.
+    """
     whole = []
     for line in lines:
         if len(line) >= CUT_BY_AGENT:  # half a secret may not look like one
@@ -149,11 +153,17 @@ def redact(lines: list[str]) -> list[str]:
     for end in list(END_OF_KEY.finditer(text))[-1:]:
         text = REDACTED + text[end.end() :]
     shown = []
-    hide_next = False
+    hide_next, hide_items = older, False
     for line in text.split("\n"):
         clean, announces = _redact_line(line)
-        shown.append(REDACTED if hide_next and line.strip() else clean)
-        hide_next = announces or (hide_next and not line.strip())
+        if not line.strip():
+            shown.append(clean)
+            continue
+        item = ITEM.match(line) is not None
+        hidden = hide_next or (hide_items and item)
+        shown.append(REDACTED if hidden else clean)
+        # A list goes on for as long as its lines look like it.
+        hide_next, hide_items = announces, hidden and item
     return shown
 
 
@@ -193,11 +203,12 @@ def read_logs(path: Path, service: ServiceId) -> AppLogs:
     if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
         return AppLogs(service=service, status="unavailable", collected_at=collected_at)
     # Each limit again here: the agent is not the one that answers the network.
-    shown, cut = _shorten(redact(lines[-MAX_LINES:]))
+    older = len(lines) > MAX_LINES or app.get("cut") is True
+    shown, cut = _shorten(redact(lines[-MAX_LINES:], older=older))
     return AppLogs(
         service=service,
         status="ok" if any(line.strip() for line in shown) else "empty",
         collected_at=collected_at,
-        truncated=cut or len(lines) > MAX_LINES or app.get("cut") is True,
+        truncated=cut or older,
         lines=shown,
     )
