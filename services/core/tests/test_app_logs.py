@@ -82,6 +82,14 @@ SECRETS = [
     ("from ::ffff:192.168.1.20", "ffff"),
     ("mac 02:00:5e:10:20:30", "5e"),
     ("mac 02-00-5e-10-20-30", "5e"),
+    # Whoever has one of these addresses is let in. They have no digit here, as one in twelve has.
+    ('"GET /s/pGkaLwqxYzQbabc HTTP/1.1" 200', "pGkaLwqx"),
+    ('"GET /index.php/s/pGkaLwqxYzQbabc/download HTTP/1.1" 200', "pGkaLwqx"),
+    ("GET /public.php/dav/files/pGkaLwqxYzQbabc/x.jpg", "pGkaLwqx"),
+    ("GET /apps/files_sharing/publicpreview/pGkaLwqxYzQbabc", "pGkaLwqx"),
+    ("GET /call/kwxyzabc", "kwxyzabc"),
+    ("GET /api/push/AbCdEfGhIj", "AbCdEf"),
+    ("GET /api/sends/access/AbCdEfGhIj", "AbCdEf"),
 ]
 
 

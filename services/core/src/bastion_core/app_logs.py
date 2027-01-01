@@ -45,6 +45,12 @@ NAMED_VALUE = re.compile(
     re.IGNORECASE,
 )
 BASIC = re.compile(r"\b(basic|digest)\s+\S+", re.IGNORECASE)
+# Links that let in whoever has them: a shared folder, a call, a monitor, an invitation.
+LINK = re.compile(
+    r"(/(?:s|p|shared?|publicpreview|public\.php/(?:web)?dav(?:/files)?|call|push|sends?(?:/access)?"
+    r"|invit(?:e|ation)s?|verify|confirm|reset|activate)/)[^\s\"'<>?]+",
+    re.IGNORECASE,
+)
 QUERY = re.compile(r"\?[^\s\"'<>]+")
 IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 IPV4_IN_NAME = re.compile(r"(?<!\d)\d{1,3}([-_])\d{1,3}\1\d{1,3}\1\d{1,3}(?!\d)")
@@ -114,6 +120,7 @@ def _redact_line(line: str) -> tuple[str, bool]:
     line = re.sub(r"\S+", _without_word, line)
     line = NAMED_VALUE.sub(rf"\1{REDACTED}", line)
     line = BASIC.sub(rf"\1 {REDACTED}", line)
+    line = LINK.sub(rf"\1{REDACTED}", line)
     line = QUERY.sub(f"?{REDACTED}", line)
     line = MAC_WITH_DASHES.sub(REDACTED, line)
     line = IPV4_IN_NAME.sub(REDACTED, line)
