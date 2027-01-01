@@ -106,7 +106,8 @@ def test_unknown_format_is_rejected(fmt: str) -> None:
 )
 def test_csv_defuses_formulas(tmp_path: Path, payload: str) -> None:
     (row,) = _csv_rows(_client(tmp_path / "audit.db", payload))
-    assert row["actor"] == f"'{payload}"
+    # Also where the file is cut at tabs, and then nothing protects what comes after one.
+    assert row["actor"] == "'" + payload.replace("\t=", "\t'=")
 
 
 def test_csv_quoting_survives_a_round_trip(tmp_path: Path) -> None:
@@ -162,17 +163,19 @@ def test_export_never_writes_to_the_database(tmp_path: Path) -> None:
 
 
 NASTY = ["=1+1", "+1", "-1", "@A1", "\t=1", "\r=1", "\n=1", "＝1"]
-NASTY += [f"x{sep}{gap}=1+1;" for sep in (";", "\r", "\n", "\r\n") for gap in ("", " ", '"', "\t")]
+SEPARATORS = (";", "\t", "\r", "\n", "\r\n")
+NASTY += [f"x{sep}{gap}=1+1;" for sep in SEPARATORS for gap in ("", " ", '"', "\t")]
 
 
 def test_no_cell_is_a_formula_wherever_the_file_is_opened(tmp_path: Path) -> None:
     """Anyone on the network can have text of theirs in the log: the parameters of a request."""
     client = _client(tmp_path / "audit.db", *NASTY)
     for text in NASTY:
-        body = {"action": "app.restart", "params": {"app_id": text}}
-        assert client.post("/api/actions/propose", json=body).status_code == 200
+        client.app.state.engine.propose_action(action="app.restart", params={"app_id": text})
+        # A name that is not in the catalogue is written as it came.
+        assert client.post("/api/actions/propose", json={"action": text}).status_code == 400
     text = client.get("/api/audit/export?format=csv").text
-    for separator in (",", ";"):  # the second one where a comma is for decimals
+    for separator in (",", ";", "\t"):  # the second one where a comma is for decimals
         cells = [
             cell
             for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)

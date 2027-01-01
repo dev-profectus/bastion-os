@@ -29,8 +29,9 @@ COLUMNS = (
 # some languages.
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
 # Where the system uses a comma for decimals, as in Portugal, a spreadsheet cuts the file at each
-# semicolon, and a quote that is not the first thing in a cell does not protect it.
-INNER_FORMULA = re.compile(r"([;\r\n][\s\"']*)(?=[=+\-@＝＋－＠])")
+# semicolon, and a quote that is not the first thing in a cell does not protect it. Others offer to
+# cut at tabs.
+INNER_FORMULA = re.compile(r"([;\t\r\n][\s\"']*)(?=[=+\-@＝＋－＠])")
 
 
 def _plain(value: Any) -> Any:
