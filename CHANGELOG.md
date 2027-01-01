@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.15.0] - 2027-01-01
+
 Update the box before the desktop app, and run the provisioner again: it brings the backup script that goes by the new numbers. Until then the agent refuses them, and the app does not show them. Apps and boxes of 1.14.0 work with the new ones.
 
 **Before going back to 1.14.0:** its backup script always keeps 7 daily, 4 weekly and 6 monthly backups. If you chose to keep more, its next backup removes the others for good.
