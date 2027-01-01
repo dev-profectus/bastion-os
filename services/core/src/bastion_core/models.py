@@ -308,6 +308,23 @@ class InviteResponse(BaseModel):
     seconds: int
 
 
+class JoinRequest(BaseModel):
+    # As in the pairing, the code itself is never sent.
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    proof: str = Field(pattern=r"^[0-9a-f]{64}$")
+    device_name: str = Field(min_length=1, max_length=64)
+    device_public_key: str = Field(min_length=16, max_length=256)
+
+
+class JoinResponse(BaseModel):
+    """Nothing is paired yet: a computer that already is has to approve this proposal."""
+
+    proposal_id: str
+    fingerprint: str
+    seconds: int
+    box_proof: str
+
+
 class DeviceSignature(BaseModel):
     device_public_key: str | None = None
     signature: str | None = None

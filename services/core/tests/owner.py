@@ -12,6 +12,7 @@ from bastion_core.crypto import (
     audit_export_signing_message,
     devices_signing_message,
     invite_signing_message,
+    join_proof,
     logs_signing_message,
     pairing_key,
     pairing_proof,
@@ -87,6 +88,18 @@ def invite(client, key, public: str, *, nonce: str | None = None):
     nonce = nonce or secrets.token_hex(16)
     body = signed(key, public, invite_signing_message(box_key(client), nonce))
     return client.post("/api/devices/invite", json=body, headers={"X-Bastion-Nonce": nonce})
+
+
+def join_body(client, public: str, code: str, *, box: str | None = None, **over) -> dict:
+    """What a new computer sends with the code; `box` is the key it believes the box has."""
+    box = box or box_key(client)
+    nonce = secrets.token_hex(16)
+    said = {"nonce": nonce, "device_public_key": public, "device_name": "Portátil", **over}
+    return {**said, "proof": join_proof(stretched(code, box), "client", box_public_key=box, **said)}
+
+
+def join(client, public: str, code: str, **over):
+    return client.post("/api/devices/join", json=join_body(client, public, code, **over))
 
 
 def export_params(client, key, public: str, fmt: str, nonce: str) -> dict:

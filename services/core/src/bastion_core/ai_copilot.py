@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from bastion_core.models import ActionProposal, ActionTier, Language
 from bastion_core.simulator import (
     ACTION_CATALOG,
-    WATCHDOG_ACTIONS,
+    RESERVED_ACTIONS,
     BastionSimulator,
     GuardrailError,
 )
@@ -148,7 +148,7 @@ class LocalAICopilot:
 
     def _build_system_prompt(self) -> str:
         state = self.engine.get_state()
-        allowed = ", ".join(sorted(ACTION_CATALOG.keys() - WATCHDOG_ACTIONS))
+        allowed = ", ".join(sorted(ACTION_CATALOG.keys() - RESERVED_ACTIONS))
         summary = {
             "box_name": state.box_name,
             "ram_used_mb": state.hardware.ram_used_mb,

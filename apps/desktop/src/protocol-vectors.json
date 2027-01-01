@@ -71,6 +71,17 @@
     "nonce": "0123456789abcdef0123456789abcdef",
     "message": "devices.invite:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:0123456789abcdef0123456789abcdef"
   },
+  "join": {
+    "stretched": "60dd8888970d55e2caa41db700bebb78b9ca4e342c9ce998b67637644186916b",
+    "request": {
+      "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "device_public_key": "ed25519:abababababababababababababababababababababababababababababababab",
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "device_name": "PC da Sala – ação"
+    },
+    "client_proof": "c9146d16920d3551c71c30cf35d9ef51472da8f25e5478ab8757ed5d89152cf7",
+    "box_proof": "cad411183186043ebde07111021286532614f72abdf0913f54d89bc818a1aea3"
+  },
   "recovery": {
     "recovery_key": " bstn-test-only-abcd-2345-wxyz ",
     "request": {

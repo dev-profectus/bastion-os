@@ -30,6 +30,7 @@ from bastion_core.crypto import (
     audit_export_signing_message,
     devices_signing_message,
     invite_signing_message,
+    join_proof,
     logs_signing_message,
     pairing_key,
     pairing_proof,
@@ -42,7 +43,7 @@ from bastion_core.crypto import (
 )
 from bastion_core.diagnostics import AgentReport, Diagnostics, build
 from bastion_core.identity import BoxIdentity
-from bastion_core.invitation import LIFETIME, MAX_DEVICES, Invitation
+from bastion_core.invitation import LIFETIME, MAX_DEVICES, MAX_FAILURES, Invitation
 from bastion_core.models import (
     ActionProposal,
     ActionStatus,
@@ -61,6 +62,8 @@ from bastion_core.models import (
     DiskHealth,
     HardwareSnapshot,
     InviteResponse,
+    JoinRequest,
+    JoinResponse,
     Language,
     NewKit,
     PairedDevice,
@@ -149,6 +152,11 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
         "Restaurar copia de seguranca (sobrescreve dados)",
         "Restore backup snapshot (overwrites data)",
     ),
+    "device.add": (
+        ActionTier.RED,
+        "Dar acesso a mais um computador",
+        "Give access to one more computer",
+    ),
     "device.revoke": (
         ActionTier.RED,
         "Revogar acesso de computador emparelhado",
@@ -185,12 +193,14 @@ def short_fingerprint(device: PairedDevice) -> str:
 # core's own bounded watchdog may ask for it.
 WATCHDOG_SOURCE = "deterministic_watchdog"
 WATCHDOG_ACTIONS = frozenset({"app.auto_heal"})
+# Nobody asks for these by name. A new computer is only added by one that had the code.
+RESERVED_ACTIONS = WATCHDOG_ACTIONS | {"device.add"}
 
 # Published in this repository, so it opens the sandbox and nothing else.
 SANDBOX_PAIRING_CODE = "BSTN-4829-K7Q2"
 
 ED25519_PUB_RE = re.compile(r"ed25519:[0-9a-fA-F]{64}")
-CORE_STATE_ACTIONS = {"device.revoke", "backup.change_target"}
+CORE_STATE_ACTIONS = {"device.add", "device.revoke", "backup.change_target"}
 DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
 )
@@ -684,6 +694,7 @@ class BastionSimulator:
         self._recalculate_resources()
         # Reload latest proposal statuses in case bastion-agent resolved live jobs
         self._proposals = self.store.load_proposals()
+        self._drop_late_joins()
         pending = [p for p in self._proposals.values() if p.status == ActionStatus.PENDING]
         hardware, apps = self.hardware, self.apps
         if self.mode == "sandbox":
@@ -882,6 +893,89 @@ class BastionSimulator:
         ):
             self._invitation = None
         return self._invitation
+
+    @_one_at_a_time
+    def join(self, req: JoinRequest) -> JoinResponse:
+        """Whoever has the code may ask for access. Each side shows the other that it knows it."""
+        invitation = self._open_invitation()
+        if invitation is None or invitation.proposal_id:
+            raise GuardrailError("This code does not work: ask for a new one")
+        said = {
+            "box_public_key": self.identity.public_key,
+            "nonce": req.nonce,
+            "device_public_key": req.device_public_key,
+            "device_name": req.device_name,
+        }
+        if not hmac.compare_digest(req.proof, join_proof(invitation.key, "client", **said)):
+            invitation.failures += 1
+            if invitation.failures >= MAX_FAILURES:
+                self._invitation = None
+            self.audit.record(
+                actor="unauthenticated",
+                action="device.join",
+                tier=ActionTier.RED,
+                status="blocked",
+                summary_pt="Pedido de acesso bloqueado: codigo incorreto.",
+                summary_en="Request for access blocked: wrong code.",
+            )
+            raise GuardrailError("This code does not work: ask for a new one")
+        if self.mode == "live" and not ED25519_PUB_RE.fullmatch(req.device_public_key):
+            raise GuardrailError("Live mode requires a valid ed25519:<64-hex> public key")
+        if not req.device_name.isprintable():  # it could turn around what the owner reads
+            raise GuardrailError("The name of the computer has characters that do not show")
+        self._require_new_key(req.device_public_key)
+        device = self._new_device(req.device_name, req.device_public_key)
+        # All that the owner compares and signs. The full key, so that it is the one that gets in.
+        params = {
+            "device_name": device.device_name,
+            "fingerprint": short_fingerprint(device),
+            "public_key": device.public_key,
+        }
+        problem = params_problem(params)
+        if problem:
+            raise GuardrailError(problem)
+        proposal = self._queue("device.add", params, source="new_device")
+        invitation.spend(proposal.id)
+        return JoinResponse(
+            proposal_id=proposal.id,
+            fingerprint=short_fingerprint(device),
+            seconds=LIFETIME,
+            box_proof=join_proof(invitation.key, "box", **said),
+        )
+
+    def _require_new_key(self, public_key: str) -> None:
+        # The same 32 bytes can be written in upper and lower case.
+        if any(d.public_key.lower() == public_key.lower() for d in self.paired_devices):
+            raise GuardrailError("This computer is already paired")
+
+    def _require_join(self, proposal: ActionProposal) -> None:
+        invitation = self._open_invitation()
+        if invitation is None or invitation.proposal_id != proposal.id:
+            raise GuardrailError("This request is no longer valid: ask for a new code")
+        self._require_room()
+        self._require_new_key(proposal.params["public_key"])
+
+    def _drop_late_joins(self) -> None:
+        """A request whose invitation is gone, also by a restart, cannot be approved any more."""
+        invitation = self._open_invitation()
+        alive = invitation.proposal_id if invitation else None
+        for proposal in self._proposals.values():
+            late = proposal.action == "device.add" and proposal.id != alive
+            if not late or proposal.status != ActionStatus.PENDING:
+                continue
+            proposal.status = ActionStatus.REJECTED
+            proposal.resolved_at = datetime.now(UTC)
+            proposal.result_message = "No longer valid"
+            self.store.upsert_action(proposal)
+            self.audit.record(
+                actor="core",
+                action=proposal.action,
+                tier=proposal.tier,
+                status="rejected",
+                summary_pt="Pedido de acesso de um computador novo cancelado: ja nao e valido.",
+                summary_en="Request for access of a new computer cancelled: no longer valid.",
+                details={"proposal_id": proposal.id},
+            )
 
     def _require_revocable(self, params: dict[str, Any], *, signer: str | None = None) -> None:
         """Whoever revokes keeps the access, so there is always one computer that works.
@@ -1257,13 +1351,27 @@ class BastionSimulator:
                 summary_en=f"Blocked action reserved for the internal watchdog: {action}",
             )
             raise GuardrailError(f"Action '{action}' is reserved for the internal watchdog")
+        if action in RESERVED_ACTIONS - WATCHDOG_ACTIONS:
+            raise GuardrailError(f"Action '{action}' cannot be asked for by name")
         problem = params_problem(params or {})
         if problem:
             raise GuardrailError(problem)
         params = self._backup_params(action, params or {})
         if action == "device.revoke":
             self._require_revocable(params)
+        return self._queue(
+            action, params, source=source, reason_pt=reason_pt, reason_en=reason_en
+        )
 
+    def _queue(
+        self,
+        action: str,
+        params: dict[str, Any],
+        *,
+        source: str,
+        reason_pt: str | None = None,
+        reason_en: str | None = None,
+    ) -> ActionProposal:
         tier, title_pt, title_en = catalogued(action, params)
         proposal = ActionProposal(
             id=f"act-{secrets.token_hex(5)}",
@@ -1358,6 +1466,8 @@ class BastionSimulator:
 
         if proposal.action == "device.revoke":  # again: the others may be gone by now
             self._require_revocable(proposal.params, signer=device_public_key)
+        if proposal.action == "device.add":
+            self._require_join(proposal)
 
         with self._all_or_nothing():
             self._dispatch_or_execute(proposal, actor="human_approved", signer=signer)
@@ -1547,6 +1657,10 @@ class BastionSimulator:
             if self.backup.snapshots_count == 0:
                 raise GuardrailError("No backup snapshot available to restore")
             msg = f"Restored encrypted snapshot #{self.backup.snapshots_count}"
+        elif action == "device.add":
+            device = self._new_device(params["device_name"], params["public_key"])
+            self.paired_devices = [*self.paired_devices, device]
+            msg = f"Added device {device.device_id}"
         elif action == "device.revoke":
             dev_id = params["device_id"]
             self.paired_devices = [d for d in self.paired_devices if d.device_id != dev_id]

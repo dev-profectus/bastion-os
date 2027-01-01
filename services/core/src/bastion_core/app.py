@@ -37,6 +37,8 @@ from bastion_core.models import (
     EmergencyKitRequest,
     FaultInjectionRequest,
     InviteResponse,
+    JoinRequest,
+    JoinResponse,
     NewKit,
     ProposeActionRequest,
     RecoveryClaimRequest,
@@ -158,6 +160,7 @@ def create_app(
     searching = [Depends(RequestLimiter())]
     listing = [Depends(RequestLimiter())]
     inviting = [Depends(RequestLimiter())]
+    joining = [Depends(RequestLimiter(limit=5))]
 
     @api.get("/api/health")
     @api.head("/api/health", include_in_schema=False)
@@ -249,6 +252,14 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except GuardrailError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/devices/join", response_model=JoinResponse, dependencies=joining)
+    def devices_join(req: JoinRequest) -> JoinResponse:
+        """A new computer with that code asks for access."""
+        try:
+            return engine.join(req)
+        except GuardrailError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @api.post("/api/wizard/pair", response_model=WizardPairResponse)
     def wizard_pair(req: WizardPairRequest) -> WizardPairResponse:

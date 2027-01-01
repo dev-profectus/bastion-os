@@ -68,6 +68,11 @@ const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> =
     pt: "Restaurar cópia de segurança (sobrescreve dados)",
     en: "Restore backup snapshot (overwrites data)",
   },
+  "device.add": {
+    tier: "red",
+    pt: "Dar acesso a mais um computador",
+    en: "Give access to one more computer",
+  },
   "device.revoke": {
     tier: "red",
     pt: "Revogar acesso de computador emparelhado",

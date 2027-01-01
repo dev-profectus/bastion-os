@@ -88,6 +88,16 @@ def pairing_proof(
     return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
 
 
+def join_proof(
+    key: bytes, role: str, *, box_public_key: str, nonce: str, device_public_key: str,
+    device_name: str,
+) -> str:
+    """As `pairing_proof`, for the code of an invitation. `role` is "client" or "box"."""
+    free_text = [hashlib.sha256(t.encode()).hexdigest() for t in (device_public_key, device_name)]
+    message = "\n".join(["bastion-join-v1", role, box_public_key, nonce, *free_text])
+    return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+
+
 def recovery_secrets(recovery_key: str, box_public_key: str) -> tuple[bytes, bytes]:
     """The seed that signs for the Emergency Kit, and the key the box proves itself with.
 
