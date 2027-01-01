@@ -19,6 +19,9 @@ TIME_LIMIT="${BASTION_BACKUP_LIMIT:-20400}"  # seconds for all of it: bastion-ag
 APP_LIMIT="${BASTION_APP_LIMIT:-1800}"       # seconds for the data of one app
 RESERVE_KB="${BASTION_BACKUP_RESERVE_KB:-2097152}"  # 2 GiB, left free on the disk
 
+# How many old backups stay. bastion-agent writes it, with what the owner signed.
+POLICY_FILE="${BASTION_BACKUP_POLICY:-/etc/bastion/backup-policy.conf}"
+
 TARGET="${1:-}"
 DUMP="dumps/nextcloud-db.sql.gz"
 REASON=1
@@ -64,6 +67,19 @@ finish() {
   fi
   # What another command exited with would mean something else here.
   [[ "$code" == 0 || "$code" == "$REASON" ]] || exit 1
+}
+
+# Sets KEEP to the daily, weekly and monthly backups that stay. The file is only ever compared with
+# the one form that it can have, and never run: nothing else in it reaches restic.
+read_policy() {
+  local text form=$'^keep_daily=([1-9][0-9]?)\nkeep_weekly=([1-9][0-9]?)\nkeep_monthly=([1-9][0-9]?)$'
+  KEEP=(7 4 6)
+  if [[ ! -e "$POLICY_FILE" && ! -L "$POLICY_FILE" ]]; then return 0; fi
+  if [[ -L "$POLICY_FILE" || ! -f "$POLICY_FILE" || ! -O "$POLICY_FILE" ]]; then return 1; fi
+  text="$(head -c 200 "$POLICY_FILE" | tr '\0' '?')" || return 1
+  [[ "$text" =~ $form ]] || return 1
+  KEEP=("${BASH_REMATCH[@]:1}")
+  ((KEEP[0] >= 3 && KEEP[0] <= 30 && KEEP[1] <= 12 && KEEP[2] <= 12))
 }
 
 # One at a time with the check, which reads without restic's own lock: what is pruned here in the
@@ -234,8 +250,14 @@ mv copied.tmp "copied-$TARGET"
 # The data is safe by now, so the date below is true even if the old backups stay. By tags, so that
 # an incomplete one never takes the place of the good one of its day.
 CLEANED=1
-repo forget --group-by host,paths,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6 \
-  --prune --quiet || CLEANED=0
+if read_policy; then
+  repo forget --group-by host,paths,tags --keep-daily "${KEEP[0]}" --keep-weekly "${KEEP[1]}" \
+    --keep-monthly "${KEEP[2]}" --prune --quiet || CLEANED=0
+else
+  # What is removed does not come back, so nothing is until the owner says again how many stay.
+  echo "$POLICY_FILE is not valid: no old backup was removed" >&2
+  CLEANED=0
+fi
 
 SNAP_COUNT="$(repo snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
 if [[ "$TARGET" == "usb" ]]; then

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bastion_agent.backup_policy import is_policy, policy_path, script_reads_it, write_policy
 from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ ALLOWED_ACTIONS = {
     "backup.verify",
     "backup.change_target",
     "backup.schedule",
+    "backup.policy",
     "backup.restore",
     "device.revoke",
     "system.factory_reset",
@@ -371,6 +373,18 @@ class BastionAgentExecutor:
                 raise RuntimeError("error: it does not say whether to turn them on or off")
             self._turn_automatic_backups(on=enabled)
             return f"ok: automatic backups are {'on' if enabled else 'off'}"
+
+        if action == "backup.policy":
+            if not is_policy(params):
+                raise RuntimeError("error: these are not numbers of backups that can be kept")
+            if not script_reads_it(Path(BACKUP_SCRIPT)):
+                raise RuntimeError("error: run the provisioner, the backup script is an older one")
+            try:
+                write_policy(policy_path(), params)
+            except OSError as exc:
+                logger.warning("%s: %s", policy_path(), exc)
+                raise RuntimeError("error: the number of backups could not be changed") from None
+            return "ok: the next backup goes by these numbers"
 
         if action == "backup.verify":
             try:

@@ -16,7 +16,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from bastion_agent import __version__
-from bastion_agent.executor import find_compose_guard
+from bastion_agent.backup_policy import policy_path, read_policy, script_reads_it
+from bastion_agent.executor import BACKUP_SCRIPT, find_compose_guard
 from bastion_agent.templates import CERTIFIED_TEMPLATES
 
 # What bastion-backup.sh writes, and the core reads.
@@ -390,6 +391,8 @@ def collect_host_snapshot(
             },
         },
     }
+    if script_reads_it(Path(BACKUP_SCRIPT)):
+        snap["backup_policy"] = read_policy(policy_path())  # None: there is one, and it is damaged
     backup_info = collect_backup_status(resolved_state)
     if backup_info:
         snap["backup"] = backup_info
