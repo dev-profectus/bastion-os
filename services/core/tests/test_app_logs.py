@@ -90,6 +90,8 @@ SECRETS = [
     ("GET /call/kwxyzabc", "kwxyzabc"),
     ("GET /api/push/AbCdEfGhIj", "AbCdEf"),
     ("GET /api/sends/access/AbCdEfGhIj", "AbCdEf"),
+    ('{"username":"a\\"da silva","n":1}', "silva"),
+    ('{"said":"{\\"user\\":\\"Ana Silva\\",\\"n\\":1}"}', "silva"),
     ("pw=hunter2", "hunter2"),
     ("db_pw: hunter2", "hunter2"),
     ("wifi psk hunter2", "hunter2"),
@@ -149,7 +151,7 @@ def test_a_key_over_many_lines_goes_whole() -> None:
     assert one == f"loaded {REDACTED} fine"
 
 
-@pytest.mark.parametrize("asked", ["-----BEGIN", "--- BEGIN x ---", "-----BEGIN RSA PRIVATE KEY-----"])
+@pytest.mark.parametrize("asked", ["-----BEGIN", "--- BEGIN x ---", PEM[0]])
 def test_a_request_cannot_hide_the_others(asked: str) -> None:
     """An app writes down the address that anyone on the network asked for."""
     line = f'"GET /{asked} HTTP/1.1" 404'

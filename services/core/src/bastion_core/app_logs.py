@@ -44,8 +44,8 @@ SECRET_WORD = re.compile(
 # What follows these only goes when it is given as a value.
 NAMED_VALUE = re.compile(
     r"(?<![A-Za-z0-9])((?:user|login|account|utilizador|e-?mail|key|pin|auth"
-    r"|(?:2fa|auth|login|setup|pairing)[-_ ]?code)(?:[-_]?(?:name|id))?[\"']?\s*[:=]\s*)"
-    r"(\"[^\"]*\"?|'[^']*'?|[^\s,;&]+)",
+    r"|(?:2fa|auth|login|setup|pairing)[-_ ]?code)(?:[-_]?(?:name|id))?\\*[\"']?\s*[:=]\s*)"
+    r"(\\+\".*?(?:\\+\"|$)|\"(?:[^\"\\]|\\.)*\"?|'[^']*'?|[^\s,;&]+)",
     re.IGNORECASE,
 )
 BASIC = re.compile(r"\b(basic|digest)\s+\S+", re.IGNORECASE)
