@@ -21,7 +21,7 @@ from bastion_core.audit_export import json_entry, safe_details, to_csv
 from bastion_core.diagnostics import to_markdown
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.hosts import HostFilter
-from bastion_core.identity import SIGNATURE_HEADER, SignedResponses
+from bastion_core.identity import NONCE_HEADER, SIGNATURE_HEADER, SignedResponses
 from bastion_core.limits import BodyLimit, RequestLimiter
 from bastion_core.models import (
     ActionProposal,
@@ -199,6 +199,7 @@ def create_app(
     @api.get("/api/apps/{service}/logs", response_model=AppLogs, dependencies=searching)
     def get_app_logs(
         service: str,
+        request: Request,
         device_public_key: str | None = Query(default=None, max_length=256),
         signature: str | None = Query(default=None, max_length=256),
     ) -> AppLogs:
@@ -207,7 +208,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown service")
         try:
             return engine.app_logs(
-                cast(ServiceId, service), device_public_key=device_public_key, signature=signature
+                cast(ServiceId, service),
+                nonce=request.headers.get(NONCE_HEADER, ""),
+                device_public_key=device_public_key,
+                signature=signature,
             )
         except SignatureError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc

@@ -166,6 +166,10 @@ def test_hostile_text_does_not_hold_the_box() -> None:
         assert time.perf_counter() - start < 2, shape
 
 
+NONCE = "0123456789abcdef" * 2
+HEADERS = {"X-Bastion-Nonce": NONCE}
+
+
 @pytest.fixture
 def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Box, Path]:
     logs = tmp_path / "logs.json"
@@ -179,8 +183,8 @@ def _write(logs: Path, **apps: Any) -> None:
 
 
 def _read(made: Box, service: str = "vaultwarden", **over: Any) -> Any:
-    params = logs_params(made.client, made.key, made.public, service) | over
-    return made.client.get(f"/api/apps/{service}/logs", params=params)
+    params = logs_params(made.client, made.key, made.public, service, NONCE) | over
+    return made.client.get(f"/api/apps/{service}/logs", params=params, headers=HEADERS)
 
 
 def test_everything_together(box: tuple[Box, Path]) -> None:
@@ -235,14 +239,15 @@ def test_only_a_paired_computer_reads_them(box: tuple[Box, Path]) -> None:
     _write(logs, vaultwarden={"lines": ["family.kdbx opened"], "cut": False})
     audited = made.client.get("/api/audit").json()["count"]
     stranger, public = new_key()
-    for_another = logs_params(made.client, made.key, made.public, "adguard")
+    for_another = logs_params(made.client, made.key, made.public, "adguard", NONCE)
     refused = [
         {"device_public_key": None, "signature": None},
         {"signature": None},
         {"signature": "00" * 64},
         {"signature": "not hex"},
         for_another,
-        logs_params(made.client, stranger, public, "vaultwarden"),
+        logs_params(made.client, stranger, public, "vaultwarden", NONCE),
+        logs_params(made.client, made.key, made.public, "vaultwarden", "f" * 32),
     ]
     for over in refused:
         reply = _read(made, **over)
@@ -250,6 +255,10 @@ def test_only_a_paired_computer_reads_them(box: tuple[Box, Path]) -> None:
         assert "family" not in reply.text
         assert reply.headers["cache-control"] == "no-store"
     assert made.client.get("/api/audit").json()["count"] == audited
+    # The address, as the log of the server keeps it, is not enough to ask again.
+    address = _read(made).request.url
+    for headers in ({}, {"X-Bastion-Nonce": ""}, {"X-Bastion-Nonce": "f" * 32}):
+        assert made.client.get(str(address), headers=headers).status_code == 403
     assert _read(made).status_code == 200
     made.app.state.engine.paired_devices.clear()
     assert _read(made).status_code == 403
@@ -313,4 +322,5 @@ def test_asking_too_often_waits(box: tuple[Box, Path]) -> None:
 def test_the_desktop_signs_the_same_words() -> None:
     vectors = AGENT.parents[4] / "apps" / "desktop" / "src" / "protocol-vectors.json"
     said = json.loads(vectors.read_text(encoding="utf-8"))["logs"]
-    assert logs_signing_message(said["box_public_key"], said["service"]).decode() == said["message"]
+    message = said.pop("message")
+    assert logs_signing_message(**said).decode() == message

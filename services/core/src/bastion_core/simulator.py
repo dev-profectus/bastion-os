@@ -737,7 +737,12 @@ class BastionSimulator:
         return history.report(rows, hours=hours, now=now)
 
     def app_logs(
-        self, service: ServiceId, *, device_public_key: str | None, signature: str | None
+        self,
+        service: ServiceId,
+        *,
+        nonce: str,
+        device_public_key: str | None,
+        signature: str | None,
     ) -> AppLogs:
         """The last lines of an app, for a paired computer.
 
@@ -748,10 +753,9 @@ class BastionSimulator:
             return AppLogs(service=service, status="sandbox")
         with self._engine_lock:
             keys = {d.public_key for d in self.paired_devices}
-        message = logs_signing_message(self.identity.public_key, service)
-        if device_public_key not in keys or not verify_ed25519(
-            device_public_key, message, signature
-        ):
+        message = logs_signing_message(self.identity.public_key, service, nonce)
+        known = device_public_key in keys and re.fullmatch(r"[0-9a-f]{32}", nonce)
+        if not known or not verify_ed25519(device_public_key, message, signature):
             raise SignatureError("Only a paired computer can read the logs")
         return read_logs(self.logs_path, service)
 

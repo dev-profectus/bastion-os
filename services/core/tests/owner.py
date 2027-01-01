@@ -71,9 +71,9 @@ def reject_body(client, key, public: str, proposal_id: str) -> dict:
     return signed(key, public, rejection_signing_message(box_key(client), proposal_id))
 
 
-def logs_params(client, key, public: str, service: str) -> dict:
+def logs_params(client, key, public: str, service: str, nonce: str) -> dict:
     """What a desktop adds to the address to read the lines of an app."""
-    return signed(key, public, logs_signing_message(box_key(client), service))
+    return signed(key, public, logs_signing_message(box_key(client), service, nonce))
 
 
 def claim_body(client, public: str, recovery_key: str, *, box: str | None = None, **over) -> dict:
