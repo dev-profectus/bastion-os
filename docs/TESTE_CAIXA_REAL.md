@@ -74,7 +74,7 @@ python3 -m venv ~/bastion-teste/.venv
 (cd ~/bastion-teste/services/agent && ../../.venv/bin/pytest -q -rs)
 ```
 
-**Esperado:** `231 passed`, sem `failed` nem `skipped`. Se falhar algum, para aqui.
+**Esperado:** `237 passed` (`231 passed` na `v1.12.0`), sem `failed` nem `skipped`. Se falhar algum, para aqui.
 
 ## 2. App e emparelhamento
 

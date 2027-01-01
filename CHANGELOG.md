@@ -4,6 +4,17 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+Update the box before the desktop app, and run the provisioner again. A new app works with a box of 1.12.0 and says what that box does not have yet; an app of 1.12.0 works with a new box. To go back to 1.12.0 nothing has to be undone: that version leaves the new table alone.
+
+### Added
+- **The last 24 hours of the box:** the processor, the memory and the fullest disk, drawn on the first page of the app, and `GET /api/metrics/history?hours=24` to read them. The core keeps one sample for each five minutes, also when nobody has the app open. They go round in 288 places, so they never take more room. Where there are no readings the line has a gap. A factory reset deletes them.
+- **What each app wrote:** the last 200 lines of an app, from a "View logs" button on its card, to read and nothing else. `bastion-agent` collects them once a minute, and the core still has no access to Docker.
+
+### Security
+- `GET /api/apps/{service}/logs` takes out passwords, tokens, keys, e-mails, IP and MAC addresses and the query of each URL before anything leaves the core, and limits each line and the whole answer. Only the services of the catalogue have an address.
+- **A real box only shows logs to a paired computer,** which signs each request. Every other reading is a closed list of figures and words; these are free text, and no rule can recognise every secret or name in it. See [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#what-the-logs-of-the-apps-say).
+- The approvals also wait when something covered them for less than a second, such as the window of the logs.
+
 ## [1.12.0] - 2027-01-01
 
 Update the box before the desktop app, and run the provisioner again: the backup script changed. To go back to 1.11.0, remove Syncthing in the app first: that version does not know it.

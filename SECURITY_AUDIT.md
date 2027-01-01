@@ -457,6 +457,26 @@ So they are built like the diagnostics: from closed lists, not from the state wi
 - Tests put a marker in each source of text and odd values in each field of the snapshot, and check every line against a strict grammar. A new
   name has to be listed in them too. CI reads both over TLS from an installed box.
 - Neither changes anything on the box, and no alert starts an action.
+- **The last 24 hours,** in `GET /api/metrics/history`, are percentages and dates in UTC, read by any device too. They tell at what times of the day the
+  box works more. The database refuses a place outside the 288 of the ring, and each figure is checked again when it is read.
+
+## What the logs of the apps say
+
+`GET /api/apps/{service}/logs` is the only reading made of free text. Things have to be taken out of it, which is never certain, so it is
+guarded in three ways:
+
+- **Who reads it:** on a real box, a paired computer that signs the box, the service and the number of that request. That number is not in the address,
+  so the address that stays in the log of the server cannot be used again. A refusal is not audited, or anyone could fill the audit log.
+- **What is taken out:** whatever follows, on the same line, a word such as "password", "token", "secret", "cookie" or "authorization"; private
+  keys, also when only a part of one is there; long runs of letters and digits; e-mails and URLs with a user; what follows the `?` of a URL; IPv4,
+  IPv6 and MAC addresses; and the value of names such as `user=`. Colours and invisible characters go first, because they could hide the word.
+  It takes out too much rather than too little.
+- **How much:** 200 lines, 400 characters in each and 48 KiB in all.
+- **Where it is until then:** `bastion-agent` runs `docker logs` once a minute for the five names of the catalogue, and writes to
+  `/run/bastion-agent`, in memory, which only root and the group of the core can open. It is in no snapshot, backup, database or diagnostics.
+- **What can still be there:** a short password alone on a line, or after words that say nothing about it, and the names of people, files and sites. Read
+  the lines before you send them to anyone. To ask for help, the diagnostics are the safer choice.
+- Tests pass 44 kinds of secret, random keys and a private key through it, and CI reads the lines of a real container over TLS.
 
 ## Known limits
 
@@ -505,6 +525,7 @@ So they are built like the diagnostics: from closed lists, not from the state wi
   others are in the repository: `restic snapshots` lists them.
 - The agent does one thing at a time. While it makes a backup, for up to 6 hours, or checks them, for up to 55 minutes, other approved
   actions wait and the figures of the box are not refreshed.
+- A compromised core can read the lines of the apps as they were written, before the secrets are taken out.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue.
 - The limits per minute are kept in memory and count addresses. They restart with the service.
 
