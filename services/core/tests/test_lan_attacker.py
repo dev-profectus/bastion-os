@@ -21,7 +21,9 @@ CHAT = {"message": "ajuda"}
 
 
 def live_app(db: str | Path = ":memory:"):
-    return create_app(db_path=db, mode="live", agent_secret="lan-test-secret")
+    # Nobody answers there: a model on the computer of whoever runs the tests may say anything.
+    nobody = "http://127.0.0.1:9"
+    return create_app(db_path=db, mode="live", agent_secret="lan-test-secret", ollama_url=nobody)
 
 
 def client_of(app) -> TestClient:
