@@ -35,6 +35,7 @@ SERVICE = "|".join(sorted(SERVICES))
 SENTENCES = re.compile(
     r"O disco esta a \d+% da capacidade\.|The disk is \d+% full\."
     r"|A memoria esta a \d+% da capacidade\.|The memory is \d+% full\."
+    r"|O processador esta a \d+ graus\.|The processor is at \d+ degrees Celsius\."
     rf"|O servico (?:{SERVICE}) esta ligado mas nao esta a funcionar\."
     rf"|The (?:{SERVICE}) service is turned on but is not working\."
     r"|A caixa nao tem leituras do seu estado\.|The box has no readings of its state\."

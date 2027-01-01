@@ -126,6 +126,37 @@ def test_the_memory(used: Any, total: Any, expected: list[tuple[str, str]]) -> N
 
 
 @pytest.mark.parametrize(
+    "degrees, expected",
+    [
+        (None, []),
+        (80, []),
+        (81, [("temp_high", "warning")]),
+        (90, [("temp_high", "warning")]),
+        (91, [("temp_high", "critical")]),
+        (125, [("temp_high", "critical")]),
+        # Not readings.
+        (126, []),
+        (0, []),
+        (-40, []),
+        (True, []),
+        (float("nan"), []),
+        (float("inf"), []),
+        (10**400, []),
+    ],
+)
+def test_the_heat_of_the_processor(degrees: Any, expected: list[tuple[str, str]]) -> None:
+    box = state()
+    box.hardware.cpu_temp_c = degrees
+    assert seen(box) == expected
+
+
+def test_an_old_reading_of_the_heat_raises_nothing() -> None:
+    box = state(telemetry="waiting")
+    box.hardware.cpu_temp_c = 99
+    assert "temp_high" not in dict(seen(box))
+
+
+@pytest.mark.parametrize(
     "enabled, status, expected",
     [
         (True, "running", []),

@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import get_args
 
-from bastion_core.alerts import WORST_FIRST, disk_percent, ram_percent
+from bastion_core.alerts import WORST_FIRST, cpu_temp, disk_percent, ram_percent
 from bastion_core.diagnostics import AgentReport, _count, _number
 from bastion_core.models import ApplianceState, AppStatus, AuditVerification, ServiceId
 
@@ -39,6 +39,7 @@ METRICS = {
     "bastion_ram_total_mb": "Total appliance RAM capacity in MiB.",
     "bastion_ram_percent": "Share of the RAM in use.",
     "bastion_cpu_percent": "Current appliance CPU utilization percentage.",
+    "bastion_cpu_temp_celsius": "Temperature of the processor, from its own sensor.",
     "bastion_disk_used_percent": "Share of what the apps can write on each disk that is in use.",
 }
 VERIFY_STATUS = {"never": 0, "ok": 1, "error": 2, "damaged": 3}
@@ -99,6 +100,7 @@ def _measured(state: ApplianceState, agent: AgentReport, now: datetime) -> Itera
     yield "bastion_ram_total_mb", "", _count(hardware.ram_total_mb)
     yield "bastion_ram_percent", "", _number(ram_percent(state))
     yield "bastion_cpu_percent", "", _number(hardware.cpu_percent)
+    yield "bastion_cpu_temp_celsius", "", cpu_temp(state)
     for position, disk in enumerate(hardware.disks[:MAX_DISKS]):
         label = f'{{disk="{position}"}}'
         yield "bastion_disk_used_percent", label, _number(disk_percent(disk))

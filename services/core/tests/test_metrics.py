@@ -95,6 +95,7 @@ def _snapshot(**changes: object) -> dict[str, object]:
         "uptime_seconds": 86_400,
         "hardware": {
             "cpu_percent": 12.5,
+            "cpu_temp_c": 47,
             "ram_total_mb": 8000,
             "ram_used_mb": 6000,
             "disks": [disk, {**disk, "used_gb": 10.0, "free_gb": None}],
@@ -145,6 +146,7 @@ def test_what_a_monitor_reads_from_a_live_box(live: tuple[TestClient, Path]) -> 
         "bastion_ram_total_mb": 8000,
         "bastion_ram_percent": 75,
         "bastion_cpu_percent": 12.5,
+        "bastion_cpu_temp_celsius": 47,
         'bastion_disk_used_percent{disk="0"}': 92.6,
         'bastion_disk_used_percent{disk="1"}': 10,
     }
@@ -174,6 +176,18 @@ def test_a_date_still_to_come_has_no_age(
     seen = _figures(client)
     for name in ("bastion_backup_age_seconds", "bastion_snapshot_age_seconds"):
         assert seen.get(name) == (None if expected is None else pytest.approx(expected, abs=60))
+
+
+@pytest.mark.parametrize("said", ["null", "0", "-5", "126", "1" + "0" * 400])
+def test_a_temperature_that_no_processor_has_is_left_out(
+    live: tuple[TestClient, Path], said: str
+) -> None:
+    client, snapshot = live
+    text = json.dumps(_snapshot()).replace('"cpu_temp_c": 47', f'"cpu_temp_c": {said}')
+    snapshot.write_text(text, encoding="utf-8")
+    seen = _figures(client)
+    assert "bastion_cpu_temp_celsius" not in seen and seen["bastion_cpu_percent"] == 12.5
+    assert "temp_high" not in client.get("/api/alerts").text
 
 
 @pytest.mark.parametrize("status, expected", [("ok", 1), ("error", 2), ("damaged", 3)])
@@ -207,4 +221,6 @@ def test_every_name_is_in_the_closed_list_and_was_not_renamed() -> None:
         "bastion_uptime_seconds",
         "bastion_ram_percent",
         "bastion_disk_used_percent",
+        # Since 1.15.0
+        "bastion_cpu_temp_celsius",
     }

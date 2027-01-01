@@ -24,6 +24,10 @@ from bastion_core.models import (
 DISK_WARNING = 85.0
 DISK_CRITICAL = 95.0
 RAM_WARNING = 90.0
+# Degrees Celsius. Small processors slow down by themselves somewhere between 95 and 105.
+TEMP_WARNING = 80.0
+TEMP_CRITICAL = 90.0
+TEMP_MAX = 125.0
 # The agent writes a snapshot every 15 seconds, but none while it works: a backup may take 6 hours.
 STALE_AFTER = timedelta(minutes=10)
 STALE_WHILE_WORKING = timedelta(hours=7)
@@ -47,6 +51,12 @@ def _percent(used: float | None, total: float | None) -> float | None:
 
 def ram_percent(state: ApplianceState) -> float | None:
     return _percent(_number(state.hardware.ram_used_mb), _number(state.hardware.ram_total_mb))
+
+
+def cpu_temp(state: ApplianceState) -> float | None:
+    """How hot the processor is, when that is something that a processor can be."""
+    degrees = _number(state.hardware.cpu_temp_c)
+    return degrees if degrees is not None and 0 < degrees <= TEMP_MAX else None
 
 
 def evaluate(
@@ -125,6 +135,15 @@ def _resources(state: ApplianceState) -> Iterator[Alert]:
             value=round(ram, 1),
             pt=f"A memoria esta a {ram:.0f}% da capacidade.",
             en=f"The memory is {ram:.0f}% full.",
+        )
+    temp = cpu_temp(state)
+    if temp is not None and temp > TEMP_WARNING:
+        yield Alert(
+            code="temp_high",
+            severity="critical" if temp > TEMP_CRITICAL else "warning",
+            value=temp,
+            pt=f"O processador esta a {temp:.0f} graus.",
+            en=f"The processor is at {temp:.0f} degrees Celsius.",
         )
 
 
