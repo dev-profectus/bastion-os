@@ -4,15 +4,20 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
-Update the box before the desktop app, and run the provisioner again. A new app works with a box of 1.13.0 and says that it does not list its computers; an app of 1.13.0 works with a new box. To go back to 1.13.0 nothing has to be undone.
+Update the box before the desktop app, and run the provisioner again. A new app works with a box of 1.13.0 and says that it does not list its computers; an app of 1.13.0 works with a new box, but cannot add a computer. To go back to 1.13.0 nothing has to be undone: the computers that were added stay.
 
 ### Added
-- **Paired computers** in the security page: the name, a fingerprint of 12 characters, the date and which one is this. `GET /api/devices` gives them to a paired computer that signs the request. A box still takes only one computer at the setup, and the Emergency Kit replaces it, so for now the list has one.
+- **Paired computers** in the security page: the name, a fingerprint of 12 characters, the date and which one is this. `GET /api/devices` gives them to a paired computer that signs the request. The box takes five.
+- **Add a computer.** A paired one shows a code that works once, for ten minutes. The new one types it where the code of the box goes, and shows its fingerprint. The paired one then approves that fingerprint, and the whole key is part of what is signed. The code is never sent, and neither the code of the box nor a request from the network gets anybody in.
+- **The audit log says which computer signed** an approval, a refusal or a new Emergency Kit (`signed_by`).
 - **Revoke another computer** from that list. The approval names its id and fingerprint, and both are part of what is signed. From then on, nothing that the computer signs is taken.
 - **Save the audit log** from the security page, as CSV or JSON, in the downloads and never over another file. It now includes what the SHA-256 check of the chain found: `integrity` in the JSON, and a last row without `seq` in the CSV.
 
 ### Changed
 - **`GET /api/audit/export` needs the signature of a paired computer on a real box.** Any device on the network could download the whole log. A script that used it gets 403: save the log from the app.
+
+### Fixed
+- A long text in the card of an approval no longer pushes its buttons off the page.
 
 ### Security
 - `device.revoke` refuses the only paired computer, and the one that signs it. Before, the owner could be left without any.

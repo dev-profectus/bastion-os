@@ -491,7 +491,14 @@ Só com o código que ainda não saiu numa versão. Na página **Segurança**:
 - [ ] `api devices` e `api audit/export`, na caixa, são recusados: `Only a paired computer can…`.
 - [ ] Guarda o registo de auditoria duas vezes em CSV: ficam dois ficheiros nas Transferências. No Excel, a última linha diz `integrity.sha256` e `valid`, e não há avisos de fórmulas.
 
-Revogar outro computador não se consegue testar numa caixa: ela só aceita um. Está coberto pelos testes automáticos.
+Com um segundo computador na mesma rede, ou uma VM com a app:
+
+- [ ] No primeiro, **Adicionar computador** mostra um código `ADD-…`. No segundo, escreve-o em vez do código da caixa: aparece **Confirma no outro computador** e uma impressão digital.
+- [ ] Em poucos segundos o pedido aparece no topo da app do primeiro, com a **mesma** impressão digital. Aprova: o segundo abre a página inicial sozinho.
+- [ ] Escrever o mesmo código num terceiro computador, ou outra vez, é recusado.
+- [ ] No segundo, reinicia uma aplicação. Em `api audit`, essa aprovação tem o `signed_by` do segundo.
+- [ ] Repete com outro código e **Cancelar** no primeiro: o segundo diz que o pedido terminou sem acesso.
+- [ ] No primeiro, **Revogar** o segundo. A app dele avisa que já não controla a caixa, e o que tentar aprovar é recusado.
 
 ## 17. Reposição de fábrica
 

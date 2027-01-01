@@ -565,8 +565,23 @@ guarded in three ways:
 - **The CSV** has text that anyone on the network wrote, such as the parameters of a request. A test opens it with commas and with semicolons, and no cell
   may begin as a formula.
 
+## How another computer gets in
+
+- **Two steps, on two screens.** A paired computer signs the request for a code (`POST /api/devices/invite`). Whoever has the code may ask
+  (`POST /api/devices/join`), and nothing else: a paired computer still has to approve `device.add`. What it signs is the name, the fingerprint and the whole key.
+- **The code is not sent.** It has 40 random bits and is stretched with scrypt and the key of the box, as the code of the box is, so a fake box learns nothing it
+  can use in ten minutes. Box and computer prove to each other that they know it, in words that are not those of the first pairing.
+- **The fingerprint** is worked out from the key on each computer. The app does not show the one that the box says.
+- **It ends** with the first request, after ten minutes, with a new code, after 20 wrong attempts, when the box restarts, and when whoever made it loses the
+  access. The approval has ten more minutes. Each address has five attempts a minute.
+- **Nobody asks for `device.add` by name,** neither from the network nor through the assistant. A name with characters that do not show is refused.
+- **`signed_by`** in the audit log is the computer that signed. `actor` is the same as before.
+
 ## Known limits
 
+- **All the computers can do the same.** One that is stolen can revoke the others, add more and make a new Emergency Kit until it is revoked. If it gets there
+  first, only an Emergency Kit that it has not replaced takes the box back. After revoking one, look for computers that you do not know in the list.
+- **Someone on the network can spend an invitation** with wrong attempts, from several addresses. It gives them nothing, and another code can be made.
 - **The state still shows the keys.** `GET /api/state` gives any device on the network the names and public keys of the paired computers, and `GET /api/audit`
   the newest entries, because the apps up to 1.13.0 read them without a signature. Public keys open nothing.
 - **Revoking a computer does not change the Emergency Kit.** Whoever saw the current one can still take the box over: make a new one.
