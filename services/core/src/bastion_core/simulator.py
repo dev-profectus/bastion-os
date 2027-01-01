@@ -252,6 +252,11 @@ MAX_AUTO_HEAL_PER_WINDOW = 3
 AUTO_HEAL_WINDOW = timedelta(minutes=15)
 
 
+def signed_by(device: PairedDevice | None) -> dict[str, str]:
+    """For the audit log: with more than one paired computer, "human" does not say which."""
+    return {"signed_by": device.device_id} if device else {}
+
+
 class GuardrailError(ValueError):
     """Raised when an action violates closed-catalog or approval guardrails."""
 
@@ -1018,10 +1023,10 @@ class BastionSimulator:
         kit = self._kits.last
         return kit.id if kit else None
 
-    def _require_kit_step(self, step: str, req: DeviceSignature) -> None:
+    def _require_kit_step(self, step: str, req: DeviceSignature) -> PairedDevice | None:
         if not self.wizard_completed:
             raise GuardrailError("The initial setup is not completed")
-        self._require_device_signature(
+        return self._require_device_signature(
             recovery_step_message(self.identity.public_key, step, self._last_kit_id()),
             device_public_key=req.device_public_key,
             signature=req.signature,
@@ -1031,7 +1036,9 @@ class BastionSimulator:
             details={},
         )
 
-    def _record_kit(self, step: str, summary_pt: str, summary_en: str) -> None:
+    def _record_kit(
+        self, step: str, signer: PairedDevice | None, summary_pt: str, summary_en: str
+    ) -> None:
         self._persist_state()
         self.audit.record(
             actor="human",
@@ -1040,22 +1047,22 @@ class BastionSimulator:
             status="executed",
             summary_pt=summary_pt,
             summary_en=summary_en,
-            details={"kit": self._last_kit_id()},
+            details={"kit": self._last_kit_id(), **signed_by(signer)},
         )
 
     @_one_at_a_time
     def renew_kit(self, req: DeviceSignature) -> NewKit:
-        self._require_kit_step("renew", req)
+        signer = self._require_kit_step("renew", req)
         with self._all_or_nothing():
             recovery_key = self._kits.issue()
             self._record_kit(
-                "renew", "Novo Kit de Emergencia criado.", "New Emergency Kit made."
+                "renew", signer, "Novo Kit de Emergencia criado.", "New Emergency Kit made."
             )
         return NewKit(recovery_key=recovery_key, recovery_kit=self._last_kit_id() or "")
 
     @_one_at_a_time
     def confirm_kit(self, req: DeviceSignature) -> ApplianceState:
-        self._require_kit_step("confirm", req)
+        signer = self._require_kit_step("confirm", req)
         if not self._kits.last:
             raise GuardrailError("There is no Emergency Kit to confirm")
         with self._all_or_nothing():
@@ -1063,6 +1070,7 @@ class BastionSimulator:
             self.emergency_kit_printed = True
             self._record_kit(
                 "confirm",
+                signer,
                 "Kit de Emergencia guardado: os anteriores deixaram de servir.",
                 "Emergency Kit saved: the ones before stopped working.",
             )
@@ -1077,21 +1085,21 @@ class BastionSimulator:
         what_pt: str,
         what_en: str,
         details: dict[str, Any],
-    ) -> None:
-        """Refuse and audit what no paired device signed. Any one of the messages will do.
+    ) -> PairedDevice | None:
+        """Which paired device signed. Refuse and audit what none did. Any one message will do.
 
         The sandbox has no secrets and its browser demo cannot sign, so there a signature is
         only checked when one is sent.
         """
         if self.mode != "live" and signature is None:
-            return
-        keys = {
-            d.public_key for d in self.paired_devices if ED25519_PUB_RE.fullmatch(d.public_key)
-        }
-        if device_public_key in keys and any(
-            verify_ed25519(device_public_key, message, signature) for message in messages
+            return None
+        signer = next((d for d in self.paired_devices if d.public_key == device_public_key), None)
+        if (
+            signer
+            and ED25519_PUB_RE.fullmatch(signer.public_key)
+            and any(verify_ed25519(signer.public_key, message, signature) for message in messages)
         ):
-            return
+            return signer
         self.audit.record(
             actor="unauthenticated",
             action=action,
@@ -1279,9 +1287,10 @@ class BastionSimulator:
         self._require_intact(proposal, signed=signed)
         self._proposals[proposal_id] = proposal
 
+        signer = None
         if not from_wizard:
             what = (proposal_id, proposal.action, proposal.params)
-            self._require_device_signature(
+            signer = self._require_device_signature(
                 approval_signing_message(*what, box_public_key=self.identity.public_key),
                 approval_signing_message(*what, box_public_key=None),
                 device_public_key=device_public_key,
@@ -1301,7 +1310,7 @@ class BastionSimulator:
             self._require_revocable(proposal.params, signer=device_public_key)
 
         with self._all_or_nothing():
-            self._dispatch_or_execute(proposal, actor="human_approved")
+            self._dispatch_or_execute(proposal, actor="human_approved", signer=signer)
         return proposal
 
     def _require_intact(self, proposal: ActionProposal, *, signed: bool) -> None:
@@ -1339,7 +1348,7 @@ class BastionSimulator:
             raise KeyError(f"Proposal not found: {proposal_id}")
         if proposal.status != ActionStatus.PENDING:
             raise GuardrailError(f"Proposal {proposal_id} is already {proposal.status.value}")
-        self._require_device_signature(
+        signer = self._require_device_signature(
             rejection_signing_message(self.identity.public_key, proposal_id),
             device_public_key=device_public_key,
             signature=signature,
@@ -1360,14 +1369,16 @@ class BastionSimulator:
             status="rejected",
             summary_pt=f"Acao cancelada pelo utilizador: {proposal.title_pt}",
             summary_en=f"Action cancelled by user: {proposal.title_en}",
-            details={"proposal_id": proposal.id},
+            details={"proposal_id": proposal.id, **signed_by(signer)},
         )
         return proposal
 
-    def _dispatch_or_execute(self, proposal: ActionProposal, *, actor: str) -> None:
+    def _dispatch_or_execute(
+        self, proposal: ActionProposal, *, actor: str, signer: PairedDevice | None = None
+    ) -> None:
         if self.mode == "live":
             if proposal.action in CORE_STATE_ACTIONS:
-                self._execute_proposal(proposal, actor=actor)
+                self._execute_proposal(proposal, actor=actor, signer=signer)
                 return
             if proposal.action == "system.factory_reset":
                 self.paired = False
@@ -1387,10 +1398,14 @@ class BastionSimulator:
                 status="queued_signed",
                 summary_pt=f"Acao assinada e enviada para bastion-agent: {proposal.title_pt}",
                 summary_en=f"Action signed and queued for bastion-agent: {proposal.title_en}",
-                details={"proposal_id": proposal.id, "params": proposal.params},
+                details={
+                    "proposal_id": proposal.id,
+                    "params": proposal.params,
+                    **signed_by(signer),
+                },
             )
             return
-        self._execute_proposal(proposal, actor=actor)
+        self._execute_proposal(proposal, actor=actor, signer=signer)
 
     def _require_app(self, params: dict[str, Any]) -> AppRuntimeState:
         app_id = str(params.get("app_id", ""))
@@ -1398,7 +1413,9 @@ class BastionSimulator:
             raise GuardrailError(f"Unknown certified app_id: '{app_id}'")
         return self.apps[app_id]
 
-    def _execute_proposal(self, proposal: ActionProposal, *, actor: str) -> None:
+    def _execute_proposal(
+        self, proposal: ActionProposal, *, actor: str, signer: PairedDevice | None = None
+    ) -> None:
         action = proposal.action
         params = proposal.params
         msg = "OK"
@@ -1510,7 +1527,7 @@ class BastionSimulator:
             status="executed",
             summary_pt=f"{proposal.title_pt} — concluido ({msg})",
             summary_en=f"{proposal.title_en} — completed ({msg})",
-            details={"proposal_id": proposal.id, "params": params},
+            details={"proposal_id": proposal.id, "params": params, **signed_by(signer)},
         )
 
     def _finish_sandbox_job(self, proposal: ActionProposal, outcome: str, *, actor: str) -> None:

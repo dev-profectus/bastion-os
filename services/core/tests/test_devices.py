@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from owner import devices_params, kit_body, logs_params, new_key, pair, reject_body
+from owner import complete_body, devices_params, kit_body, logs_params, new_key, pair, reject_body
 from test_queue_integrity import Box
 
 from bastion_core.app import create_app
@@ -37,6 +37,11 @@ class Other:
 @pytest.fixture
 def box(tmp_path: Path) -> Box:
     return Box(tmp_path / "live.db")
+
+
+def _set_up(box: Box) -> None:
+    body = complete_body(box.client, box.key, box.public, box.device_id)
+    assert box.client.post("/api/wizard/complete", json=body).status_code == 200
 
 
 def _list(client: TestClient, who, nonce: str = NONCE, **over):
@@ -229,3 +234,28 @@ def test_the_desktop_signs_the_same_words() -> None:
     said = json.loads(VECTORS.read_text(encoding="utf-8"))["devices"]
     message = said.pop("message")
     assert devices_signing_message(**said).decode() == message
+
+
+def test_the_audit_log_says_which_computer_signed(box: Box) -> None:
+    _set_up(box)
+    other = Other(box)
+    client = box.client
+    for who in (box, other):
+        params = {"app_id": "adguard"}
+        waiting = box.propose("app.restart", params)
+        assert who.approve(waiting, "app.restart", params).status_code == 200
+        refused = box.propose("app.restart", params)
+        body = reject_body(client, who.key, who.public, refused)
+        assert client.post(f"/api/actions/{refused}/reject", json=body).status_code == 200
+        for step in ("renew", "confirm"):
+            kit = client.get("/api/state").json()["recovery_kit"]
+            body = kit_body(client, who.key, who.public, step, kit)
+            assert client.post(f"/api/recovery/{step}", json=body).status_code == 200
+        said = [e["details"].get("signed_by") for e in client.get("/api/audit").json()["events"]]
+        assert [name for name in said[:6] if name] == [who.device_id] * 4
+    assert _revoke(box, box, other.device_id).status_code == 200
+    assert client.get("/api/audit").json()["events"][0]["details"]["signed_by"] == box.device_id
+    # Nobody signed this one, and that is not hidden.
+    waiting = box.propose("app.restart", {"app_id": "adguard"})
+    assert other.approve(waiting, "app.restart", {"app_id": "adguard"}).status_code == 403
+    assert "signed_by" not in client.get("/api/audit").json()["events"][0]["details"]
