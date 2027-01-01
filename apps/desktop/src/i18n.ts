@@ -83,9 +83,10 @@ export const copy: Record<Language, Record<string, string>> = {
     keep_weekly: "Semanais",
     keep_monthly: "Mensais",
     keepChange: "Alterar quantas ficam",
-    keepHint: "Fica a última cópia de cada um destes dias, semanas e meses. Guardar mais ocupa mais espaço.",
+    keepHint:
+      "As cópias dos últimos 14 dias ficam sempre. Das mais antigas, fica a última de cada um destes dias, semanas e meses, a contar dos atuais: com 1 semanal e 1 mensal não fica nenhuma de há um mês. Guardar mais ocupa mais espaço.",
     keepFewer:
-      "As cópias mais antigas do que estes números permitem são apagadas de vez a seguir à próxima cópia.",
+      "As cópias com mais de 14 dias que estes números não guardem são apagadas de vez a seguir à próxima cópia.",
     keepPropose: "Pedir Alteração",
     keepDamaged:
       "A caixa não consegue ler quantas cópias antigas deve guardar. Até o dizeres outra vez, não apaga nenhuma e o disco pode encher.",
@@ -366,8 +367,10 @@ export const copy: Record<Language, Record<string, string>> = {
     keep_weekly: "Weekly",
     keep_monthly: "Monthly",
     keepChange: "Change how many stay",
-    keepHint: "The last backup of each of these days, weeks and months stays. Keeping more takes more room.",
-    keepFewer: "Backups older than these numbers allow are removed for good after the next backup.",
+    keepHint:
+      "The backups of the last 14 days always stay. Of the older ones, the last one of each of these days, weeks and months does, counting the current ones: with 1 weekly and 1 monthly none from a month ago stays. Keeping more takes more room.",
+    keepFewer:
+      "Backups of more than 14 days that these numbers do not keep are removed for good after the next backup.",
     keepPropose: "Ask for the Change",
     keepDamaged:
       "The box cannot read how many old backups to keep. Until you say it again it removes none, and the disk may fill up.",

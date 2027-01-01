@@ -141,6 +141,7 @@ test("the card says how many old backups stay, and that the others are removed f
   await show(proposal({ action: "backup.policy", tier: "yellow", params, title_pt: "Guardar 30" }));
   expect(screen.getByText("Guardar 3 cópias diárias, 1 semanais e 1 mensais")).toBeTruthy();
   expect(screen.getByText(/apagadas de vez/)).toBeTruthy();
+  expect(screen.getByText(/últimos 14 dias ficam sempre.*nenhuma de há um mês/)).toBeTruthy();
   expect(screen.getByText("RED · CRITICO")).toBeTruthy();
 });
 

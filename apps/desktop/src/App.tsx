@@ -906,7 +906,10 @@ export default function App() {
                           : p.action}
                       </code>
                       {p.action === "backup.policy" && (
-                        <p className="mt-2 text-xs text-rose-200">{t.keepFewer}</p>
+                        <>
+                          <p className="mt-2 text-xs text-rose-200">{t.keepFewer}</p>
+                          <p className="mt-1 text-xs text-slate-300">{t.keepHint}</p>
+                        </>
                       )}
                       {p.action === "device.add" && (
                         <p className="mt-2 text-xs text-rose-200">

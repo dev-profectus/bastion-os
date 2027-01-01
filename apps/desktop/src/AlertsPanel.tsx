@@ -34,6 +34,7 @@ export function alertText(t: Copy, { code, service, value }: Alert): string {
     readings_stale: value === null ? t.alertNoReadings : t.alertReadings,
     backup_missing: t.noBackupWarning,
     backup_overdue: value === null ? t.alertBackupDate : t.backupOverdue,
+    retention_damaged: t.keepDamaged,
     verify_damaged: t.verifyDamaged,
     verify_unfinished: t.verifyError,
     verify_never: t.verifyNeverWarning,
