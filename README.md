@@ -146,7 +146,7 @@ sudo systemctl enable --now bastion-verify.timer
 `BASTION_WEEKLY_VERIFY=1` does the same when the provisioner runs, and `0` turns it off. The app marks these checks as weekly. The check reads the last backup that was made, however old.
 
 ### 7. Keep Folders in Sync
-[Syncthing](https://syncthing.net) keeps the same folders alike on your computers and phones, with a copy on the box. Install it in the setup or on the first page of the app. **Set a password right away:** until then its page asks for none. It only opens on the box itself, so go there from a computer with SSH access, and keep this window open:
+[Syncthing](https://syncthing.net) keeps the same folders alike on your computers and phones, with a copy on the box. Install it in the setup or on the first page of the app. **Set a password right away,** with no other web page open: until then its page asks for none. It only opens on the box itself, so go there from a computer with SSH access, and keep this window open:
 ```bash
 ssh -L 8384:127.0.0.1:8384 <user>@bastion.local
 ```
@@ -156,7 +156,7 @@ Then open `http://localhost:8384` on the computer, set the user and the password
 - **The box calls the others.** Its sync port is not open to your network, so the other devices cannot start the connection. It finds them through the public servers of the Syncthing project, which see the device IDs and the addresses. When there is no direct way, the data goes through a public relay, always encrypted between the devices.
 - **To keep it at home,** give each device a fixed address in the page of the box, under **Edit → Advanced → Addresses**, such as `tcp://<address>:22000`. Then turn off **Global Discovery** and **Enable Relaying** under **Actions → Settings → Connections**. The reports of crashes to the project are on until you turn them off, in **Actions → Advanced → Options**.
 
-**Remove** in the app removes the container and keeps the folders. To delete them too, after removing it in the app:
+**Remove** in the app removes the container and keeps the folders, and so does a factory reset. Installed again, it goes on with the same devices. To delete the folders and forget the devices, after removing it in the app:
 ```bash
 sudo rm -r /srv/bastion/apps/syncthing/data
 sudo docker image rm syncthing/syncthing:2.2.0

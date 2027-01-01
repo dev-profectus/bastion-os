@@ -17,6 +17,10 @@ A third review, on 2026-12-31, covered what comes after 1.10.1: the backups of e
 monitor and the diagnostics. It found B24 to B32, fixed before any release with that code. B24 to B26 and B28 to B30 were already in
 **versions up to and including 1.10.1**, where backups were only made by hand. None of them opens the box to someone without credentials.
 
+A fourth review, on 2027-01-01, covered what comes after 1.11.0: the folder sync and its backup, the readings of the agent, the alerts, the
+metrics and the panel of the app. It found B33 to B41, fixed before any release with that code. B33, B34, B36, B37 and B41, and the order in
+Portuguese that B38 tells of, were already in **versions up to and including 1.11.0**. None of them opens the box to someone without credentials.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -51,6 +55,15 @@ monitor and the diagnostics. It found B24 to B32, fixed before any release with 
 | B30 | P3 | A click could approve what had just appeared under it | The cards have to be still for a second |
 | B31 | P3 | Links on a prepared drive led root out of it | The drive is mounted with `nosymfollow` |
 | B32 | P3 | The assistant proposed the opposite of what was asked | It knows more ways of refusing, and asks if unsure |
+| B33 | P2 | The core could have root publish a file of the box | Root reads it without following links, and five values only |
+| B34 | P2 | After a restart without Docker, nothing was down | The agent starts from its last snapshot |
+| B35 | P2 | A factory reset left the folder sync running | It stops, and the folders stay |
+| B36 | P2 | The disk of the apps could fill up without an alert | It is measured when it is not that of the system |
+| B37 | P3 | An answer could change while it was written | Each answer has its own copy |
+| B38 | P3 | The assistant restarted an app that was not installed | It looks at what the box has |
+| B39 | P3 | The alerts took sight and colours | The severity is in words, and what is new is announced |
+| B40 | P3 | "Try to restart it" had no button | One in the alert, which only proposes |
+| B41 | P3 | The assistant did not know words with accents | They are found with and without them |
 
 ## Findings
 
@@ -269,6 +282,58 @@ monitor and the diagnostics. It found B24 to B32, fixed before any release with 
   "disable the automatic backups". The card still had to be approved, and its title was the same for both.
 - **Fix:** more ways of refusing are known, in both languages. What says neither, or both, gets a question and no card.
 
+### B33 · P2 · The core could have root publish a file of the box
+- **Where:** `collector.py`, `collect_backup_status`. Already in 1.10.1 and 1.11.0.
+- **Effect:** the agent, as root, read `backup-status.json` from a folder where the core can write, and put all of it in `snapshot.json`, which
+  any user of the box can read. A compromised core could make it a link to a JSON file of root, such as the configuration of a container with its
+  passwords in it, and read it there. A file nested deep enough also stopped the snapshots.
+- **Fix:** the agent opens it without following a link, takes a regular file only, and copies the five values that the backup script writes.
+
+### B34 · P2 · After a restart without Docker, nothing was down
+- **Where:** `daemon.py`, `collector.py`. Without alerts, 1.11.0 showed the same apps as turned off.
+- **Effect:** which apps were on was only kept in memory. On a box that started again with Docker broken, as with a full disk, every app
+  looked turned off, and the alert that exists for that case did not come.
+- **Fix:** the agent starts from its last snapshot. It is in the folder of the core, so it is read as in B33, and only yes or no for each app of the
+  catalogue is taken from it. A box without the `docker` command counts as one where it does not answer.
+
+### B35 · P2 · A factory reset left the folder sync running
+- **Where:** `executor.py`, `system.factory_reset`. New with the folder sync, never released.
+- **Effect:** the devices of the owner who leaves went on reading, changing and deleting files on the box of the next one. Not choosing
+  the app in the next setup did not stop it.
+- **Fix:** the reset stops it, even when the timer of the backups could not be turned off, and fails if it cannot. It deletes nothing: see the
+  [known limits](#known-limits).
+
+### B36 · P2 · The disk of the apps could fill up without an alert
+- **Where:** `collector.py`, `App.tsx`. Only the disk of the system was measured.
+- **Effect:** with `/srv/bastion/apps` on another disk, the one that fills up was not in the state, the alerts or the metrics.
+- **Fix:** it is a second disk of the snapshot when it is another one. The app shows the fullest, which is the one that the alert is about.
+
+### B37 · P3 · An answer could change while it was written
+- **Where:** `simulator.py`, `get_state`. What B22 fixed for the rest of the state was missing for the backups. Already in 1.11.0.
+- **Effect:** with two requests at once, one could say that nobody knows whether the automatic backups are on, or mix two snapshots.
+- **Fix:** each answer has its own copy. A test with many readers, while the snapshot is replaced, fails without it.
+
+### B38 · P3 · The assistant restarted an app that was not installed
+- **Where:** `ai_copilot.py`. "The photos do not sync, can you restart it?" proposed the folder sync, also on a box without it. The plain order
+  "reinicia" was not understood, in 1.11.0 either.
+- **Effect:** the owner approved something that could only fail, and the cloud stayed as it was.
+- **Fix:** without a name, "sync" is the folder sync only where it is installed. Both forms of the order are known.
+
+### B39 · P3 · The alerts took sight and colours
+- **Where:** `AlertsPanel.tsx`, never released.
+- **Effect:** only the colour told a serious alert from another. A screen reader could miss the first one, and read the whole list again each
+  minute while a figure in it changed.
+- **Fix:** the severity is a word too. A place that is always there announces how many there are, and only when they are not the same ones.
+
+### B40 · P3 · "Try to restart it" had no button
+- **Where:** `AlertsPanel.tsx`, never released. The files and the shield could not be restarted from the app at all.
+- **Fix:** a button in the alert, for apps of the catalogue only. It proposes `app.restart`, which takes a signature as before.
+
+### B41 · P3 · The assistant did not know words with accents
+- **Where:** `ai_copilot.py`, the part that works without a language model. Already in 1.11.0.
+- **Effect:** "reposição de fábrica", "desligar anúncios" and "exceção", written as they should be, got the health of the box for an answer.
+- **Fix:** the accents are taken out before the words are looked for. Not from the name of a site, which would be another one without them.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -279,6 +344,21 @@ monitor and the diagnostics. It found B24 to B32, fixed before any release with 
   minute. The key typed to recover is not sent, neither refusals nor the audit log repeat it, and proofs are compared in constant time.
 - **The check of the backups and the vault:** nothing that a request says reaches the command line of `restic`, a result that the agent did
   not sign is ignored, and the certified stacks keep their scores on `compose-guard` 1.9.1 (92, 92 and 100).
+
+## What the fourth review tried and did not break
+
+- **Going from 1.10.1 and 1.11.0 to this code, and back:** with the code of those versions, a box with an owner, a finished setup, a Kit, a backup
+  place and a pending action was opened by the new core, then by the new agent, then by the old ones again, and once more by the new ones. Nothing
+  was lost, the audit chain stayed valid, and a request made before the update was signed and carried out after it. The desktop, the new
+  provisioner and the containers were not part of it.
+- **Alerts:** `NaN`, infinite, negative and huge figures, the exact limits, dates at the end of time, and a clock that goes back. 2000 random
+  states gave alerts without repetitions, the worst first, and the same each time.
+- **Metrics:** names and labels outside the closed list, quotes and line breaks in every text, and numbers that are not numbers.
+- **The panel:** HTML, scripts and names such as `constructor` in every field. React writes text, and the texts of the box are not shown. It is
+  below the approval cards, so an alert that appears does not move them (B30).
+- **The processor:** counters that go back, the time of guests counted twice, and a file that is cut short. An unknown figure is left out.
+- **The folder sync:** only its page is published, on the box itself. It has its own user, no capabilities and a read-only root, which CI checks on a
+  running container. Two real devices were not tried.
 
 ## How the desktop knows its box
 
@@ -400,7 +480,15 @@ So they are built like the diagnostics: from closed lists, not from the state wi
 - `cap_drop: ALL` stops the `ping` of its image, which asks for `NET_RAW`. The capability was not given back: a device can be watched by a TCP
   port or a web page. CI checks that this is still so.
 - `no-new-privileges` stops the `sudo` that its image uses to start a DNS cache, so names are resolved without one.
-- **Syncthing also starts without a password,** for whoever is on the box. The owner should set one right after the installation.
+- **Syncthing also starts without a password,** for whoever is on the box. The owner should set one right after the installation. Until then,
+  a web page that is open on the computer with the SSH tunnel could reach it too: in the container it listens on every address, and so does not
+  check by which name it was called. Keep no other page open until the password is set.
+- A device that Syncthing trusts can also fill the disk. Only the alert at 85% says so.
+- After a restore, the other devices still have the newer files. Syncthing joins both, so deleted files can come back and others show up as
+  conflicts.
+- **A factory reset is not a wipe.** It takes the access of the computers away, and stops the automatic backups and the folder sync. The files, the
+  passwords of the apps, the devices that Syncthing knows and the other running apps stay. Before the box goes to somebody else, erase its
+  disk. To go on with it, delete `/srv/bastion/apps/syncthing/data` before installing Syncthing again.
 - Syncthing asks the public servers of its project where the other devices are, and uses their relays when there is no direct way. Those
   servers see addresses and device IDs, not the files. It also sends crash reports. All of it can be turned off on its page.
 - The sync port of Syncthing is not published, so the box starts the connections. Whoever takes one of the other devices over can change or
@@ -408,6 +496,8 @@ So they are built like the diagnostics: from closed lists, not from the state wi
 - A weekly check that goes well says nothing about how old the last backup is. The app shows its date, and warns after 7 days.
 - The box does not send messages. Only the app says that a backup failed, and an alert is only seen by who opens the app or reads the API.
 - The alerts are worked out by the core. If the core stops there are none, and the app says that it cannot reach the box.
+- When the agent stops, the metrics keep its last figures, `bastion_service_up` too. A monitor has to look at `bastion_snapshot_age_seconds` or
+  `bastion_alerts`.
 - A service that is stopped by hand, with SSH, is an alert until it runs again: the box cannot tell why it stopped.
 - The room for a backup is checked before it starts, not while it runs. On the disk of the box, much new data at once can still fill it.
 - Whoever has root on the box, or steals it with the drive connected, has the backups too.
