@@ -498,6 +498,7 @@ Com um segundo computador na mesma rede, ou uma VM com a app:
 - [ ] Escrever o mesmo código num terceiro computador, ou outra vez, é recusado.
 - [ ] No segundo, reinicia uma aplicação. Em `api audit`, essa aprovação tem o `signed_by` do segundo.
 - [ ] Repete com outro código e **Cancelar** no primeiro: o segundo diz que o pedido terminou sem acesso.
+- [ ] No segundo, cria um Kit de Emergência novo e guarda-o. Depois do passo seguinte, recuperar a caixa com esse Kit tem de ser recusado, e a app do primeiro pede um Kit novo.
 - [ ] No primeiro, **Revogar** o segundo. A app dele avisa que já não controla a caixa, e o que tentar aprovar é recusado.
 
 ## 17. Reposição de fábrica

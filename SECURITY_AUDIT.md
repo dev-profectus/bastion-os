@@ -25,6 +25,10 @@ A fifth review, on 2027-01-01, covered what comes after 1.12.0: the last 24 hour
 app. It found B42 to B50, fixed before any release with that code: **no released version has them.** Only a paired computer can read the logs,
 so what was not taken out of them reached that computer and nobody else.
 
+A sixth review, on 2027-01-01, covered what comes after 1.13.0: the list of paired computers, how one is added and revoked, and the export of
+the audit log. It found B51 to B57, fixed before any release with that code. B52 was already in **versions up to and including 1.13.0**, and
+so were the cells of B56. None of them gives the box to someone without credentials: B51 takes a computer that was paired.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -77,6 +81,13 @@ so what was not taken out of them reached that computer and nobody else.
 | B48 | P3 | Odd samples of a box stopped the app | They are checked and counted before they are drawn |
 | B49 | P2 | The keyboard could approve what the logs covered | Nothing behind them answers while they are open |
 | B50 | P3 | Some letters made the logs hold the core | A line is cut again after it is cleaned |
+| B51 | P1 | A revoked computer came back with an Emergency Kit of its own | The Kits that it made go with it |
+| B52 | P1 | A flood of requests locked the owner out of the app | At most 100 wait, and the oldest ones go |
+| B53 | P2 | Nothing told of the computers that a revoked one had let in | The list says who approved each one |
+| B54 | P2 | The audit log could be made too long to save | The app takes 32 MiB of it |
+| B55 | P2 | One address could end an invitation in three minutes | It takes a thousand wrong codes |
+| B56 | P2 | Formulas in the CSV where it is cut at tabs | A tab counts like a semicolon |
+| B57 | P2 | The wait of a new computer had no way out | It can be left, and it shows what fails |
 
 ## Findings
 
@@ -393,6 +404,42 @@ so what was not taken out of them reached that computer and nobody else.
   page behind it, where Enter approved a request that nobody could see, and Escape did nothing.
 - **Fix:** the page behind is `inert` and approves nothing while the window is open. Tab and Escape work wherever the focus is.
 
+### B51 · P1 · A revoked computer came back with an Emergency Kit of its own
+- **Where:** `recovery.py`, `simulator.py`.
+- **Effect:** any paired computer can make a Kit. One that made it before it was revoked could then take the box over and put the others out, even if that Kit
+  was never confirmed.
+- **Fix:** each Kit keeps the id of the computer that made it, and a revocation takes its Kits too. With none left on paper, the app asks for a new one. A Kit
+  from 1.13.0, which does not say, counts as made by the only computer there was.
+
+### B52 · P1 · A flood of requests locked the owner out of the app
+- **Where:** `simulator.py`. Also in 1.13.0.
+- **Effect:** anyone on the network may ask for an action. With some 6500 waiting, which takes one address under four hours, the state was over the 8 MiB that
+  the app takes, and only the app could refuse them. A restart did not help.
+- **Fix:** at most 100 wait. The oldest ones go, because refusing new ones would stop the owner from asking. The audit log says how many went. A computer that
+  waits to get in is not counted. A box that is already flooded gets out of it by itself.
+
+### B53 · P2 · Nothing told of the computers that a revoked one had let in
+- **Where:** `models.py`, `Devices.tsx`.
+- **Effect:** whoever had a stolen computer could add another one, and it stayed after the first was revoked.
+- **Fix:** each computer keeps the id of the one that approved it. The list shows it, and points at those whose approver is gone.
+
+### B54 · P2 · The audit log could be made too long to save
+- **Where:** `tls.rs`, `api.ts`.
+- **Effect:** each request from the network is audited. One address took it past 8 MiB in about three hours, and no longer could anything save it.
+- **Fix:** 32 MiB for that answer alone.
+
+### B55 · P2 · One address could end an invitation in three minutes
+- **Where:** `invitation.py`. It gave nothing away, but no computer could be added.
+- **Fix:** it takes a thousand wrong codes, and each address has five a minute. Against 2^40 codes that is still nothing.
+
+### B56 · P2 · Formulas in the CSV where it is cut at tabs
+- **Where:** `audit_export.py`. An action with a tab in its name, which the network can send, made a cell of its own.
+- **Fix:** what comes after a tab is defused, as after a semicolon.
+
+### B57 · P2 · The wait of a new computer had no way out
+- **Where:** `Joining.tsx`, `App.tsx`. With the box off, the page stayed and said nothing.
+- **Fix:** it shows the error, and a button leaves it without cancelling the request.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -572,7 +619,7 @@ guarded in three ways:
 - **The code is not sent.** It has 40 random bits and is stretched with scrypt and the key of the box, as the code of the box is, so a fake box learns nothing it
   can use in ten minutes. Box and computer prove to each other that they know it, in words that are not those of the first pairing.
 - **The fingerprint** is worked out from the key on each computer. The app does not show the one that the box says.
-- **It ends** with the first request, after ten minutes, with a new code, after 20 wrong attempts, when the box restarts, and when whoever made it loses the
+- **It ends** with the first request, after ten minutes, with a new code, after a thousand wrong attempts, when the box restarts, and when whoever made it loses the
   access. The approval has ten more minutes. Each address has five attempts a minute.
 - **Nobody asks for `device.add` by name,** neither from the network nor through the assistant. A name with characters that do not show is refused.
 - **`signed_by`** in the audit log is the computer that signed. `actor` is the same as before.
@@ -581,11 +628,11 @@ guarded in three ways:
 
 - **All the computers can do the same.** One that is stolen can revoke the others, add more and make a new Emergency Kit until it is revoked. If it gets there
   first, only an Emergency Kit that it has not replaced takes the box back. After revoking one, look for computers that you do not know in the list.
-- **Someone on the network can spend an invitation** with wrong attempts, from several addresses. It gives them nothing, and another code can be made.
+- **Someone on the network can spend an invitation** with a thousand wrong attempts, which takes some twenty addresses. It gives them nothing, and another code can be made.
 - **The state still shows the keys.** `GET /api/state` gives any device on the network the names and public keys of the paired computers, and `GET /api/audit`
   the newest entries, because the apps up to 1.13.0 read them without a signature. Public keys open nothing.
-- **Revoking a computer does not change the Emergency Kit.** Whoever saw the current one can still take the box over: make a new one.
-- **The app takes 8 MiB in an answer.** An audit log larger than that, some ten thousand entries, cannot be saved from it.
+- **A Kit that another computer made stays** when one is revoked. Whoever saw that one on paper can still take the box over: make a new one.
+- **The app saves an audit log of up to 32 MiB.** Requests from the network are audited, so one address can take it there in some twelve hours.
 
 - TLS hides what is said, not that it is said: addresses, times and sizes can still be seen on the network.
 - A recording made before the update still shows what it showed, such as the recovery key of a pairing done over plain HTTP.

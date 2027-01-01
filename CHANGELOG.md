@@ -23,6 +23,13 @@ Update the box before the desktop app, and run the provisioner again. A new app 
 - `device.revoke` refuses the only paired computer, and the one that signs it. Before, the owner could be left without any.
 - No cell of the CSV is a formula where a spreadsheet cuts the file at semicolons, as with Portuguese settings. Anyone on the network can have text in the log, and there the quotes did not protect it. Cells that start with a line break or a wide `＝` are covered too. This was already in 1.13.0.
 
+A review of the above, on 2027-01-01. Each finding is described in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (B51 to B57).
+
+- Revoking a computer also ends the Emergency Kits that it made (B51), and the list says who let each computer in (B53).
+- At most 100 requests wait for the owner. Thousands of them, from anyone on the network, made the app unable to open the box (B52). This was already in 1.13.0.
+- The app saves an audit log of up to 32 MiB (B54), with no formulas where the CSV is cut at tabs (B56).
+- One address cannot end an invitation before its time (B55), and the wait of a new computer can be left (B57).
+
 ## [1.13.0] - 2027-01-01
 
 Update the box before the desktop app, and run the provisioner again. A new app works with a box of 1.12.0 and says what that box does not have yet; an app of 1.12.0 works with a new box. To go back to 1.12.0 nothing has to be undone: that version leaves the new table alone.
