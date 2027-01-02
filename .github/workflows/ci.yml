@@ -172,7 +172,21 @@ jobs:
           assert seen["bastion_snapshot_age_seconds",] < 60 < seen["bastion_uptime_seconds",]
           for name in (("bastion_cpu_percent",), ("bastion_ram_percent",), ("bastion_disk_used_percent", "0")):
               assert 0 <= seen[name] <= 100
+          for name, service in [n for n in seen if n[0] == "bastion_service_disk_bytes"]:
+              assert seen[name, service] % 2**20 == 0
           PY
+
+          # What an app takes, counted by the agent of this box without following its links.
+          size() { api metrics | sed -n 's/^bastion_service_disk_bytes{service="actual-budget"} //p'; }
+          sudo install -d /srv/bastion/apps/actual-budget/data
+          sudo sh -c 'head -c 40M /dev/urandom > /srv/bastion/apps/actual-budget/data/budget'
+          sudo ln -s / /srv/bastion/apps/actual-budget/data/everything
+          sudo systemctl restart bastion-agent
+          for _ in $(seq 60); do if [ -n "$(size)" ]; then break; fi; sleep 1; done
+          echo "size: $(size)"
+          test "$(size)" -ge 41943040
+          test "$(size)" -le 46137344
+          sudo rm -r /srv/bastion/apps/actual-budget
 
           sudo docker rm -f bastion-vaultwarden bastion-syncthing
           expect ""
@@ -446,6 +460,12 @@ jobs:
           sudo bash deploy/scripts/bastion-verify.sh
           sudo fallocate -l 2G /media/bastion-usb/something-else
           backup 4 usb
+          # The agent measures the drive, and not the disk of the box that is under it.
+          room() {
+            sudo env PYTHONPATH=services/agent/src "$(command -v python)" -c \
+              'from bastion_agent.collector import usb_room; print(*(usb_room() or ["none"]))'
+          }
+          test "$(room)" = "$(df --block-size=1 --output=used,avail /media/bastion-usb | tail -n 1 | xargs)"
           sudo rm /media/bastion-usb/something-else
 
           # The drive goes away in the middle of a backup: nothing may be written at its place.
@@ -461,6 +481,7 @@ jobs:
           wait "$pulled_out"
           sudo ls -lA /media/bastion-usb
           test -z "$(sudo ls -A /media/bastion-usb)"
+          test "$(room)" = none
           test "$good" = "$(sudo cat /var/lib/bastion/backup-status.json)"
           sudo rm /srv/bastion/apps/vaultwarden/data/large
 
