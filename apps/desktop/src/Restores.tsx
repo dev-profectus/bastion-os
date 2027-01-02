@@ -52,7 +52,12 @@ function List({ t, backup, pending, names, when, onPropose }: RestoresProps) {
   const [found, setFound] = useState<StoredBackups | null>(null);
   const [failed, setFailed] = useState("");
   // A backup or a restore that ends changes what is there.
-  const changes = [backup.last_snapshot_at, backup.last_run?.finished_at, backup.restoring].join();
+  const changes = [
+    backup.last_snapshot_at,
+    backup.last_run?.finished_at,
+    backup.last_restore?.finished_at, // also of one that another computer asked for
+    backup.restoring,
+  ].join();
 
   useEffect(() => {
     let gone = false;

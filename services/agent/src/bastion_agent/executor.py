@@ -205,6 +205,7 @@ class BastionAgentExecutor:
         runner: CommandRunner = default_runner,
         adguard_client: AdGuardClient = default_adguard_client,
         health_checker: Callable[[str], bool] | None = None,
+        after_backup_job: Callable[[], None] = lambda: None,
     ) -> None:
         self.db_path = db_path
         self.apps_root = apps_root
@@ -213,6 +214,8 @@ class BastionAgentExecutor:
         self._runner = runner
         self._adguard = adguard_client
         self._health_checker = health_checker or self._default_health_check
+        # Before the owner is told how it ended: the app then asks at once which backups there are.
+        self._after_backup_job = after_backup_job
         # How a job ended, until the queue takes it. Lost, it would be "running" for good, and no
         # other backup or check would be scheduled.
         self._ended: tuple[dict[str, Any], str, str] | None = None
@@ -581,6 +584,8 @@ class BastionAgentExecutor:
                 except Exception as exc:
                     # Text that the database always takes, or it would be retried for ever.
                     self._ended = (row, "failed", str(exc).encode(errors="replace").decode())
+                if str(row["action"]) in ("backup.run_now", "backup.restore"):
+                    self._after_backup_job()
                 results += self._save_ended(conn)
         finally:
             conn.close()

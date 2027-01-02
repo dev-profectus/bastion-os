@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess  # nosec B404
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -280,6 +282,73 @@ def test_one_that_is_not_whole_is_listed_as_such(tmp_path: Path, extra: dict[str
 
 
 @on_linux
+def test_a_backup_to_the_other_place_loses_nothing_of_this_one(tmp_path: Path) -> None:
+    box = Appliance(tmp_path)
+    box.plug_in()
+    assert box.run("usb", BACKUP_EXIT="3") == 7
+    on_the_drive = _listed(box)
+    assert on_the_drive["snapshots"][0]["incomplete"] is True
+    there = [{"short_id": "abcdef01", "time": "2026-01-04T00:00:00Z"}]
+    assert box.run("local", SNAPSHOTS=json.dumps(there), MADE="abcdef01" + "0" * 56) == 0
+    assert [one["id"] for one in _listed(box)["snapshots"]] == ["abcdef01"]
+    # The list is the one of the place of the last backup, with what was known of each of them.
+    assert box.run("usb", MADE="") == 0
+    assert _listed(box) == on_the_drive
+    for notes in (tmp_path / "state" / "backups").glob("snapshots*"):
+        assert notes.stat().st_mode & 0o077 == 0
+
+
+@on_linux
+def test_what_a_box_up_to_1_16_knew_is_not_lost(tmp_path: Path) -> None:
+    box = Appliance(tmp_path)
+    assert box.run("local", BACKUP_EXIT="3") == 7
+    (tmp_path / "state" / "backups" / "snapshots-local.json").unlink()
+    assert box.run("local", MADE="") == 0
+    newest = _listed(box)["snapshots"][0]
+    assert (newest["apps"], newest["incomplete"]) == (["nextcloud"], True)
+
+
+@on_linux
+def test_one_with_files_missing_is_marked_in_restic_too(tmp_path: Path) -> None:
+    box = Appliance(tmp_path)
+    assert box.run("local", BACKUP_EXIT="3") == 7
+    assert [call.split(" ", 1)[1] for call in box.calls("tag")] == [
+        f"tag --quiet --add incomplete {MADE}"
+    ]
+    assert box.run("local", BACKUP_EXIT="3", TAG_EXIT="1") == 7  # the same answer without it
+    assert box.run("local", BACKUP_EXIT="3", MADE="") == 7
+    assert box.calls("tag") == []
+    assert box.run("local", BACKUP_EXIT="3", PS_EXIT="1") == 7  # it was made with the tag
+    assert box.calls("tag") == []
+
+
+@on_linux
+@pytest.mark.skipif(not shutil.which("restic"), reason="needs restic")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="root reads everything")
+def test_the_real_restic_keeps_the_mark_and_the_apps(tmp_path: Path) -> None:
+    box = Appliance(tmp_path)
+    (tmp_path / "key").write_text("test-only", encoding="utf-8")
+    (tmp_path / "bin" / "restic").unlink()
+    closed = tmp_path / "apps" / "closed"
+    closed.write_text("x", encoding="utf-8")
+    closed.chmod(0)
+    assert box.run("local") == 7
+    closed.chmod(0o600)
+    [partial] = _listed(box)["snapshots"]
+    assert (partial["apps"], partial["incomplete"]) == (["nextcloud"], True)
+    assert box.run("local") == 0
+    good, again = _listed(box)["snapshots"]
+    assert again == partial and good["incomplete"] is False
+    said = subprocess.run(  # nosec B603 B607
+        ["restic", "-r", "state/backups/restic-repo", "-p", "key", "snapshots", "--json"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert [one.get("tags") for one in json.loads(said)] == [["incomplete"], None]
+
+
+@on_linux
 def test_what_restic_should_not_say_does_not_stop_a_backup(tmp_path: Path) -> None:
     odd = [1, None, {}, {"short_id": "../../..", "time": "2026-01-02T03:04:05Z"}]
     odd += [
@@ -327,6 +396,46 @@ def test_from_a_backup_to_its_copy_with_the_real_restic(tmp_path: Path) -> None:
     assert {moved / path.relative_to(repository): at for path, at in before.items()} == after
     (restore / "key").write_text("another key", encoding="utf-8")
     assert other.run(second["id"]) == 3
+
+
+@on_linux
+def test_what_a_cut_restore_left_goes_away_when_the_agent_starts(tmp_path: Path) -> None:
+    """After a power cut nobody may ask for another restore for months."""
+    import fcntl
+
+    restores, lock = tmp_path / "restores", tmp_path / "lock"
+    (restores / OLD).mkdir(parents=True)
+    (tmp_path / "apps").mkdir()
+    (tmp_path / "apps" / "kept").touch()
+    partial = restores / ".partial"
+    assert backup_list.clear_cut_restore(restores, str(lock)) is None
+
+    partial.mkdir()
+    (partial / "secret").touch()
+    (partial / "link").symlink_to(tmp_path / "apps")
+    with lock.open("w", encoding="utf-8") as held:  # somebody is restoring by hand
+        fcntl.flock(held, fcntl.LOCK_EX)
+        backup_list.clear_cut_restore(restores, str(lock)).join(30)
+        assert (partial / "secret").exists()
+    backup_list.clear_cut_restore(restores, str(lock)).join(30)
+    assert {entry.name for entry in restores.iterdir()} == {OLD}
+    partial.symlink_to(tmp_path / "apps")
+    backup_list.clear_cut_restore(restores, str(lock)).join(30)
+    assert {entry.name for entry in restores.iterdir()} == {OLD}
+    assert (tmp_path / "apps" / "kept").exists()
+
+
+def test_without_flock_the_agent_starts_all_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / ".partial").mkdir()
+
+    def gone(*_args: Any, **_kwargs: Any) -> None:
+        raise FileNotFoundError("flock")
+
+    monkeypatch.setattr(backup_list.subprocess, "run", gone)
+    backup_list.clear_cut_restore(tmp_path).join(30)
+    assert "flock" in capsys.readouterr().err
 
 
 # --- the agent -----------------------------------------------------------------------------------
@@ -420,6 +529,22 @@ def test_a_restore_that_hangs_or_is_not_installed_fails_cleanly(
     status, message = _job(tmp_path, Runner(problem=problem), "backup.restore", {}, "red")
     assert (status, message.split(":")[0]) == ("failed", reason)
     assert RESTORE_SCRIPT not in message
+
+
+@pytest.mark.parametrize("code", [0, 4])
+def test_the_list_is_new_before_the_owner_knows_how_it_ended(
+    tmp_path: Path, new_script: None, code: int
+) -> None:
+    seen: list[str] = []
+
+    def look() -> None:
+        with closing(sqlite3.connect(tmp_path / "core.db")) as conn:
+            seen.extend(row[0] for row in conn.execute("SELECT status FROM action_queue"))
+
+    status, _ = _job(
+        tmp_path, Runner(code), "backup.restore", {"snapshot": OLD}, after_backup_job=look
+    )
+    assert seen == ["running"] and status == ("failed" if code else "executed")
 
 
 def _write_list(state: Path, said: object) -> None:

@@ -10,7 +10,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess  # nosec B404
+import sys
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +26,7 @@ BACKUP_ID = re.compile(r"[0-9a-f]{8}")
 TAKEN_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 MAX_BACKUPS = 100
 RESTORES = Path("/srv/bastion/restores")
+BACKUP_LOCK = "/run/bastion-backup.lock"
 
 
 def is_backup_id(said: Any) -> bool:
@@ -61,6 +65,30 @@ def collect_backups(state_dir: Path, restores: Path = RESTORES) -> dict[str, Any
         if isinstance(found, list)
         else None,
     }
+
+
+def clear_cut_restore(
+    restores: Path = RESTORES, lock: str = BACKUP_LOCK
+) -> threading.Thread | None:
+    """Remove what a restore left half way when the box lost its power: it is not encrypted.
+
+    On the side, because it may be large. With the lock of the scripts, so one that somebody runs by
+    hand is left alone, and the next one does not start meanwhile.
+    """
+    partial = restores / ".partial"
+    if not os.path.lexists(partial):
+        return None
+    command = ["flock", "--nonblock", lock, "rm", "-rf", "--one-file-system", "--", str(partial)]
+
+    def clear() -> None:
+        try:
+            subprocess.run(command, capture_output=True, check=False)  # nosec B603
+        except OSError as exc:
+            print(f"bastion-agent restore error: {exc}", file=sys.stderr, flush=True)
+
+    thread = threading.Thread(target=clear, name="cut-restore", daemon=True)
+    thread.start()
+    return thread
 
 
 def write_backups(path: Path, state_dir: Path, restores: Path = RESTORES) -> None:

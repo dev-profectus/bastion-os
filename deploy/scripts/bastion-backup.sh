@@ -261,18 +261,22 @@ EXCLUDES+=(
 
 # Writes down which backups there are, for bastion-agent to tell the app, and prints how many. Of each
 # one: its short id, its date, whether it is whole and, when this script made it, the apps it has. The
-# names, paths and users that restic keeps with it stay out.
+# names, paths and users that restic keeps with it stay out. Each place has its own notes, so that a
+# backup to the other one does not lose them.
 list_backups() {
   repo snapshots --json | python3 -c '
 import datetime, json, os, re, sys
 
 new, whole, target, *apps = sys.argv[1:]
 found = json.load(sys.stdin)
-try:
-    with open("snapshots.json", encoding="utf-8") as file:
-        known = {one["id"]: one for one in json.load(file)["snapshots"]}
-except (OSError, ValueError, KeyError, TypeError):
-    known = {}
+notes = f"snapshots-{target}.json"
+known = {}
+for name in ("snapshots.json", notes):  # the first one is all that a box up to 1.16.0 has
+    try:
+        with open(name, encoding="utf-8") as file:
+            known |= {one["id"]: one for one in json.load(file)["snapshots"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 if new:
     known[new] = {"apps": apps, "incomplete": whole != "whole"}
 listed = []
@@ -284,7 +288,8 @@ for one in found:
         tags = one.get("tags") or []
     except (KeyError, TypeError, ValueError, OverflowError):
         continue
-    told = known.get(name, {})
+    # A tag that was added later gives it another id.
+    told = known.get(name) or known.get(str(one.get("original"))[:8], {})
     listed.append({
         "id": name,
         "taken_at": taken,
@@ -292,9 +297,10 @@ for one in found:
         "apps": told.get("apps"),
     })
 listed.sort(key=lambda one: one["taken_at"], reverse=True)
-with open("snapshots.tmp", "w", encoding="utf-8") as file:
-    json.dump({"target": target, "snapshots": listed[:100]}, file)
-os.replace("snapshots.tmp", "snapshots.json")
+for name in (notes, "snapshots.json"):
+    with open("snapshots.tmp", "w", encoding="utf-8") as file:
+        json.dump({"target": target, "snapshots": listed[:100]}, file)
+    os.replace("snapshots.tmp", name)
 print(len(found))
 ' "$NEW_ID" "$1" "$TARGET" "${APPS[@]}"
 }
@@ -311,6 +317,10 @@ NEW_ID="$(sed -n 's/.*"snapshot_id": *"\([0-9a-f]\{8\}\).*/\1/p' <<<"$MADE" | ta
 case "$CODE" in
   0) ;;
   3)
+    # Only now is it known. Without the tag it could stay in place of the good one of its day.
+    if [[ -n "$NEW_ID" && -z "$BROKEN" ]]; then
+      repo tag --quiet --add incomplete "$NEW_ID" >/dev/null || true
+    fi
     list_backups partial >/dev/null || true
     fail 7 "Some files could not be read, so the backup is not complete"
     ;;

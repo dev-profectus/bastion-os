@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from bastion_agent.app_logs import write_logs
-from bastion_agent.backup_list import write_backups
+from bastion_agent.backup_list import clear_cut_restore, write_backups
 from bastion_agent.collector import last_seen, write_snapshot_atomic
 from bastion_agent.executor import BastionAgentExecutor
 
@@ -31,11 +31,19 @@ def main() -> int:
     if not secret:
         raise SystemExit("FATAL: BASTION_AGENT_SECRET or /etc/bastion/agent.key is required")
 
+    def list_backups() -> None:
+        try:
+            write_backups(backups_path, snapshot_path.parent)
+        except Exception as exc:
+            print(f"bastion-agent backup list error: {exc}", file=sys.stderr, flush=True)
+
     executor = BastionAgentExecutor(
         db_path=db_path,
         apps_root=apps_root,
         agent_secret=secret,
+        after_backup_job=list_backups,
     )
+    clear_cut_restore()
     try:
         for job_id, _, _ in executor.fail_interrupted_jobs():
             logging.warning("job %s was interrupted by a restart and is marked failed", job_id)
@@ -63,10 +71,7 @@ def main() -> int:
                 write_logs(logs_path, snap["apps"])
             except Exception as exc:
                 print(f"bastion-agent logs error: {exc}", file=sys.stderr, flush=True)
-            try:
-                write_backups(backups_path, snapshot_path.parent)
-            except Exception as exc:
-                print(f"bastion-agent backup list error: {exc}", file=sys.stderr, flush=True)
+            list_backups()
         time.sleep(2.0)
 
 

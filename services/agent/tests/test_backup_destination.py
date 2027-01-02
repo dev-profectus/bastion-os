@@ -39,6 +39,7 @@ case "$1" in
     [ -z "$RESTORE_SLEEP" ] || exec sleep "$RESTORE_SLEEP"
     exit "${{RESTORE_EXIT:-0}}";;
   forget) exit "${{FORGET_EXIT:-0}}";;
+  tag) exit "${{TAG_EXIT:-0}}";;
 esac
 """
 # As restic lists them: the oldest first, and the one that was just made at the end.

@@ -60,6 +60,19 @@ async function list(body: unknown, status = 200, pending: ActionProposal[] = [])
   return { onPropose, asked, rerender };
 }
 
+test("a restore that another computer asked for brings the list again", async () => {
+  const { asked, rerender } = await list({ status: "ok", snapshots: [stored()] });
+  expect(asked).toHaveBeenCalledTimes(1);
+  rerender(page({}).element);
+  expect(asked).toHaveBeenCalledTimes(1);
+  asked.mockImplementation(() => answer({ status: "ok", snapshots: [stored({ restored: true })] }));
+  // It began and ended between two looks at the box, so nothing here was ever "restoring".
+  const last_restore = { finished_at: "2026-01-03T00:00:00Z", outcome: "ok" };
+  rerender(page({ last_restore }).element);
+  expect(await screen.findByText(t.restoreThere)).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 test("a box up to 1.15.0 has no list", () => {
   const { container } = render(page({ restoring: undefined }).element);
   expect(container.innerHTML).toBe("");

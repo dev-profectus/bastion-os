@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import subprocess  # nosec B404
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_agent import _seed_queue_db
@@ -22,7 +23,9 @@ SECRET = "backup-test-secret"
 TIMER = "bastion-backup.timer"
 
 
-def _job(tmp_path: Path, runner, action: str, params: dict, tier: str = "yellow") -> tuple:
+def _job(
+    tmp_path: Path, runner, action: str, params: dict, tier: str = "yellow", **extra: Any
+) -> tuple:
     job = {"id": "job-1", "action": action, "tier": tier, "status": "approved", "params": params}
     _seed_queue_db(tmp_path / "core.db", SECRET, [job])
     agent = BastionAgentExecutor(
@@ -30,6 +33,7 @@ def _job(tmp_path: Path, runner, action: str, params: dict, tier: str = "yellow"
         apps_root=tmp_path / "apps",
         agent_secret=SECRET,
         runner=runner,
+        **extra,
     )
     [(_, status, message)] = agent.process_pending_jobs()
     return status, message
