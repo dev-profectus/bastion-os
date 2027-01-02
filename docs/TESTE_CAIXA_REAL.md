@@ -1,6 +1,6 @@
 # Guião de teste numa caixa real (`v1.15.0`)
 
-Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.15.0`.
+Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.15.0`; as partes com `[Unreleased]` precisam do código de `main` na caixa e na app.
 
 **Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 16 no dia seguinte, 17 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **Os passos 12 a 15 e o 17 são os da `v1.12.0`, e o que é novo na `v1.13.0`, na `v1.14.0` e na `v1.15.0` está no 16.** Só precisam do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
 
@@ -533,6 +533,55 @@ echo estragado | sudo tee /etc/bastion/backup-policy.conf
 
 Antes de voltares à `v1.14.0`, lembra-te de que o script dela guarda sempre 7, 4 e 6: a cópia seguinte apaga as que passarem disso.
 
+### Escolher uma cópia e restaurá-la (`[Unreleased]`)
+
+Corre o provisioner outra vez e faz duas cópias na app, mudando o canário entre elas:
+
+```bash
+findmnt -no OPTIONS --mountpoint /srv/bastion/restores
+echo primeira | sudo tee /srv/bastion/apps/teste-canario.txt
+```
+
+Faz a primeira cópia, corre `echo segunda | sudo tee /srv/bastion/apps/teste-canario.txt`, e faz a outra. Em **Ver e restaurar cópias**:
+
+- [ ] O `findmnt` mostrou `nosuid`, `nodev`, `noexec` e `nosymfollow`.
+- [ ] Aparecem as duas, a mais recente em cima, com a hora certa e as aplicações que tens. As de antes da atualização dizem que a caixa não anotou as aplicações.
+- [ ] Na de baixo, **Restaurar à Parte**: o cartão mostra o mesmo ID da linha e diz que os dados atuais não mudam. Pede as duas confirmações.
+- [ ] No fim aparece «Último restauro: … · feito», e a linha passa a «Já restaurada» até um minuto depois.
+
+Com esse ID no lugar de `ID`:
+
+```bash
+sudo cat /srv/bastion/restores/ID/srv/bastion/apps/teste-canario.txt /srv/bastion/apps/teste-canario.txt
+sudo stat -c '%a %U' /srv/bastion/restores/ID
+sudo bastion-restore.sh ID; echo "código $?"
+sudo bastion-restore.sh ../../etc; echo "código $?"
+```
+
+**Esperado:** `primeira` e depois `segunda`; `700 root`; código 6; código 2. **Falha grave** se o canário da app tiver voltado a `primeira`.
+
+- [ ] Sem o disco ligado, restaurar a outra acaba com «sem acesso às cópias», e não fica nenhuma pasta com o ID dela.
+
+### Orçamento familiar (`[Unreleased]`)
+
+Instala o **Orçamento Familiar** na página inicial e confirma. Na caixa:
+
+```bash
+sudo docker port bastion-actual-budget
+sudo docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.State.Health.Status}}' bastion-actual-budget
+```
+
+**Esperado:** só `5006/tcp -> 127.0.0.1:8085`, e `10004:10004 true [ALL] healthy`. Fecha as outras páginas do browser e, no Windows:
+
+```powershell
+ssh -L 8085:127.0.0.1:8085 UTILIZADOR@CAIXA
+```
+
+- [ ] `http://localhost:8085` pede uma palavra-passe nova. Define-a, cria um orçamento e escreve um movimento.
+- [ ] De outro aparelho da rede, `http://CAIXA:8085` não abre.
+- [ ] Depois de removeres e voltares a instalar na app, a palavra-passe é a mesma e o movimento continua lá.
+- [ ] Depois de uma cópia, `usb_restic ls latest --recursive | grep actual-budget/data/backup` mostra `account.sqlite`.
+
 ## 17. Reposição de fábrica
 
 **Só numa VM com snapshot**, e com o Syncthing instalado e as cópias automáticas ligadas. Tira o acesso aos computadores emparelhados. Na app, pede ao assistente «reposição de fábrica» e aprova. Na caixa:
@@ -551,11 +600,12 @@ Os outros serviços e todos os dados ficam: uma reposição não apaga o disco. 
 
 ## 18. Limpar
 
-O restauro deixa as palavras-passe dos serviços em `/srv/bastion/restores/latest`, por isso apaga-o:
+O restauro deixa as palavras-passe dos serviços, sem cifra, em `/srv/bastion/restores`. Vê o que lá está e apaga-o:
 
 ```bash
 sudo rm -f /srv/bastion/apps/teste-canario.txt /srv/bastion/apps/teste-grande
-sudo rm -rf /srv/bastion/restores/latest
+sudo ls /srv/bastion/restores
+sudo rm -rf /srv/bastion/restores/latest  # e cada pasta com o ID de uma cópia
 rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini ~/syncthing.txt ~/metricas.txt
 ```
 

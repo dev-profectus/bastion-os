@@ -34,7 +34,7 @@ flowchart LR
     CORE["bastion-core (FastAPI)\nUnprivileged · Zero docker.sock\nOllama Local Structured AI"]
     DB[("SQLite WAL\nHMAC-SHA256 Signed Queue\nSHA-256 Audit Chain")]
     AGENT["bastion-agent (systemd)\nVerifies HMAC · compose-guard\nAuto-Rollback · Restic · Telemetry"]
-    APPS["Certified Closed Catalog\nNextcloud + AdGuard Home\nVaultwarden + Uptime Kuma + Syncthing"]
+    APPS["Certified Closed Catalog\nNextcloud + AdGuard Home\nVaultwarden + Uptime Kuma + Syncthing + Actual Budget"]
 
     APP <-->|"LAN · TLS 1.3 pinned to the box key"| CORE
     CORE <--> DB
@@ -51,7 +51,7 @@ How each part works, why, and what it costs: [`docs/ARCHITECTURE_DEEP_DIVE.md`](
 - **3-Tier Human-in-the-Loop AI:**
   - **Green (Deterministic):** Diagnostics & bounded auto-heal (max 3 retries / 15 min, zero LLM tokens).
   - **Yellow (1-Click Human Approval):** Service toggles, Home Shield pause/allowlist, encrypted backups, their nightly schedule and their verification, updates with automatic rollback.
-  - **Red (Ed25519 Signed + Double Confirmation):** Staged backup restore (`/srv/bastion/restores/latest`), device revocation, backup target change, how many old backups stay, factory reset *(native OS Windows Hello / Touch ID prompt planned)*.
+  - **Red (Ed25519 Signed + Double Confirmation):** Restore of a chosen backup to a folder of its own (`/srv/bastion/restores/<id>`, never over live data), device revocation, backup target change, how many old backups stay, factory reset *(native OS Windows Hello / Touch ID prompt planned)*.
 - **Tamper-Evident Audit Log:** Every action, rejection, and blocked prompt-injection attempt is recorded in a SHA-256 hash-chained audit trail (`GET /api/audit`), whose `chain_valid` flag verifies directly against SQLite in read-only mode (matching `GET /api/audit/verify`).
 - **Audit Chain Verification:** `GET /api/audit/verify` re-reads the whole chain from SQLite over a read-only connection and returns `{"valid", "entries_checked", "total_entries", "broken_at", "head_hash"}`, pinpointing the first edited or deleted entry. The desktop shows it under **Segurança → Verificar cadeia**. While the core runs it also notices its newest entries being removed or rewritten. The chain is unkeyed: what was cut before the core started, or a full rewrite followed by a restart, is not detectable from the database alone — record `head_hash` and `total_entries` off the box and compare.
 - **Audit Export:** save the whole persisted chain away from the box, from **Segurança**, as CSV or JSON. `GET /api/audit/export?format=json|csv` (default `json`, `Cache-Control: no-store`) needs the signature of a paired computer on a real box. Both carry what the SHA-256 check of the chain found: `integrity` in the JSON, beside `valid`, `entries_checked` and `head_hash`, and a last row without `seq` in the CSV. CSV is RFC 4180 with cells defused against spreadsheet formulas (an added `'`), so keep the JSON copy when the hashes must be recomputed.
@@ -144,6 +144,15 @@ Then, in the app, choose the place under **Cópias de Segurança Encriptadas** a
 - The key of the backups is `/etc/bastion/restic.key`. **Keep a copy of it outside the box: without it nobody opens them.**
 - By hand, on the box: `sudo bastion-backup.sh usb` or `sudo bastion-backup.sh local`.
 
+**To get something back,** open **Ver e restaurar cópias** in the same card, choose one and approve it. It goes to `/srv/bastion/restores/<id>` on the box, and the data of the apps stays as it is. Only root opens that folder. To put a file back, stop the app first, copy only what you need and keep its owner:
+```bash
+sudo docker stop bastion-vaultwarden
+sudo cp -p /srv/bastion/restores/<id>/srv/bastion/apps/vaultwarden/data/<file> /srv/bastion/apps/vaultwarden/data/
+sudo docker start bastion-vaultwarden
+sudo rm -r /srv/bastion/restores/<id>
+```
+The last line matters: what was restored is not encrypted, and it stays there until you delete it.
+
 ### 6. Check the Backups Every Week
 The box can check its backups by itself, every Sunday at about 4:00. Nobody approves each of those checks, so only root can turn it on, on the box:
 ```bash
@@ -166,6 +175,21 @@ Then open `http://localhost:8384` on the computer, set the user and the password
 ```bash
 sudo rm -r /srv/bastion/apps/syncthing/data
 sudo docker image rm syncthing/syncthing:2.2.0
+```
+
+### 8. Keep the Household Budget
+[Actual Budget](https://actualbudget.org) keeps the accounts of the house on the box. Install it in the setup or on the first page of the app. **Set its password right away,** with no other web page open: whoever opens its page first chooses it. It only opens on the box itself, so go there from a computer with SSH access, and keep this window open:
+```bash
+ssh -L 8085:127.0.0.1:8085 <user>@bastion.local
+```
+Then open `http://localhost:8085` on the computer. Use that address: the page does not work over plain HTTP with any other. Turn on the end-to-end encryption in its settings: without it, whoever has root on the box can read the budget.
+
+A backup made while it runs has the databases in `data/backup/server-files` and `data/backup/user-files`. If the restored `data/server-files` has no `account.sqlite`, copy what is in those two folders to `data/server-files` and `data/user-files`, with the budget stopped.
+
+**Remove** in the app removes the container and keeps the data and the image. To delete those too, after removing it in the app:
+```bash
+sudo rm -r /srv/bastion/apps/actual-budget/data
+sudo docker image rm actualbudget/actual-server:26.12.0
 ```
 
 To update an installed appliance, follow the steps at the end of [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md#after-updating-an-installed-box).

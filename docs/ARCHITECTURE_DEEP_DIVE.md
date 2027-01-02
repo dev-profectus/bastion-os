@@ -274,7 +274,15 @@ O script **nunca faz `source`** do ficheiro: seria executar como `root` o que l�
 - Não limpar pode encher o disco. Um alerta de 85% avisa antes, e disco cheio tem remédio; cópia apagada não tem.
 - O disco USB fica ligado à caixa, e quem tem `root` nela chega às cópias. Não há cópia fora de casa.
 - Verificar 5% não prova que tudo está bom. Ao fim de muitas semanas a probabilidade de apanhar um erro persistente é alta, mas nunca certa.
-- O restauro vai para `/srv/bastion/restores/latest` e não por cima dos dados. É mais seguro e deixa um passo manual.
+
+**Ver as cópias e restaurar uma (`[Unreleased]`).**
+
+- **A lista segue o caminho das linhas das apps.** O script da cópia escreve-a onde só o `root` lê, o agente valida-a e deixa-a em `/run/bastion-agent`, e o core só a dá em `GET /api/backups/snapshots` a um PC emparelhado que assine o pedido. Diz em que dias alguém usou a caixa, por isso não está no `GET /api/state`. Não leva caminhos, nomes de máquina nem senhas.
+- **`backup.restore` assina o ID.** São exatamente 8 caracteres hexadecimais, verificados pela app, pelo core, pelo agente e pelo script. Nenhum texto do pedido chega à shell, e um ID não é um caminho nem uma opção do `restic`.
+- **Nunca por cima dos dados.** A cópia vai para `/srv/bastion/restores/<id>`, que só o `root` abre: primeiro para `.partial`, e só no fim ganha o nome. Uma que já lá esteja é recusada, para não apagar o que o dono lá mudou.
+- **O que se restaura não é de confiança.** Uma app pode ter deixado nos dados um atalho para `/etc` ou um programa `setuid`. A pasta é montada com `nosymfollow,nosuid,nodev,noexec`; sem essa proteção o script recusa restaurar por ID.
+
+**O que custa:** passar os dados da pasta para a app é um passo manual, com a app parada. Cada restauro ocupa espaço, sem cifra, até alguém o apagar por SSH. E um restauro grande segura os outros trabalhos, tal como uma cópia.
 
 ---
 
@@ -321,6 +329,7 @@ O estado do dono é um JSON na tabela `kv`. Não há migrações numeradas: cada
 | até `v1.11` | o Syncthing | fica desligado, não «em baixo» |
 | até `v1.13` | quem fez cada Kit (`made_by`) | com um só PC, foi esse |
 | até `v1.14` | `retention` e `retention_damaged` | desconhecidos até o agente dizer |
+| até `v1.15` | o orçamento e `last_restore` | fica desligado; sem restauros para mostrar |
 
 Os testes usam **estados escritos por essas versões**, obtidos a correr o código de cada tag: [`saved_states.json`](../services/core/tests/saved_states.json) no core e [`boxStates.json`](../apps/desktop/src/boxStates.json) na app. Um estado antigo escrito à mão só prova o que o autor do teste se lembra.
 
@@ -391,9 +400,10 @@ As actions do GitHub estão fixadas por SHA e o `ci.yml` só tem `contents: read
 | `src/trust.ts` | provas, nonces, verificação das respostas |
 | `src/api.ts` | `send()`: nada sai sem chave e nada entra sem prova |
 | `src/actions.ts`, `src/retention.ts` | catálogo e limites próprios da app |
+| `src/Restores.tsx` | lista das cópias e pedido de restauro |
 | `src/App.tsx` e componentes | ecrãs |
 
-**`deploy/`**: provisioner, playbook Ansible, unidades e timers do systemd, scripts de cópia, restauro e verificação. **`catalog/`**: manifestos das cinco apps.
+**`deploy/`**: provisioner, playbook Ansible, unidades e timers do systemd, scripts de cópia, restauro e verificação. **`catalog/`**: manifestos das seis apps.
 
 **Ordem do middleware,** de fora para dentro: `TlsOnly` → cabeçalhos de segurança → CORS → `SignedResponses` → `HostFilter` → `BodyLimit` → rota. As recusas dos dois últimos ainda saem assinadas.
 

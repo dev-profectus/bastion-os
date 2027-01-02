@@ -32,6 +32,9 @@ so were the cells of B56. None of them gives the box to someone without credenti
 A seventh review, on 2027-01-01, covered what comes after 1.14.0: the temperature of the processor and how many old backups stay. It found B58 to
 B62, fixed before any release with that code: **no released version has them.** B58 takes a paired computer, or a core that somebody else controls.
 
+An eighth review, on 2027-01-02, covered what comes after 1.15.0: the list of the backups, the restore of one of them and the household budget. It
+found B63 and B64, fixed before any release with that code: **no released version has them.**
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -96,6 +99,8 @@ B62, fixed before any release with that code: **no released version has them.** 
 | B60 | P3 | The script took a file that the app called damaged | Both take the same form only |
 | B61 | P3 | Nothing told a monitor that the numbers were damaged | An alert, and a line in the diagnostics |
 | B62 | P3 | The diagnostics told temperatures that cannot be | The same limits as the alerts |
+| B63 | P2 | An older agent restored the newest backup and it passed for the chosen one | Only an agent that reads which one is believed |
+| B64 | P3 | The limit to the guesses of the budget password could be avoided | The address that a request claims is not believed |
 
 ## Findings
 
@@ -472,6 +477,20 @@ B62, fixed before any release with that code: **no released version has them.** 
 - **Where:** `diagnostics.py`. It repeated 9000 °C or -5 °C, which the alerts and the metrics refuse. It takes an agent that reports them.
 - **Fix:** all three read it in the same way.
 
+### B63 · P2 · An older agent restored the newest backup and it passed for the chosen one
+- **Where:** `simulator.py`, `sync_results`. It takes a new core with an agent up to 1.15.0, such as one that was not restarted.
+- **Effect:** that agent does not read `{"snapshot": …}`. It restored the newest backup to `restores/latest`, in place of what was there, and answered
+  `executed`. The app and the audit log said that the chosen one was done.
+- **Fix:** when a backup was chosen, a result counts as done only if it begins with `ok:`, which that agent never says. The others are `error`.
+  What was in `restores/latest` is still replaced: the core cannot stop an older agent.
+
+### B64 · P3 · The limit to the guesses of the budget password could be avoided
+- **Where:** `templates.py`, `actual-budget`. It takes a program on the box, or on the computer with the SSH tunnel.
+- **Effect:** Actual allows five wrong passwords in 15 minutes for each address. By default it believes `X-Forwarded-For` when the request comes from
+  `172.16.0.0/12`, which is where Docker passes on every one of them. With another address in each guess there was no limit.
+- **Fix:** `ACTUAL_TRUSTED_PROXIES: 127.0.0.1/32`. CI makes six guesses from six claimed addresses, and the sixth gets 429. In exchange they all
+  share one count: whoever could guess can also keep the owner from signing in for 15 minutes.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -515,6 +534,19 @@ B62, fixed before any release with that code: **no released version has them.** 
 - **The file of the agent:** cut short, nested 9,000 deep, of another kind, and with half an emoji.
 - **The window:** HTML in the lines and a status such as `constructor`. React writes text.
 - **The history says something to anyone on the network:** at what times the box works. It is a [choice](#what-the-alerts-and-the-metrics-say), not a finding.
+
+## What the eighth review tried and did not break
+
+- **The id of a backup:** `latest`, empty, 7 and 9 characters, capitals, digits of other alphabets, a line break at the end, `..`, `--target`, `$(id)` and lists.
+  The app, the core, the agent and the script each refuse them, and the script does so before any other command runs.
+- **The folder of the restores:** a link in its place, in that of the backups or with the name of the backup; what a restore that was cut short left there; a
+  second restore of the same one. CI restores from a real drive a link and a `setuid` program: neither works from there, and the dates of every file of
+  the apps and of the drive stay the same.
+- **Going away half way:** the drive, the time and the room. Nothing is left with the name of a backup.
+- **The list:** without a signature, with that of another key, of another reading or of another box, or with the address alone. A hostile file of the
+  agent, 500 backups and nested lists. Only the id, the date, `incomplete`, the services of the catalogue and whether it was restored come out.
+- **The budget:** CI starts it for real. It answers only on `127.0.0.1:8085`, runs as 10004 without capabilities on a read-only root, and the copy that the
+  backup makes while it is in use opens with the same password. A sign-in server sent in the first request changes nothing.
 
 ## How the desktop knows its box
 
@@ -633,7 +665,7 @@ guarded in three ways:
   IPv6 and MAC addresses; and the value of names such as `user=`. Colours and invisible characters go first, because they could hide the word.
   It takes out too much rather than too little.
 - **How much:** 200 lines, 400 characters in each and 48 KiB in all.
-- **Where it is until then:** `bastion-agent` runs `docker logs` once a minute for the five names of the catalogue, and writes to
+- **Where it is until then:** `bastion-agent` runs `docker logs` once a minute for the six names of the catalogue, and writes to
   `/run/bastion-agent`, in memory, which only root and the group of the core can open. It is in no snapshot, backup, database or diagnostics.
 - **What can still be there:** a short password alone on a line, before its name or after words that say nothing about it, and the names of people, files and sites. Read
   the lines before you send them to anyone. To ask for help, the diagnostics are the safer choice.
@@ -694,6 +726,13 @@ guarded in three ways:
 - **Syncthing also starts without a password,** for whoever is on the box. The owner should set one right after the installation. Until then,
   a web page that is open on the computer with the SSH tunnel could reach it too: in the container it listens on every address, and so does not
   check by which name it was called. Keep no other page open until the password is set.
+- **The budget also takes its password from whoever opens its page first.** Until it is set, a web page that is open on the computer with the SSH tunnel could
+  set one, and the owner would find the page already locked. Keep no other page open until then.
+- **The budget is not encrypted on the box** unless the owner turns on the end-to-end encryption of Actual. The disk of the box has it in the open; the
+  backups are always encrypted.
+- **A restored backup stays until somebody deletes it,** with the passwords and the files of the apps and without encryption. Only root opens that folder,
+  and no backup includes it. A factory reset does not delete it, nor the backups: whoever pairs next can list them and ask for a restore.
+- Putting the restored data back in an app is done by hand, with SSH and the app stopped. Copy only what you need: links in that folder do not open on purpose.
 - A device that Syncthing trusts can also fill the disk. Only the alert at 85% says so.
 - After a restore, the other devices still have the newer files. Syncthing joins both, so deleted files can come back and others show up as
   conflicts.
@@ -713,9 +752,9 @@ guarded in three ways:
 - The temperature is that of the sensor that Linux names as one of the processor. A box where it has another name shows none.
 - The room for a backup is checked before it starts, not while it runs. On the disk of the box, much new data at once can still fill it.
 - Whoever has root on the box, or steals it with the drive connected, has the backups too.
-- A backup that is not whole, because of one app or of files that could not be read, is still the newest one, and a restore uses it. The
-  others are in the repository: `restic snapshots` lists them.
-- The agent does one thing at a time. While it makes a backup, for up to 6 hours, or checks them, for up to 55 minutes, other approved
+- A backup that is not whole, because of one app or of files that could not be read, is still the newest one. The app marks it
+  as incomplete in the list, where an earlier one can be chosen.
+- The agent does one thing at a time. While it makes or restores a backup, for up to 6 hours, or checks them, for up to 55 minutes, other approved
   actions wait and the figures of the box are not refreshed.
 - A compromised core can read the lines of the apps as they were written, before the secrets are taken out.
 - The core holds the secret that signs the queue, so a compromised core can ask the agent for any action of the closed catalogue. That includes

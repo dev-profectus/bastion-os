@@ -4,10 +4,21 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+Update the box before the desktop app, and run the provisioner again: it brings the new scripts and closes the folder of the restores. Apps and boxes of 1.15.0 work with the new ones. A new app does not show the backups of an older box. The list begins with the first backup after the update.
+
 ### Added
+- **The list of the backups,** in the backups card: the date, the id, the apps in it and whether something is missing. `GET /api/backups/snapshots` gives it only to a paired computer that signs the request. It has no paths, names or keys.
+- **Restore one chosen backup.** `backup.restore` takes `{"snapshot": "<8 characters>"}`, which is part of what is signed. It goes to `/srv/bastion/restores/<id>`, never over the data of the apps, and one that is already there is not replaced. How it ended shows in the app and is in the audit log. Without an id it is still the newest one, to `restores/latest`.
+- **Household Budget:** [Actual Budget](https://actualbudget.org) 26.12.0 as an optional app, off until it is chosen. It only answers on `127.0.0.1:8085`, with its own user (10004), a read-only root, no capabilities and 100/100 on `compose-guard`. Each backup has a whole copy of its databases.
 - **A guide to the architecture,** in Portuguese, in `docs/ARCHITECTURE_DEEP_DIVE.md`: what was decided, where it is in the code and what it costs.
 
+### Security
+- **What is restored cannot lead anywhere.** The folder of the restores is mounted with `nosymfollow,nosuid,nodev,noexec`, so a link or a program that an app left in its data does not work from there. Without that, a chosen backup is not restored.
+- B63 and B64 of the eighth review, in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
+
 ### Changed
+- The restore stops instead of filling the disk, and leaves nothing half done. It no longer starts while a backup or a check is running, and says so.
+- The title of `backup.restore` said that it overwrites data. It never did, and says now where the backup goes.
 - A new push to a branch cancels the CI run of the one before. Tag only a commit whose own run ended green.
 
 ### Fixed
