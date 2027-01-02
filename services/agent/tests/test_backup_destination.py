@@ -154,6 +154,7 @@ def test_by_hand_it_goes_where_the_last_one_went(box: Appliance) -> None:
         # What the command in the container exited with is not one of the reasons of the script.
         ({"CONTAINERS": "bastion-vaultwarden", "EXEC_EXIT": "4"}, 6),
         ({"CONTAINERS": "bastion-uptime-kuma", "EXEC_EXIT": "3"}, 6),
+        ({"CONTAINERS": "bastion-actual-budget", "EXEC_EXIT": "3"}, 6),
         ({"CONTAINERS": "bastion-nextcloud bastion-nextcloud-db", "EXEC_EXIT": "4"}, 6),
         ({"BASTION_BACKUP_RESERVE_KB": str(2**50)}, 4),
     ],
@@ -180,12 +181,13 @@ def test_a_drive_pulled_out_half_way_leaves_nothing_in_the_box(
 
 
 def test_a_broken_app_does_not_leave_the_others_without_a_backup(box: Appliance) -> None:
-    apps = {"CONTAINERS": "bastion-nextcloud-db bastion-vaultwarden bastion-uptime-kuma"}
     left_out = {
         "bastion-nextcloud-db": "nextcloud/db",
         "bastion-vaultwarden": "vaultwarden/data/db.sqlite3*",
         "bastion-uptime-kuma": "uptime-kuma/data/kuma.db*",
+        "bastion-actual-budget": "actual-budget/data/server-files/*.sqlite*",
     }
+    apps = {"CONTAINERS": " ".join(left_out)}
     assert box.run("local", **apps) == 0
     good = box.status.read_bytes()
     for broken in left_out:

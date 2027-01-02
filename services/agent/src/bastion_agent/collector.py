@@ -235,7 +235,7 @@ def last_seen(snapshot_path: Path) -> dict[str, Any]:
 
     Without this, an agent that starts while Docker is down takes all of them for turned off.
     """
-    apps = (_read_state(snapshot_path) or {}).get("apps")
+    apps = (read_state(snapshot_path) or {}).get("apps")
     apps = apps if isinstance(apps, dict) else {}
     return {
         "apps": {
@@ -366,6 +366,16 @@ def collect_host_snapshot(
                 "enabled": on["syncthing"],
                 "status": status["syncthing"],
                 "version": "2.2.0",
+                "ram_mb": 0,
+                "auto_heal_attempts": 0,
+                "needs_attention": False,
+                "extra": {},
+            },
+            "actual-budget": {
+                "id": "actual-budget",
+                "enabled": on["actual-budget"],
+                "status": status["actual-budget"],
+                "version": "26.12.0",
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
                 "needs_attention": False,

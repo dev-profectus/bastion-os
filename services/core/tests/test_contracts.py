@@ -119,6 +119,7 @@ def test_the_readings_of_an_older_agent(
         False,
         "stopped",
     )
+    assert state["apps"]["actual-budget"]["enabled"] is False
     assert state["hardware"]["disks"][0]["free_gb"] is None
     assert state["backup"]["automatic"] is (None if version == "1.10.1" else True)
     assert only_known_alerts(made.client.get("/api/alerts").json()) == codes
@@ -131,7 +132,7 @@ def test_the_readings_of_an_older_agent(
     )
 
 
-@pytest.mark.parametrize("gone", [["syncthing"], ["syncthing", "uptime-kuma"]])
+@pytest.mark.parametrize("gone", [["syncthing"], ["syncthing", "uptime-kuma"], ["actual-budget"]])
 def test_the_state_that_an_older_core_saved(tmp_path: Path, gone: list[str]) -> None:
     """And what it does not know is not a reason to lose the owner."""
     made = Box(tmp_path / "live.db")

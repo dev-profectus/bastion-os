@@ -234,6 +234,44 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       retries: 3
       start_period: 30s
 """,
+    "actual-budget": """services:
+  actual-budget:
+    # Not an older one: up to 26.10.0 a single request without a password could stop the server.
+    image: actualbudget/actual-server:26.12.0
+    container_name: bastion-actual-budget
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 128
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # The image runs as root unless it is told otherwise.
+    user: "10004:10004"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8085:5006"
+    environment:
+      ACTUAL_DATA_DIR: /data
+      # Otherwise whoever opens its page first could hand the sign-in to a server of their own.
+      ACTUAL_ALLOWED_LOGIN_METHODS: password
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-check.js"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+""",
 }
 
 
@@ -243,6 +281,7 @@ DATA_OWNERS: dict[str, dict[str, int]] = {
     "vaultwarden": {"data": 10001},
     "uptime-kuma": {"data": 10002},
     "syncthing": {"data": 10003},
+    "actual-budget": {"data": 10004},
 }
 
 

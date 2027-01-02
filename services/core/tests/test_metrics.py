@@ -120,13 +120,15 @@ def test_what_a_monitor_reads_from_a_live_box(live: tuple[TestClient, Path]) -> 
     assert seen.pop("bastion_audit_entries_total") >= 1
     assert seen == {
         "bastion_audit_chain_valid": 1,
-        "bastion_apps_total": 5,
+        "bastion_apps_total": 6,
         "bastion_apps_running": 1,
+        'bastion_service_enabled{service="actual-budget"}': 0,
         'bastion_service_enabled{service="adguard"}': 1,
         'bastion_service_enabled{service="nextcloud"}': 1,
         'bastion_service_enabled{service="syncthing"}': 0,
         'bastion_service_enabled{service="uptime-kuma"}': 0,
         'bastion_service_enabled{service="vaultwarden"}': 0,
+        'bastion_service_up{service="actual-budget"}': 0,
         'bastion_service_up{service="adguard"}': 0,
         'bastion_service_up{service="nextcloud"}': 1,
         'bastion_service_up{service="syncthing"}': 0,

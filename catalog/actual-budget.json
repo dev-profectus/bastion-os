@@ -1,0 +1,27 @@
+{
+  "id": "actual-budget",
+  "category": "finance",
+  "certified": true,
+  "compose_guard_score": 100,
+  "version": "26.12.0",
+  "ram_idle_mb": 120,
+  "ram_peak_mb": 512,
+  "ports_internal": [8085],
+  "ui": {
+    "pt": {
+      "name": "Orcamento Familiar",
+      "short_description": "As contas da casa e o orcamento de cada mes, guardados na caixa e em mais lado nenhum.",
+      "primary_action": "Instalar Orcamento",
+      "secondary_action": "Parar e Remover"
+    },
+    "en": {
+      "name": "Household Budget",
+      "short_description": "The household accounts and the budget of each month, kept on the box and nowhere else.",
+      "primary_action": "Install Budget",
+      "secondary_action": "Stop and Remove"
+    }
+  },
+  "health_endpoint": "/health",
+  "backup_paths": ["/data/actual-budget/data"],
+  "allowed_actions": ["app.enable", "app.disable", "app.restart", "app.update"]
+}

@@ -284,6 +284,7 @@ class LocalAICopilot:
             is_shield = any(w in low for w in ("escudo", "shield", "anuncio"))
             is_vault = any(w in low for w in ("cofre", "vault", "palavras-passe", "password"))
             is_monitor = any(w in low for w in ("monitor", "uptime", "kuma"))
+            is_budget = any(w in low for w in ("orcamento", "budget"))
             # The cloud synchronises files and photos too. Unless it is named, "sync" is the other
             # app only on a box that has it: elsewhere there would be nothing to restart.
             is_sync = "syncthing" in low or (
@@ -298,6 +299,8 @@ class LocalAICopilot:
                 if is_vault
                 else "uptime-kuma"
                 if is_monitor
+                else "actual-budget"
+                if is_budget
                 else "syncthing"
                 if is_sync
                 else "nextcloud"

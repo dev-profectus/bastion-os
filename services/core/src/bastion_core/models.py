@@ -8,7 +8,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 # The certified apps by name, for what must not repeat an id that somebody else made up.
-ServiceId = Literal["adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"]
+ServiceId = Literal[
+    "actual-budget", "adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"
+]
 
 
 class Language(StrEnum):
@@ -122,8 +124,6 @@ class BackupRun(BaseModel):
     scheduled: bool = False
 
 
-class Retention(BaseModel):
-    """How many old backups stay. bastion-agent and bastion-backup.sh check the same limits."""
 class RestoreRun(BaseModel):
     finished_at: datetime
     # "missing": there is no such backup any more. "already": its folder is there. "busy": a backup
@@ -131,6 +131,8 @@ class RestoreRun(BaseModel):
     outcome: Literal["ok", "unavailable", "full", "missing", "already", "busy", "timeout", "error"]
 
 
+class Retention(BaseModel):
+    """How many old backups stay. bastion-agent and bastion-backup.sh check the same limits."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -163,11 +165,11 @@ class BackupState(BaseModel):
     last_verified_at: datetime | None = None
     verify_running: bool = False
     verify_history: list[VerifyRecord] = Field(default_factory=list)  # the newest first
-
-
     # The last backup that was put in the folder of the restores. Which one it was is not said here.
     last_restore: RestoreRun | None = None
     restoring: bool = False
+
+
 MAX_PARAMS_BYTES = 1024
 
 

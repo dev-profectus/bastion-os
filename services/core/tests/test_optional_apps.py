@@ -12,7 +12,7 @@ from test_queue_integrity import Box
 
 from bastion_core.app import create_app
 
-optional_apps = pytest.mark.parametrize("app_id", ["uptime-kuma", "syncthing"])
+optional_apps = pytest.mark.parametrize("app_id", ["uptime-kuma", "syncthing", "actual-budget"])
 
 
 @optional_apps
@@ -37,6 +37,8 @@ def test_the_app_is_off_unless_it_is_chosen(app_id: str) -> None:
         ("Reiniciar o Syncthing", "syncthing", "Sincronizacao de Pastas"),
         ("Podes reiniciar a sincroniza\u00e7\u00e3o", "syncthing", "Sincronizacao de Pastas"),
         ("Restart the folder sync", "syncthing", "Sincronizacao de Pastas"),
+        ("Reiniciar o or\u00e7amento", "actual-budget", "Orcamento Familiar"),
+        ("Restart Actual Budget", "actual-budget", "Orcamento Familiar"),
         ("Reiniciar a cloud, que nao sincroniza", "nextcloud", "Os Meus Ficheiros"),
     ],
 )

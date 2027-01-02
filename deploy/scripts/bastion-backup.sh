@@ -225,6 +225,33 @@ if running bastion-uptime-kuma; then
   fi
 fi
 
+# The budgets and the password of the page are SQLite files, one for each budget. All the copies are
+# made with what the image has, into data/backup.
+if running bastion-actual-budget; then
+  # shellcheck disable=SC2016  # those are for JavaScript
+  if bounded "$APP_LIMIT" docker exec bastion-actual-budget node -e '
+    const Database = require("better-sqlite3");
+    const fs = require("fs");
+    fs.rmSync("/data/backup", { recursive: true, force: true });
+    for (const folder of ["server-files", "user-files"]) {
+      fs.mkdirSync(`/data/backup/${folder}`, { recursive: true });
+      if (!fs.existsSync(`/data/${folder}`)) continue;
+      for (const name of fs.readdirSync(`/data/${folder}`)) {
+        if (!name.endsWith(".sqlite")) continue;
+        const db = new Database(`/data/${folder}/${name}`, { fileMustExist: true, timeout: 10000 });
+        db.prepare("VACUUM INTO ?").run(`/data/backup/${folder}/${name}`);
+        db.close();
+      }
+    }' >/dev/null; then
+    EXCLUDES+=(
+      --exclude "$APPS_DIR/actual-budget/data/server-files/*.sqlite*"
+      --exclude "$APPS_DIR/actual-budget/data/user-files/*.sqlite*"
+    )
+  else
+    broken actual-budget "The budget could not be copied"
+  fi
+fi
+
 # Syncthing makes its index again by reading the folders, and copied while it runs it would not be
 # whole. What is still arriving has a temporary name, and is gone before the backup gets to it.
 EXCLUDES+=(
@@ -232,40 +259,6 @@ EXCLUDES+=(
   --exclude "$APPS_DIR/syncthing/data/**/.syncthing.*.tmp"
 )
 
-TAGS=()
-if [[ -n "$BROKEN" ]]; then TAGS=(--tag incomplete); fi
-CODE=0
-MADE="$(repo backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" "${TAGS[@]}" --quiet --json)" || CODE=$?
-NEW_ID="$(sed -n 's/.*"snapshot_id": *"\([0-9a-f]\{8\}\).*/\1/p' <<<"$MADE" | tail -n 1)"
-case "$CODE" in
-  0) ;;
-  3)
-    list_backups partial >/dev/null || true
-    fail 7 "Some files could not be read, so the backup is not complete"
-    ;;
-  *)
-    if FREE_KB="$(free_kb)" && ((FREE_KB < 102400)); then
-      fail 4 "The disk filled up"
-    fi
-    fail 1 "The backup failed"
-    ;;
-esac
-
-echo "$DATA_KB" > copied.tmp
-mv copied.tmp "copied-$TARGET"
-if [[ -n "$BROKEN" ]]; then
-  list_backups partial >/dev/null || true
-  fail 6 "Everything else was copied, but not whole:$BROKEN"
-fi
-
-# The data is safe by now, so the date below is true even if the old backups stay. By tags, so that
-# an incomplete one never takes the place of the good one of its day.
-CLEANED=1
-if read_policy; then
-  repo forget --group-by host,paths,tags --keep-within "$ALWAYS_KEPT" --keep-daily "${KEEP[0]}" --keep-weekly "${KEEP[1]}" \
-    --keep-monthly "${KEEP[2]}" --prune --quiet || CLEANED=0
-else
-  # What is removed does not come back, so nothing is until the owner says again how many stay.
 # Writes down which backups there are, for bastion-agent to tell the app, and prints how many. Of each
 # one: its short id, its date, whether it is whole and, when this script made it, the apps it has. The
 # names, paths and users that restic keeps with it stay out.
@@ -306,12 +299,46 @@ print(len(found))
 ' "$NEW_ID" "$1" "$TARGET" "${APPS[@]}"
 }
 
-  echo "$POLICY_FILE is not valid: no old backup was removed" >&2
-  CLEANED=0
+TAGS=()
+if [[ -n "$BROKEN" ]]; then TAGS=(--tag incomplete); fi
 APPS=()
 for folder in "$APPS_DIR"/*/; do
   if [[ -d "$folder" ]]; then APPS+=("$(basename "$folder")"); fi
 done
+CODE=0
+MADE="$(repo backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" "${TAGS[@]}" --quiet --json)" || CODE=$?
+NEW_ID="$(sed -n 's/.*"snapshot_id": *"\([0-9a-f]\{8\}\).*/\1/p' <<<"$MADE" | tail -n 1)"
+case "$CODE" in
+  0) ;;
+  3)
+    list_backups partial >/dev/null || true
+    fail 7 "Some files could not be read, so the backup is not complete"
+    ;;
+  *)
+    if FREE_KB="$(free_kb)" && ((FREE_KB < 102400)); then
+      fail 4 "The disk filled up"
+    fi
+    fail 1 "The backup failed"
+    ;;
+esac
+
+echo "$DATA_KB" > copied.tmp
+mv copied.tmp "copied-$TARGET"
+if [[ -n "$BROKEN" ]]; then
+  list_backups partial >/dev/null || true
+  fail 6 "Everything else was copied, but not whole:$BROKEN"
+fi
+
+# The data is safe by now, so the date below is true even if the old backups stay. By tags, so that
+# an incomplete one never takes the place of the good one of its day.
+CLEANED=1
+if read_policy; then
+  repo forget --group-by host,paths,tags --keep-within "$ALWAYS_KEPT" --keep-daily "${KEEP[0]}" --keep-weekly "${KEEP[1]}" \
+    --keep-monthly "${KEEP[2]}" --prune --quiet || CLEANED=0
+else
+  # What is removed does not come back, so nothing is until the owner says again how many stay.
+  echo "$POLICY_FILE is not valid: no old backup was removed" >&2
+  CLEANED=0
 fi
 
 SNAP_COUNT="$(list_backups whole)"

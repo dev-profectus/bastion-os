@@ -21,7 +21,7 @@ from bastion_core.app import create_app
 from bastion_core.metrics import METRICS
 
 ROUTES = ("/api/metrics", "/api/alerts")
-SERVICES = {"adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"}
+SERVICES = {"actual-budget", "adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"}
 SEVERITIES = {"critical", "warning", "info"}
 LABELS: dict[str, tuple[str, set[str]]] = {
     "bastion_service_enabled": ("service", SERVICES),
@@ -198,15 +198,15 @@ def test_with_everything_wrong_the_alerts_still_say_nothing_of_the_agent(
     assert MARK not in said.text
     assert only_known_alerts(said.json()) == [
         "disk_full",
-        *["service_down"] * 5,
+        *["service_down"] * 6,
         "readings_stale",
         "ram_high",
         "backup_overdue",
         "verify_never",
     ]
-    assert {alert["service"] for alert in said.json()["alerts"][1:6]} == SERVICES
+    assert {alert["service"] for alert in said.json()["alerts"][1:7]} == SERVICES
     figures = only_figures(box.client.get("/api/metrics").text)
-    assert figures['bastion_alerts{severity="critical"}'] == 6
+    assert figures['bastion_alerts{severity="critical"}'] == 7
 
 
 def test_the_recovery_key_does_not_come_out(tmp_path: Path) -> None:
