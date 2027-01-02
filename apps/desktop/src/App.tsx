@@ -1320,6 +1320,7 @@ export default function App() {
                 )}
                 {!waiting && (
                   <Restores
+                    key={activeApi}
                     t={t}
                     backup={state.backup}
                     pending={state.pending_actions}
