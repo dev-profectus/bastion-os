@@ -197,8 +197,20 @@ def _walk(top: Path) -> Iterator[tuple[str, list[str], int | None]]:
 
 def collect_nextcloud_metrics(apps_root: Path, limit: float = APP_SIZE_LIMIT) -> dict[str, Any]:
     """Without the figures when not all the files were seen: half of them are no count."""
-    give_up = time.monotonic() + limit
     data_dir = apps_root / "nextcloud" / "data"
+    try:
+        return _count_files(data_dir, limit) if data_dir.is_dir() else _files_shown(0, 0)
+    except OSError:  # it went away, or the disk cannot be read
+        return dict(FILES_PLACE)
+
+
+def _files_shown(total_bytes: int, photos: int) -> dict[str, Any]:
+    gigabytes = round(total_bytes / (1024**3), 2)
+    return {"files_gb": gigabytes, "photos_synced": photos, **FILES_PLACE}
+
+
+def _count_files(data_dir: Path, limit: float) -> dict[str, Any]:
+    give_up = time.monotonic() + limit
     total_bytes = 0
     photos = 0
     for folder, files, fd in _walk(data_dir):
@@ -218,11 +230,7 @@ def collect_nextcloud_metrics(apps_root: Path, limit: float = APP_SIZE_LIMIT) ->
                     photos += 1
             except OSError:
                 continue
-    return {
-        "files_gb": round(total_bytes / (1024**3), 2),
-        "photos_synced": photos,
-        **FILES_PLACE,
-    }
+    return _files_shown(total_bytes, photos)
 
 
 def app_bytes(folder: Path, limit: float = APP_SIZE_LIMIT) -> int | None:

@@ -602,7 +602,7 @@ that somebody else controls; the other three are failures, not attacks.
 
 - **Counting the files of an app:** links to folders, files and `/`; loops; a folder swapped with a link while it is counted; files with a hole of 4 TB; two
   names for one file; a pipe; names with tabs and line ends that look like a figure; 3000 folders inside each other; a `du` that never ends, which is stopped. No name or
-  path of a file gets into the snapshot.
+  path of a file gets into the snapshot. An app that moves its folders all the time may have no figure, which is all that it gains.
 - **The drive:** a folder of the box or a link in its place. The figures come from a descriptor that has to be on another file system, so a drive that is pulled
   out never passes for the disk of the box. CI compares them with `df` on a real one and pulls it out.
 - **The figures:** NaN, infinities, negative, 400 digits, texts, lists, `true` and fractions in each new field. They are unknown, and the other readings of the same app and of

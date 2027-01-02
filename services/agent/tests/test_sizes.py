@@ -83,12 +83,14 @@ def test_a_folder_that_turns_into_a_link_meanwhile_is_not_followed(tmp_path: Pat
         until = time.monotonic() + 5
         while time.monotonic() < until:
             size = app_bytes(tmp_path / "nextcloud")
-            assert size is not None and size <= MIB
+            assert size is None or size <= MIB  # du may give up on folders that change
             seen = collect_nextcloud_metrics(tmp_path)
-            assert (seen["files_gb"], seen["photos_synced"]) == (0, 0)
+            assert (seen.get("files_gb", 0), seen.get("photos_synced", 0)) == (0, 0)
     finally:
         done.set()
         swapping.join()
+    size = app_bytes(tmp_path / "nextcloud")
+    assert size is not None and size <= MIB
 
 
 @on_linux
@@ -185,6 +187,20 @@ def test_without_a_folder_or_without_du_nothing_is_known(
 
     monkeypatch.setattr(collector.subprocess, "run", gone)
     assert app_bytes(tmp_path) is None
+
+
+def test_without_nextcloud_there_are_no_files_and_an_error_is_not_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    none = collect_nextcloud_metrics(tmp_path)
+    assert (none["files_gb"], none["photos_synced"]) == (0, 0)
+    (tmp_path / "nextcloud" / "data").mkdir(parents=True)
+
+    def broken(_top: Path) -> None:
+        raise OSError("the disk cannot be read")
+
+    monkeypatch.setattr(collector, "_walk", broken)
+    assert set(collect_nextcloud_metrics(tmp_path)) == {"explorer_path"}
 
 
 def test_half_of_the_photos_is_not_a_count(tmp_path: Path) -> None:
