@@ -8,7 +8,11 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,6 +38,13 @@ CPU_ZONE = re.compile(
     r"x86_pkg_temp|TCPU(_PCI)?|coretemp|k10temp|(cpu|soc|bigcore|littlecore)[\w-]*"
 )
 MAX_CPU_TEMP = 125  # no processor works above this: it is not a reading
+USB_DRIVE = Path("/media/bastion-usb")
+MIB = 1024**2
+# An app decides how many files it has, so what counts them has an end: in seconds, for each one.
+APP_SIZE_LIMIT = 60.0
+APP_SIZES_EVERY = 600.0
+MAX_DEPTH = 200
+FILES_PLACE = {"explorer_path": r"\\bastion.local\Ficheiros"}
 MEDIA_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".mp4", ".mov"}
 
 
@@ -174,25 +185,120 @@ def _adguard_get_json(path: str) -> dict[str, Any] | None:
         conn.close()
 
 
-def collect_nextcloud_metrics(apps_root: Path) -> dict[str, Any]:
+def _walk(top: Path) -> Iterator[tuple[str, list[str], int | None]]:
+    """Each folder, its files and its descriptor: one that turns into a link is not followed."""
+    if hasattr(os, "fwalk"):
+        for folder, _folders, files, fd in os.fwalk(top, follow_symlinks=False):
+            yield folder, files, fd
+    else:  # Windows, where only the tests run
+        for folder, _folders, files in os.walk(top):
+            yield folder, files, None
+
+
+def collect_nextcloud_metrics(apps_root: Path, limit: float = APP_SIZE_LIMIT) -> dict[str, Any]:
+    """Without the figures when not all the files were seen: half of them are no count."""
+    give_up = time.monotonic() + limit
     data_dir = apps_root / "nextcloud" / "data"
     total_bytes = 0
     photos = 0
-    if data_dir.is_dir():
-        for root_dir, _dirs, files in os.walk(data_dir):
-            for fname in files:
-                fpath = Path(root_dir) / fname
-                try:
-                    total_bytes += fpath.stat().st_size
-                    if fpath.suffix.lower() in MEDIA_EXTS:
-                        photos += 1
-                except OSError:
-                    continue
+    for folder, files, fd in _walk(data_dir):
+        # Each level holds a descriptor open, and the agent needs some for its own files.
+        if len(Path(folder).relative_to(data_dir).parts) > MAX_DEPTH:
+            return dict(FILES_PLACE)
+        for name in (None, *files):  # a folder without files takes its time too
+            if time.monotonic() > give_up:
+                return dict(FILES_PLACE)
+            if name is None:
+                continue
+            try:
+                # Of a link, the link: where it leads to is not a file of this app.
+                place = name if fd is not None else Path(folder) / name
+                total_bytes += os.stat(place, dir_fd=fd, follow_symlinks=False).st_size
+                if Path(name).suffix.lower() in MEDIA_EXTS:
+                    photos += 1
+            except OSError:
+                continue
     return {
         "files_gb": round(total_bytes / (1024**3), 2),
         "photos_synced": photos,
-        "explorer_path": r"\\bastion.local\Ficheiros",
+        **FILES_PLACE,
     }
+
+
+def app_bytes(folder: Path, limit: float = APP_SIZE_LIMIT) -> int | None:
+    """What an app takes on the disk, or None when there is no such folder or no time to tell.
+
+    The containers can change their files meanwhile. du follows no link, stays on the disk of the
+    folder and counts a file with two names once. In steps of 1 MiB, because anyone on the network
+    can read it, and the exact figure of the vault would tell when somebody saves a password.
+    """
+    if folder.is_symlink() or not folder.is_dir():
+        return None
+    try:
+        said = subprocess.run(
+            ["nice", "-n", "19", "du", "-s", "-x", "--block-size=1", "--", str(folder)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # the names of the files that went away meanwhile
+            timeout=limit,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    figure = re.match(rb"([0-9]{1,15})\t", said)
+    return -(-int(figure[1]) // MIB) * MIB if figure else None
+
+
+class AppSizes:
+    """Counts the files of the apps on the side: what the owner asked for does not wait for it."""
+
+    def __init__(self, apps_root: Path) -> None:
+        self.apps_root = apps_root
+        self.disk_bytes: dict[str, int | None] = {}
+        self.nextcloud: dict[str, Any] = dict(FILES_PLACE)
+        self._wanted = threading.Event()
+
+    def measure(self) -> None:
+        for app_id in CERTIFIED_TEMPLATES:
+            size = app_bytes(self.apps_root / app_id)
+            self.disk_bytes = {**self.disk_bytes, app_id: size}
+        self.nextcloud = collect_nextcloud_metrics(self.apps_root)
+
+    def look_again(self) -> None:
+        self._wanted.set()
+
+    def start(self) -> None:
+        threading.Thread(target=self._go_on, name="app-sizes", daemon=True).start()
+
+    def _go_on(self) -> None:
+        while True:
+            self._wanted.clear()
+            try:
+                self.measure()
+            except Exception as exc:
+                print(f"bastion-agent sizes error: {exc}", file=sys.stderr, flush=True)
+            self._wanted.wait(APP_SIZES_EVERY)
+
+
+def usb_room(drive: Path = USB_DRIVE) -> tuple[int, int] | None:
+    """(used, free) in bytes of the drive of the backups, or None without one.
+
+    Through one descriptor: a drive that is pulled out meanwhile leaves a folder of the box at its
+    place, and the figures would be those of the disk of the box.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(drive, flags)
+    except OSError:
+        return None
+    try:
+        if os.fstat(fd).st_dev == os.stat(drive.parent).st_dev:
+            return None
+        room = os.fstatvfs(fd)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return (room.f_blocks - room.f_bfree) * room.f_frsize, room.f_bavail * room.f_frsize
 
 
 def _count(value: Any) -> int:
@@ -284,14 +390,22 @@ def collect_host_snapshot(
     apps_root: Path | None = None,
     state_dir: Path | None = None,
     before: dict[str, Any] | None = None,
+    sizes: AppSizes | None = None,
 ) -> dict[str, Any]:
-    """What the box is doing now. `before` is the last snapshot, for what Docker does not say."""
+    """What the box is doing now. `before` is the last snapshot, for what Docker does not say.
+
+    Without `sizes`, which the daemon fills on the side, the files of the apps are counted here.
+    """
     ram_total, ram_used = _read_linux_ram_mb()
     docker_map = _collect_docker_states()
     resolved_apps = apps_root or Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
     resolved_state = state_dir or Path("/var/lib/bastion")
     # A folder with something in it is still the disk of the box: only a mounted drive counts.
-    usb_connected = os.path.ismount("/media/bastion-usb")
+    usb_connected = os.path.ismount(USB_DRIVE.as_posix())
+    usb_used, usb_free = (usb_connected and usb_room()) or (None, None)
+    if sizes is None:
+        sizes = AppSizes(resolved_apps)
+        sizes.measure()
 
     cpu_times = _read_linux_cpu_times()
     last = before["apps"] if before else {}
@@ -319,6 +433,8 @@ def collect_host_snapshot(
             "disks": _disks(data_root, resolved_apps),
             "usb_backup_connected": usb_connected,
             "usb_backup_label": "bastion-usb" if usb_connected else None,
+            "usb_backup_used_bytes": usb_used,
+            "usb_backup_free_bytes": usb_free,
         },
         "apps": {
             "nextcloud": {
@@ -329,7 +445,7 @@ def collect_host_snapshot(
                 "ram_mb": 0,
                 "auto_heal_attempts": 0,
                 "needs_attention": False,
-                "extra": collect_nextcloud_metrics(resolved_apps),
+                "extra": sizes.nextcloud,
             },
             "adguard": {
                 "id": "adguard",
@@ -383,6 +499,8 @@ def collect_host_snapshot(
             },
         },
     }
+    for app_id, app in snap["apps"].items():
+        app["disk_bytes"] = sizes.disk_bytes.get(app_id)
     if script_reads_it(Path(BACKUP_SCRIPT)):
         snap["backup_policy"] = read_policy(policy_path())  # None: there is one, and it is damaged
     backup_info = collect_backup_status(resolved_state)
@@ -397,6 +515,7 @@ def write_snapshot_atomic(
     *,
     apps_root: Path | None = None,
     before: dict[str, Any] | None = None,
+    sizes: AppSizes | None = None,
 ) -> dict[str, Any]:
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
     snap = collect_host_snapshot(
@@ -404,6 +523,7 @@ def write_snapshot_atomic(
         apps_root=apps_root,
         state_dir=snapshot_path.parent,
         before=before,
+        sizes=sizes,
     )
     # The core can write to this folder and the agent is root, so a fixed temporary name could be
     # a link to any file. mkstemp only ever creates, and the rest goes through its descriptor.

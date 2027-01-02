@@ -629,6 +629,7 @@ def test_the_daemon_goes_on_when_the_list_cannot_be_written(
     monkeypatch.setattr(daemon, "write_snapshot_atomic", lambda *_a, **_k: {"apps": {}})
     monkeypatch.setattr(daemon, "write_logs", lambda *_a: None)
     monkeypatch.setattr(daemon, "write_backups", full)
+    monkeypatch.setattr(daemon.AppSizes, "start", lambda _self: None)
     with pytest.raises(Stop):
         daemon.main()
     assert asked == [(tmp_path / "BACKUPS_PATH", tmp_path)]

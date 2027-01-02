@@ -8,7 +8,7 @@ from pathlib import Path
 
 from bastion_agent.app_logs import write_logs
 from bastion_agent.backup_list import clear_cut_restore, write_backups
-from bastion_agent.collector import last_seen, write_snapshot_atomic
+from bastion_agent.collector import AppSizes, last_seen, write_snapshot_atomic
 from bastion_agent.executor import BastionAgentExecutor
 
 
@@ -51,6 +51,8 @@ def main() -> int:
         print(f"bastion-agent recovery error: {exc}", file=sys.stderr, flush=True)
     last_snap = last_logs = 0.0
     snap = last_seen(snapshot_path)
+    sizes = AppSizes(apps_root)
+    sizes.start()
     while True:
         finished: list[tuple[str, str, str]] = []
         try:
@@ -59,8 +61,10 @@ def main() -> int:
             print(f"bastion-agent queue error: {exc}", file=sys.stderr, flush=True)
         try:
             now = time.monotonic()
+            if finished:
+                sizes.look_again()
             if finished or now - last_snap >= 15.0:
-                snap = write_snapshot_atomic(snapshot_path, before=snap)
+                snap = write_snapshot_atomic(snapshot_path, before=snap, sizes=sizes)
                 last_snap = now
         except Exception as exc:
             print(f"bastion-agent loop error: {exc}", file=sys.stderr, flush=True)
