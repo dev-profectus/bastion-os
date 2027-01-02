@@ -597,6 +597,14 @@ jobs:
           min-score: "100"
           format: summary
           step-summary: "false"
+      - name: Score of Actual Budget
+        id: actual_budget
+        uses: dev-profectus/compose-guard@5999964febbd658fd92e3cddb99452766fe38937 # v1.10.0
+        with:
+          path: .ci-apps/actual-budget/docker-compose.yml
+          min-score: "100"
+          format: summary
+          step-summary: "false"
       - name: Manifest scores match the scanner
         env:
           ADGUARD: ${{ steps.adguard.outputs.score }}
@@ -604,6 +612,7 @@ jobs:
           VAULTWARDEN: ${{ steps.vaultwarden.outputs.score }}
           UPTIME_KUMA: ${{ steps.uptime_kuma.outputs.score }}
           SYNCTHING: ${{ steps.syncthing.outputs.score }}
+          ACTUAL_BUDGET: ${{ steps.actual_budget.outputs.score }}
         run: |
           python - <<'PY'
           import json, os, pathlib
@@ -617,7 +626,7 @@ jobs:
         run: |
           # The runner's resolver already owns :53.
           sudo sed -i 's/"53:53/"15353:53/' "$APPS/adguard/docker-compose.yml"
-          for app in adguard nextcloud vaultwarden uptime-kuma syncthing; do
+          for app in adguard nextcloud vaultwarden uptime-kuma syncthing actual-budget; do
             cd "$APPS/$app"
             docker compose up -d --wait --wait-timeout 300
             docker compose down
@@ -706,6 +715,52 @@ jobs:
           docker compose up -d --wait --wait-timeout 300
           test "$(identity)" = "$first"
           sudo test -d data/config/index-v2
+          docker compose down
+      - name: The budget only answers on the box, has no privileges, and copies itself
+        run: |
+          cd "$APPS/actual-budget"
+          docker compose up -d --wait --wait-timeout 300
+          test "$(docker port bastion-actual-budget)" = "5006/tcp -> 127.0.0.1:8085"
+          url=http://127.0.0.1:8085
+          curl -sS --fail "$url/health" | grep '"UP"'
+          curl -sS --fail "$url/" | grep -i '<title>Actual'
+
+          test "$(docker exec bastion-actual-budget id -u)" = 10004
+          test "$(docker exec bastion-actual-budget awk '/^Cap(Eff|Prm|Bnd)/ {print $2}' /proc/1/status | sort -u)" = 0000000000000000
+          if docker exec bastion-actual-budget touch /app/written; then exit 1; fi
+          docker exec bastion-actual-budget touch /data/written
+
+          # The first one chooses the password, nobody chooses it again, and it is the only way in.
+          post() { curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$2" "$url/account/$1"; }
+          test "$(post bootstrap '{"openId":{"issuer":"http://127.0.0.1:9","client_id":"a","client_secret":"b","server_hostname":"http://a"}}')" = 400
+          test "$(post bootstrap '{"password":"ci-only"}')" = 200
+          test "$(post bootstrap '{"password":"another"}')" = 400
+          test "$(post login '{"loginMethod":"password","password":"another"}')" = 400
+          test "$(post login '{"loginMethod":"password","password":"ci-only"}')" = 200
+
+          # The command of bastion-backup.sh, taken from it, while the server has its database open.
+          sudo install -d -o 10004 -g 10004 data/user-files
+          docker exec bastion-actual-budget node -e '
+            new (require("better-sqlite3"))("/data/user-files/group-ci.sqlite").exec("CREATE TABLE a (b); INSERT INTO a VALUES (7)")'
+          sed -n "/docker exec bastion-actual-budget node -e '/,/^    }' /p" "$GITHUB_WORKSPACE/deploy/scripts/bastion-backup.sh" \
+            | sed "1s/.*node -e '//; \$s/^    }' .*/    }/" > "$RUNNER_TEMP/copy.js"
+          for _ in 1 2; do docker exec bastion-actual-budget node -e "$(cat "$RUNNER_TEMP/copy.js")"; done
+          sudo find data -type f | sort
+          docker compose down
+          sudo python3 - data/backup <<'PY'
+          import pathlib, sqlite3, sys
+          def read(name, query):
+              db = sqlite3.connect(f"file:{pathlib.Path(sys.argv[1], name)}?mode=ro", uri=True)
+              assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+              return db.execute(query).fetchall()
+          assert read("server-files/account.sqlite", "SELECT method FROM auth") == [("password",)]
+          assert read("user-files/group-ci.sqlite", "SELECT b FROM a") == [(7,)]
+          PY
+
+          # What a backup holds is enough: put in its place, the same password opens it.
+          sudo sh -c 'rm data/server-files/*.sqlite* && cp -p data/backup/server-files/* data/server-files/'
+          docker compose up -d --wait --wait-timeout 300
+          test "$(post login '{"loginMethod":"password","password":"ci-only"}')" = 200
           docker compose down
       - name: Container logs on failure
         if: failure()
