@@ -4,6 +4,9 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- A new push to a branch cancels the CI run of the one before. Tag only a commit whose own run ended green.
+
 ### Fixed
 - Pausing Home Shield for something that is not a number of minutes is refused when it is asked for. Before, the sandbox answered 500 to its approval, and on a real box the job failed.
 

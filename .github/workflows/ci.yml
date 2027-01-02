@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request ends the run of the one before: only the last
+# commit gets a result. Other branches, and the release of a tag, are not touched.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # The core and the agent run on both releases that a box can have, each with its own Python,
   # restic and systemd.
