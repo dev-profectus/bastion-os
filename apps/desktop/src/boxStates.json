@@ -112,5 +112,162 @@
     "backup": {"target": "usb", "last_target": "usb", "last_snapshot_at": "2027-01-01T00:00:00Z", "last_status": "healthy", "encrypted_aes256": true, "snapshots_count": 4, "last_run": null, "running": false, "overdue": false, "automatic": true, "retention": {"keep_daily": 30, "keep_weekly": 1, "keep_monthly": 12}, "retention_damaged": false, "last_verify_status": "never", "last_verified_at": null, "verify_running": false, "verify_history": []},
     "pending_actions": [],
     "alerts": [{"code": "readings_stale", "severity": "warning", "service": null, "value": 1151.0, "pt": "As leituras da caixa pararam ha 1151 minutos.", "en": "The readings of the box stopped 1151 minutes ago."}, {"code": "verify_never", "severity": "info", "service": null, "value": null, "pt": "As copias de seguranca ainda nunca foram verificadas.", "en": "The backups were never checked."}]
+  },
+  "1.16.0": {
+    "version": "1.16.0",
+    "mode": "live",
+    "telemetry": "live",
+    "box_name": "Bastion Casa",
+    "box_fingerprint": "SHA256:TEST",
+    "language": "pt",
+    "paired": true,
+    "wizard_completed": true,
+    "emergency_kit_printed": true,
+    "recovery_kit": "0123456789abcdef",
+    "recovery_kit_saved": true,
+    "paired_devices": [
+      {
+        "device_id": "dev-00000001",
+        "device_name": "PC",
+        "public_key_fingerprint": "AAAABBBBCCCC",
+        "public_key": "ed25519:0000000000000000000000000000000000000000000000000000000000000000",
+        "biometric_bound": true,
+        "paired_at": "2026-12-01T10:00:00Z",
+        "added_by": null
+      }
+    ],
+    "hardware": {
+      "profile": "x",
+      "cpu_percent": 3.0,
+      "cpu_temp_c": 47,
+      "ram_total_mb": 8000,
+      "ram_used_mb": 2000,
+      "ollama_loaded": false,
+      "ollama_model": "qwen2.5:3b",
+      "raid_status": "UNKNOWN",
+      "disks": [
+        {
+          "slot": "a",
+          "model": "b",
+          "size_gb": 100,
+          "used_gb": 40.0,
+          "free_gb": null,
+          "temp_c": null,
+          "smart_status": "UNKNOWN"
+        }
+      ],
+      "usb_backup_connected": false,
+      "usb_backup_label": null
+    },
+    "apps": {
+      "nextcloud": {
+        "id": "nextcloud",
+        "enabled": true,
+        "status": "running",
+        "version": "1.0.0",
+        "ram_mb": 10,
+        "auto_heal_attempts": 0,
+        "needs_attention": false,
+        "extra": {
+          "files_gb": 1.5
+        }
+      },
+      "adguard": {
+        "id": "adguard",
+        "enabled": false,
+        "status": "stopped",
+        "version": "0.107.55",
+        "ram_mb": 0,
+        "auto_heal_attempts": 0,
+        "needs_attention": false,
+        "extra": {
+          "allowed_domains": [],
+          "paused_until": null
+        }
+      },
+      "vaultwarden": {
+        "id": "vaultwarden",
+        "enabled": true,
+        "status": "running",
+        "version": "1.0.0",
+        "ram_mb": 10,
+        "auto_heal_attempts": 0,
+        "needs_attention": false,
+        "extra": {}
+      },
+      "uptime-kuma": {
+        "id": "uptime-kuma",
+        "enabled": false,
+        "status": "stopped",
+        "version": "2.5.14",
+        "ram_mb": 0,
+        "auto_heal_attempts": 0,
+        "needs_attention": false,
+        "extra": {}
+      },
+      "syncthing": {
+        "id": "syncthing",
+        "enabled": false,
+        "status": "stopped",
+        "version": "2.2.0",
+        "ram_mb": 0,
+        "auto_heal_attempts": 0,
+        "needs_attention": false,
+        "extra": {}
+      },
+      "actual-budget": {
+        "id": "actual-budget",
+        "enabled": false,
+        "status": "stopped",
+        "version": "26.12.0",
+        "ram_mb": 0,
+        "auto_heal_attempts": 0,
+        "needs_attention": false,
+        "extra": {}
+      }
+    },
+    "backup": {
+      "target": "usb",
+      "last_target": "usb",
+      "last_snapshot_at": "2027-01-01T00:00:00Z",
+      "last_status": "healthy",
+      "encrypted_aes256": true,
+      "snapshots_count": 4,
+      "last_run": null,
+      "running": false,
+      "overdue": false,
+      "automatic": true,
+      "retention": {
+        "keep_daily": 30,
+        "keep_weekly": 1,
+        "keep_monthly": 12
+      },
+      "retention_damaged": false,
+      "last_verify_status": "never",
+      "last_verified_at": null,
+      "verify_running": false,
+      "verify_history": [],
+      "last_restore": null,
+      "restoring": false
+    },
+    "pending_actions": [],
+    "alerts": [
+      {
+        "code": "readings_stale",
+        "severity": "warning",
+        "service": null,
+        "value": 2384.0,
+        "pt": "As leituras da caixa pararam ha 2384 minutos.",
+        "en": "The readings of the box stopped 2384 minutes ago."
+      },
+      {
+        "code": "verify_never",
+        "severity": "info",
+        "service": null,
+        "value": null,
+        "pt": "As copias de seguranca ainda nunca foram verificadas.",
+        "en": "The backups were never checked."
+      }
+    ]
   }
 }

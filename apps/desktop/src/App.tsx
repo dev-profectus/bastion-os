@@ -53,6 +53,7 @@ import { copy } from "./i18n";
 import { JoinForm, JoinWaiting } from "./Joining";
 import { LogsButton, LogsDialog } from "./LogsDialog";
 import { OptionalApp } from "./OptionalApp";
+import { AppSpace, UsbSpace } from "./Space";
 import { fingerprintOf } from "./trust";
 import type {
   ActionProposal,
@@ -720,6 +721,7 @@ export default function App() {
   const degrees = state.hardware.cpu_temp_c;
   const tempKnown = !waiting && typeof degrees === "number" && degrees > 0 && degrees <= 125;
   const disk = fullestDisk(state.hardware.disks);
+  const space = (id: string) => (waiting ? null : <AppSpace t={t} app={state.apps[id]} />);
   const nc = state.apps.nextcloud;
   const ag = state.apps.adguard;
   const verified = state.backup.last_verify_status;
@@ -1035,6 +1037,7 @@ export default function App() {
                   <div>
                     <h2 className="font-semibold">{t.filesTitle}</h2>
                     <p className="text-xs text-slate-400">{t.filesDesc}</p>
+                    {space("nextcloud")}
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
                     {logsButton("nextcloud")}
@@ -1089,6 +1092,7 @@ export default function App() {
                   <div>
                     <h2 className="font-semibold">{t.shieldTitle}</h2>
                     <p className="text-xs text-slate-400">{t.shieldDesc}</p>
+                    {space("adguard")}
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
                     {logsButton("adguard")}
@@ -1164,6 +1168,7 @@ export default function App() {
                 app={state.apps.vaultwarden}
                 icon={KeyRound}
                 logs={logsButton("vaultwarden")}
+                space={space("vaultwarden")}
                 text={{
                   title: t.vaultTitle,
                   desc: t.vaultDesc,
@@ -1180,6 +1185,7 @@ export default function App() {
                 app={state.apps["uptime-kuma"]}
                 icon={Activity}
                 logs={logsButton("uptime-kuma")}
+                space={space("uptime-kuma")}
                 text={{
                   title: t.monitorTitle,
                   desc: t.monitorDesc,
@@ -1196,6 +1202,7 @@ export default function App() {
                 app={state.apps.syncthing}
                 icon={FolderSync}
                 logs={logsButton("syncthing")}
+                space={space("syncthing")}
                 text={{
                   title: t.syncTitle,
                   desc: t.syncDesc,
@@ -1212,6 +1219,7 @@ export default function App() {
                 app={state.apps["actual-budget"]}
                 icon={Wallet}
                 logs={logsButton("actual-budget")}
+                space={space("actual-budget")}
                 text={{
                   title: t.budgetTitle,
                   desc: t.budgetDesc,
@@ -1304,6 +1312,7 @@ export default function App() {
                     )}
                   </div>
                 </div>
+                {!waiting && <UsbSpace t={t} hardware={state.hardware} />}
                 {!waiting && (
                   <BackupPlan
                     t={t}

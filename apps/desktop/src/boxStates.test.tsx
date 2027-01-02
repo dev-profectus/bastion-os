@@ -1,6 +1,6 @@
 /**
  * The app in front of each box that is still out there. `boxStates.json` has what the cores of 1.10
- * to 1.15 answered to `GET /api/state` after the same setup and with the same snapshot. Only the
+ * to 1.16 answered to `GET /api/state` after the same setup and with the same snapshot. Only the
  * keys, the fingerprints and the dates of the pairing were replaced.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -14,7 +14,7 @@ const t = copy.pt;
 type Version = keyof typeof states;
 const VERSIONS = Object.keys(states) as Version[];
 const minor = (version: string) => Number(version.split(".")[1]);
-const newest = states["1.15.0"];
+const newest = states["1.16.0"];
 const KEPT = { keep_daily: 30, keep_weekly: 1, keep_monthly: 12 };
 
 async function open(state: object) {
@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 test("every minor version that the app says it understands is here", () => {
-  expect(VERSIONS.map(minor)).toEqual([10, 11, 12, 13, 14, 15]);
+  expect(VERSIONS.map(minor)).toEqual([10, 11, 12, 13, 14, 15, 16]);
 });
 
 test.each(VERSIONS)("the first page of a box of %s has what it says, and no holes", async (version) => {
@@ -54,6 +54,10 @@ test.each(VERSIONS)("the first page of a box of %s has what it says, and no hole
   expect(screen.getByTestId("cpu-temp").textContent).toBe("Temp. CPU: 47 °C");
   expect(screen.getByText("1.5 GB")).toBeTruthy();
   expect(screen.getByText(/40\/100 GB \(40%\)/)).toBeTruthy();
+
+  // None of them says what the apps and the USB drive take, and that is no gap in the page.
+  expect(screen.queryAllByTestId(/^(usb-)?space/)).toEqual([]);
+  expect(page).not.toContain(t.appSpace);
 
   // Each one came with its version: an older box has no form that it would refuse.
   expect(screen.queryByTestId("backup-retention") !== null).toBe(minor(version) >= 15);

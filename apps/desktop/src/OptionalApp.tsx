@@ -9,6 +9,7 @@ export function OptionalApp({
   icon: Icon,
   text,
   logs,
+  space,
   onPropose,
 }: {
   id: string;
@@ -18,6 +19,8 @@ export function OptionalApp({
   text: Record<"title" | "desc" | "hint" | "missing" | "enable" | "disable" | "restart", string>;
   /** The button that shows what the app wrote. */
   logs: ReactNode;
+  /** What its files take on the disk. */
+  space: ReactNode;
   onPropose: (action: string, params: Record<string, unknown>) => void;
 }) {
   return (
@@ -42,6 +45,7 @@ export function OptionalApp({
           {app && logs}
         </div>
         <p className="text-xs text-slate-400">{text.desc}</p>
+        {space}
         {(!app || app.enabled) && (
           <p className="text-xs text-slate-400">{app ? text.hint : text.missing}</p>
         )}

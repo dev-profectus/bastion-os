@@ -33,6 +33,9 @@ export interface HardwareSnapshot {
   disks: DiskHealth[];
   usb_backup_connected: boolean;
   usb_backup_label: string | null;
+  /** Boxes up to 1.16.0 omit these two; null without a drive. */
+  usb_backup_used_bytes?: number | null;
+  usb_backup_free_bytes?: number | null;
 }
 
 export interface AppRuntimeState {
@@ -43,6 +46,8 @@ export interface AppRuntimeState {
   ram_mb: number;
   auto_heal_attempts: number;
   needs_attention: boolean;
+  /** What its folder takes. Boxes up to 1.16.0 omit it; null while the box cannot say. */
+  disk_bytes?: number | null;
   extra: Record<string, unknown>;
 }
 
