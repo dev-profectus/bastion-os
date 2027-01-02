@@ -78,6 +78,39 @@ export interface BackupState {
   verify_running?: boolean;
   /** The last checks, newest first. Boxes up to 1.10 omit it. */
   verify_history?: VerifyRecord[];
+  /** How the last restore ended. Boxes up to 1.15.0 omit these two. */
+  last_restore?: RestoreRun | null;
+  restoring?: boolean;
+}
+
+export interface RestoreRun {
+  finished_at: string;
+  outcome:
+    | "ok"
+    | "unavailable"
+    | "full"
+    | "missing"
+    | "already"
+    | "busy"
+    | "timeout"
+    | "error";
+}
+
+/** One backup that can be restored. */
+export interface StoredBackup {
+  id: string;
+  taken_at: string;
+  tags: string[];
+  /** null when the box did not write them down. */
+  apps: string[] | null;
+  /** It is already in the folder of the restores. */
+  restored: boolean;
+}
+
+export interface StoredBackups {
+  /** "unlisted": there are some, and the next one brings the list. */
+  status: "ok" | "none" | "unlisted" | "unavailable";
+  snapshots: StoredBackup[];
 }
 
 export interface BackupRun {

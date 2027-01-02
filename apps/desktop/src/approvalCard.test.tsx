@@ -160,6 +160,16 @@ test("a red approval carries both confirmations even if the box called it yellow
   });
 });
 
+test("the card of a restore says which backup it is, and that the data stays", async () => {
+  await show(proposal({ action: "backup.restore", params: { snapshot: "0a1b2c3d" } }));
+  expect(screen.getByText("Restaurar a cópia 0a1b2c3d para uma pasta à parte")).toBeTruthy();
+  expect(screen.getByText(/não mexe nos dados atuais/)).toBeTruthy();
+  cleanup();
+  await show(proposal({ action: "backup.restore", params: { snapshot: "latest; rm" } }));
+  expect(screen.getByText("Ação desconhecida")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Confirmar/ })).toBeNull();
+});
+
 test.each(["docker.run", "constructor"])("%s is not in the catalogue and cannot be approved", async (action) => {
   await show(proposal({ action }));
 

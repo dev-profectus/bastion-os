@@ -160,6 +160,12 @@ fn devices_message(box_public_key: &str, nonce: &str) -> Result<String, String> 
     Ok(format!("devices.read:{}:{}", box_public_key, nonce))
 }
 
+/// Which backups there are tells on which days somebody used the box.
+fn snapshots_message(box_public_key: &str, nonce: &str) -> Result<String, String> {
+    check_nonce(nonce)?;
+    Ok(format!("snapshots.read:{}:{}", box_public_key, nonce))
+}
+
 fn invite_message(box_public_key: &str, nonce: &str) -> Result<String, String> {
     check_nonce(nonce)?;
     Ok(format!("devices.invite:{}:{}", box_public_key, nonce))
@@ -176,6 +182,11 @@ fn audit_export_message(box_public_key: &str, format: &str, nonce: &str) -> Resu
 #[tauri::command]
 fn sign_devices(box_public_key: String, nonce: String) -> Result<SignedApproval, String> {
     sign(&devices_message(&box_public_key, &nonce)?)
+}
+
+#[tauri::command]
+fn sign_snapshots(box_public_key: String, nonce: String) -> Result<SignedApproval, String> {
+    sign(&snapshots_message(&box_public_key, &nonce)?)
 }
 
 #[tauri::command]
@@ -474,6 +485,7 @@ pub fn run() {
             sign_kit,
             sign_logs,
             sign_devices,
+            sign_snapshots,
             sign_invite,
             sign_audit_export,
             load_box_keys,
@@ -534,6 +546,12 @@ mod tests {
             devices_message(&logs_box, &text(&devices["nonce"])).unwrap(),
             text(&devices["message"])
         );
+        let snapshots = &vectors["snapshots"];
+        assert_eq!(
+            snapshots_message(&logs_box, &text(&snapshots["nonce"])).unwrap(),
+            text(&snapshots["message"])
+        );
+        assert!(snapshots_message(&logs_box, "a:b").is_err());
         let invite = &vectors["invite"];
         assert_eq!(
             invite_message(&logs_box, &text(&invite["nonce"])).unwrap(),

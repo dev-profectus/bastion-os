@@ -39,6 +39,8 @@ class Computer {
             ? `devices.invite:${a.boxPublicKey}:${a.nonce}`
             : command === "sign_devices"
               ? `devices.read:${a.boxPublicKey}:${a.nonce}`
+              : command === "sign_snapshots"
+              ? `snapshots.read:${a.boxPublicKey}:${a.nonce}`
               : command === "sign_audit_export"
                 ? `audit.export:${a.boxPublicKey}:${a.format}:${a.nonce}`
                 : `wizard.complete:${a.boxPublicKey}:${a.deviceId}:${a.enableApps}:${a.backupTarget}:${a.emergencyKitPrinted}`;
@@ -150,6 +152,7 @@ describe.skipIf(!python)("a real box", () => {
     expect((await api.getHistory()).samples).toEqual([]);
     // It has no agent, so no lines, but it did not refuse.
     expect(await api.getLogs("uptime-kuma")).toMatchObject({ status: "unavailable", lines: [] });
+    expect(await api.getBackups()).toEqual({ status: "unavailable", snapshots: [] });
     const [me, ...others] = await api.getDevices();
     expect(others).toEqual([]);
     expect(me).toMatchObject({ id: deviceId, label: device_name, current: true });
@@ -170,6 +173,7 @@ describe.skipIf(!python)("a real box", () => {
     await expect(api.downloadEmergencyKitPdf("BSTN-TEST-ONLY", "pt")).rejects.toThrow("unproven");
     await expect(api.getDiagnostics("md")).rejects.toThrow("unproven");
     await expect(api.getLogs("nextcloud")).rejects.toThrow("unproven");
+    await expect(api.getBackups()).rejects.toThrow("unproven");
     await expect(api.exportAudit("csv")).rejects.toThrow("unproven");
     expect(await connect(BOX)).toBe("unknown");
     await expect(api.getState()).rejects.toThrow("unproven");

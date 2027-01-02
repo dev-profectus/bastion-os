@@ -42,6 +42,7 @@ import { fullestDisk } from "./disk";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
 import { BackupRetention } from "./BackupRetention";
 import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
+import { Restores } from "./Restores";
 import { AuditExport } from "./AuditExport";
 import { Devices } from "./Devices";
 import { DiagnosticsExport } from "./DiagnosticsExport";
@@ -913,6 +914,11 @@ export default function App() {
                       )}
                       {p.action === "device.add" && (
                         <p className="mt-2 text-xs text-rose-200">
+                      {p.action === "backup.restore" && known && (
+                        <p className="mt-2 text-xs text-slate-300">
+                          {t.restoreHint} <code>/srv/bastion/restores</code>.
+                        </p>
+                      )}
                           {t.addCheck}{" "}
                           <strong className="font-mono text-sm">
                             {fingerprintOf(String(p.params.public_key))}
@@ -1312,6 +1318,16 @@ export default function App() {
                   onClick={() =>
                     void api.runTick().then((healed) => {
                       notify(
+                {!waiting && (
+                  <Restores
+                    t={t}
+                    backup={state.backup}
+                    pending={state.pending_actions}
+                    names={names}
+                    when={when}
+                    onPropose={(action, params) => void propose(action, params)}
+                  />
+                )}
                         healed.length
                           ? lang === "pt"
                             ? "Auto-recuperacao Verde concluida!"

@@ -10,7 +10,10 @@ import type {
   Language,
   MetricsHistory,
   OllamaStatus,
+  StoredBackup,
+  StoredBackups,
 } from "./types";
+import { isBackupId } from "./actions";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
   answerIsFrom,
@@ -50,6 +53,7 @@ export class BoxError extends Error {
       | "noLogs"
       | "logsRefused"
       | "noDevices"
+      | "noBackupList"
       | "notPaired"
       | "noInvites"
       | "joinRefused"
@@ -445,6 +449,21 @@ export const api = {
     const named = (d: DeviceSummary | null) =>
       [d?.id, d?.label, d?.fingerprint, d?.paired_at].every((text) => typeof text === "string");
     return (devices as DeviceSummary[]).filter(named).slice(0, 100);
+  },
+  /** The backups that there are, the newest first. */
+  getBackups: async (): Promise<StoredBackups> => {
+    const answer = await sendSigned("/api/backups/snapshots", "sign_snapshots");
+    if (answer.status === 404) throw new BoxError("noBackupList"); // a box up to 1.15
+    if (answer.status === 403) throw new BoxError("notPaired");
+    if (!answer.ok) throw new Error(reasonIn(answer));
+    const { status, snapshots } = answer.json() as StoredBackups;
+    if (!Array.isArray(snapshots)) throw new Error("Not a list of backups");
+    const whole = (one: StoredBackup | null) =>
+      isBackupId(one?.id) && typeof one.taken_at === "string" && Array.isArray(one.tags);
+    const listed = snapshots.filter(whole).slice(0, 100);
+    const apps = (said: unknown) =>
+      Array.isArray(said) ? said.filter((app) => typeof app === "string").slice(0, 20) : null;
+    return { status, snapshots: listed.map((one) => ({ ...one, apps: apps(one.apps) })) };
   },
   /** A code for one more computer. Shown here, and typed there. */
   invite: async (): Promise<Invitation> => {
