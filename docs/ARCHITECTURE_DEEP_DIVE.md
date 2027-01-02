@@ -1,4 +1,4 @@
-# BastionOS `v1.15.0`: a arquitetura por dentro
+# BastionOS `v1.16.0`: a arquitetura por dentro
 
 Para quem escreveu o projeto o saber explicar sem abrir o código. Cada secção diz o problema, a decisão, onde está no código e o que ela custa. Os limites estão aqui tal como são: numa entrevista, saber onde o desenho acaba vale mais do que dizer que é seguro.
 
@@ -275,7 +275,7 @@ O script **nunca faz `source`** do ficheiro: seria executar como `root` o que l�
 - O disco USB fica ligado à caixa, e quem tem `root` nela chega às cópias. Não há cópia fora de casa.
 - Verificar 5% não prova que tudo está bom. Ao fim de muitas semanas a probabilidade de apanhar um erro persistente é alta, mas nunca certa.
 
-**Ver as cópias e restaurar uma (`[Unreleased]`).**
+**Ver as cópias e restaurar uma (`v1.16.0`).**
 
 - **A lista segue o caminho das linhas das apps.** O script da cópia escreve-a onde só o `root` lê, o agente valida-a e deixa-a em `/run/bastion-agent`, e o core só a dá em `GET /api/backups/snapshots` a um PC emparelhado que assine o pedido. Diz em que dias alguém usou a caixa, por isso não está no `GET /api/state`. Não leva caminhos, nomes de máquina nem senhas.
 - **`backup.restore` assina o ID.** São exatamente 8 caracteres hexadecimais, verificados pela app, pelo core, pelo agente e pelo script. Nenhum texto do pedido chega à shell, e um ID não é um caminho nem uma opção do `restic`.

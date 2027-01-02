@@ -4,7 +4,11 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.16.0] - 2027-01-02
+
 Update the box before the desktop app, and run the provisioner again: it brings the new scripts and closes the folder of the restores. Apps and boxes of 1.15.0 work with the new ones. A new app does not show the backups of an older box. The list begins with the first backup after the update.
+
+**Known issue:** the commands in the README that put a restored file back run as root and follow a link at the destination, which an app that somebody took over could leave there. Before you use them, stop the app, check that `sudo find /srv/bastion/apps/<app>/data -type l` prints nothing, and add `--remove-destination` to `cp`.
 
 ### Added
 - **The list of the backups,** in the backups card: the date, the id, the apps in it and whether something is missing. `GET /api/backups/snapshots` gives it only to a paired computer that signs the request. It has no paths, names or keys.
