@@ -732,7 +732,8 @@ jobs:
 
           # The first one chooses the password, nobody chooses it again, and it is the only way in.
           post() { curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$2" "$url/account/$1"; }
-          test "$(post bootstrap '{"openId":{"issuer":"http://127.0.0.1:9","client_id":"a","client_secret":"b","server_hostname":"http://a"}}')" = 400
+          post bootstrap '{"openId":{"issuer":"http://127.0.0.1:9","client_id":"a","client_secret":"b","server_hostname":"http://a"}}'
+          curl -sS --fail "$url/account/needs-bootstrap" | tee /dev/stderr | grep '"bootstrapped":false'
           test "$(post bootstrap '{"password":"ci-only"}')" = 200
           test "$(post bootstrap '{"password":"another"}')" = 400
           test "$(post login '{"loginMethod":"password","password":"another"}')" = 400

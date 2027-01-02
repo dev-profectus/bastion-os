@@ -261,7 +261,7 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       - "127.0.0.1:8085:5006"
     environment:
       ACTUAL_DATA_DIR: /data
-      # Otherwise whoever opens its page first could hand the sign-in to a server of their own.
+      # It also knows how to let people in by a header, or by another server.
       ACTUAL_ALLOWED_LOGIN_METHODS: password
     volumes:
       - ./data:/data
