@@ -292,6 +292,74 @@ jobs:
           if sudo journalctl -u bastion-core -u bastion-agent | grep ci-marker; then exit 1; fi
           sudo docker rm -f bastion-vaultwarden
 
+      - name: That box lists its backups to a paired computer, and restores the one it signs for
+        run: |
+          sudo apt-get install -y -qq restic
+          sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/bastion/restic.key'
+          sudo install -d /srv/bastion/apps/vaultwarden/data
+          echo ci-first | sudo tee /srv/bastion/apps/vaultwarden/data/file > /dev/null
+          sudo /usr/local/sbin/bastion-backup.sh local
+          echo ci-second | sudo tee /srv/bastion/apps/vaultwarden/data/file > /dev/null
+          sudo /usr/local/sbin/bastion-backup.sh local
+          # A box that is not set up takes the computer of this step as its first one.
+          sudo systemctl stop bastion-core
+          sudo -u bastion /opt/bastion-os/services/core/.venv/bin/python -c \
+            "from bastion_core.store import BastionStore; BastionStore('/var/lib/bastion/core.db', agent_secret='x').save_kv('appliance_state', {})"
+          sudo systemctl start bastion-core
+          sudo curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --tlsv1.3 --cacert /var/lib/bastion/box_tls.crt \
+            --resolve bastion.local:8420:127.0.0.1 https://bastion.local:8420/api/health
+          code="$(sudo grep '^BASTION_PAIRING_CODE=' /etc/bastion/core.env | cut -d= -f2)"
+          echo "::add-mask::$code"
+          CODE="$code" PYTHONPATH=services/core/tests python - "$RUNNER_TEMP/box.crt" > "$RUNNER_TEMP/restored" <<'PY'
+          import os, secrets, ssl, sys, time
+          import httpx
+          from owner import approve, new_key, pair, snapshots_params
+
+          tls = ssl.create_default_context(cafile=sys.argv[1])
+          tls.verify_flags &= ~ssl.VERIFY_X509_STRICT
+          box = httpx.Client(base_url="https://bastion.local:8420", verify=tls, timeout=30)
+          key, public = new_key()
+          pair(box, public, code=os.environ["CODE"]).raise_for_status()
+          def listed():
+              nonce = secrets.token_hex(16)
+              signed = snapshots_params(box, key, public, nonce)
+              said = box.get("/api/backups/snapshots", params=signed, headers={"X-Bastion-Nonce": nonce})
+              assert said.raise_for_status().headers["cache-control"] == "no-store"
+              assert "/srv" not in said.text and "root" not in said.text
+              return said.json()
+          def wait(done, seconds=100):
+              deadline = time.monotonic() + seconds
+              while not done() and time.monotonic() < deadline:
+                  time.sleep(2)
+              assert done()
+          wait(lambda: len(listed()["snapshots"]) == 2)  # the agent looks once a minute
+          newest, first = listed()["snapshots"]
+          print(listed(), file=sys.stderr)
+          assert listed()["target"] == "local" and first["apps"] == ["vaultwarden"]
+          assert not first["restored"] and first["tags"] == [] and first["taken_at"].endswith("Z")
+          assert box.get("/api/backups/snapshots").status_code == 403
+          asked = {"action": "backup.restore", "params": {"snapshot": "../../etc"}}
+          assert box.post("/api/actions/propose", json=asked).status_code == 400
+          def restore(name):
+              asked["params"] = {"snapshot": name}
+              card = box.post("/api/actions/propose", json=asked).raise_for_status().json()
+              approve(box, key, public, card).raise_for_status()
+              def ended():
+                  queue = box.get("/api/queue").json()["items"]
+                  return next(j for j in queue if j["id"] == card["id"])["status"] in ("executed", "failed")
+              wait(ended)
+              return box.get("/api/state").json()["backup"]["last_restore"]["outcome"]
+          assert [restore(first["id"]), restore(first["id"]), restore("00000000")] == ["ok", "already", "missing"]
+          assert [one["restored"] for one in listed()["snapshots"]] == [False, True]
+          print(first["id"])
+          PY
+          restored="/srv/bastion/restores/$(cat "$RUNNER_TEMP/restored")"
+          test "$(sudo cat "$restored/srv/bastion/apps/vaultwarden/data/file")" = ci-first
+          test "$(sudo cat /srv/bastion/apps/vaultwarden/data/file)" = ci-second
+          findmnt -no OPTIONS --mountpoint /srv/bastion/restores | grep -w nosymfollow
+          if sudo -u bastion ls "$restored"; then exit 1; fi
+          test "$(sudo stat -c '%a %U:%G' /run/bastion-agent/backups.json)" = "640 root:bastion"
+
   python-agent:
     name: Host Agent (Pytest & Ruff, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -402,6 +470,45 @@ jobs:
           plug_in
           sudo bash deploy/scripts/bastion-restore.sh
           test "$(sudo cat /srv/bastion/restores/latest/srv/bastion/apps/vaultwarden/data/file)" = precious
+
+          # A chosen one, to its own folder, which takes no links, programs or devices.
+          restore() {
+            local expected="$1" code=0
+            shift
+            sudo bash deploy/scripts/bastion-restore.sh "$@" || code=$?
+            echo "restore $*: $code"
+            test "$code" = "$expected"
+          }
+          list=/var/lib/bastion/backups/snapshots.json
+          sudo cat "$list"
+          test "$(sudo stat -c '%a %U' "$list")" = "600 root"
+          oldest="$(sudo python3 -c "import json; print(json.load(open('$list'))['snapshots'][-1]['id'])")"
+          restore 1 "$oldest"  # without the unit, there is no such folder
+          sudo cp deploy/systemd/srv-bastion-restores.mount /etc/systemd/system/
+          sudo systemctl daemon-reload
+          sudo ln -s /etc/hostname /srv/bastion/apps/vaultwarden/data/link
+          sudo install -m 4755 /usr/bin/id /srv/bastion/apps/vaultwarden/data/program
+          backup 0 usb
+          newest="$(sudo python3 -c "import json; print(json.load(open('$list'))['snapshots'][0]['id'])")"
+          test "$newest" != "$oldest"
+          before="$(sudo find /srv/bastion/apps /media/bastion-usb -printf '%p %T@ %C@\n' | sort | sha256sum)"
+          restore 0 "$oldest"
+          restore 0 "$newest"
+          restore 6 "$newest"
+          restore 5 00000000
+          for bad in latest .. ../../etc --target "$newest/.." "${newest}0" ""; do restore 2 "$bad"; done
+          test "$before" = "$(sudo find /srv/bastion/apps /media/bastion-usb -printf '%p %T@ %C@\n' | sort | sha256sum)"
+          options="$(findmnt -no OPTIONS --mountpoint /srv/bastion/restores)"
+          echo "$options"
+          for option in nosuid nodev noexec nosymfollow; do grep -qw "$option" <<<"$options"; done
+          test "$(sudo ls -A /srv/bastion/restores | sort | xargs)" = "$(printf '%s\n' latest "$oldest" "$newest" | sort | xargs)"
+          there="/srv/bastion/restores/$newest/srv/bastion/apps/vaultwarden/data"
+          test "$(sudo cat "$there/file")" = precious
+          test "$(sudo readlink "$there/link")" = /etc/hostname
+          if sudo cat "$there/link"; then exit 1; fi
+          if sudo "$there/program"; then exit 1; fi
+          if ls /srv/bastion/restores; then exit 1; fi
+          test "$(sudo stat -c '%a %U' "/srv/bastion/restores/$newest")" = "700 root"
 
           # Whoever already mounts something there keeps doing it.
           echo 'LABEL=another /media/bastion-usb ext4 noauto 0 0' | sudo tee -a /etc/fstab > /dev/null
