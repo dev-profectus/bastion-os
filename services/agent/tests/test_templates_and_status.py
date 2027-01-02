@@ -115,6 +115,7 @@ def test_the_budget_only_answers_on_the_box_and_only_takes_a_password(tmp_path: 
     ports = body.split("    ports:\n")[1].split("    environment:\n")[0]
     assert ports == '      - "127.0.0.1:8085:5006"\n'
     assert "ACTUAL_ALLOWED_LOGIN_METHODS: password\n" in body
+    assert "ACTUAL_TRUSTED_PROXIES: 127.0.0.1/32\n" in body
     assert "docker.sock" not in body and "cap_add" not in body and "network_mode" not in body
     assert body.count("    volumes:\n      - ./data:/data\n") == 1
     assert (tmp_path / "actual-budget" / "data").is_dir()

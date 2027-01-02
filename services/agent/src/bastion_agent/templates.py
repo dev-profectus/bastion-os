@@ -263,6 +263,9 @@ CERTIFIED_TEMPLATES: dict[str, str] = {
       ACTUAL_DATA_DIR: /data
       # It also knows how to let people in by a header, or by another server.
       ACTUAL_ALLOWED_LOGIN_METHODS: password
+      # What Docker passes on looks like a proxy to it. Believed, each guess of the password could
+      # say that it comes from another address, and never reach the limit.
+      ACTUAL_TRUSTED_PROXIES: 127.0.0.1/32
     volumes:
       - ./data:/data
     healthcheck:

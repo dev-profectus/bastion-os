@@ -762,6 +762,11 @@ jobs:
           sudo sh -c 'rm data/server-files/*.sqlite* && cp -p data/backup/server-files/* data/server-files/'
           docker compose up -d --wait --wait-timeout 300
           test "$(post login '{"loginMethod":"password","password":"ci-only"}')" = 200
+
+          # Guessing stops after five, whatever address each guess says that it comes from.
+          guess() { curl -sS -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 192.0.2.$1" -d password=wrong "$url/account/login"; }
+          for n in 1 2 3 4 5; do test "$(guess "$n")" = 400; done
+          test "$(guess 6)" = 429
           docker compose down
       - name: Container logs on failure
         if: failure()
