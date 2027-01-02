@@ -241,6 +241,7 @@ def test_a_backup_folder_that_leads_elsewhere_is_refused(tmp_path: Path) -> None
 
 def test_only_root_can_read_restored_files(tmp_path: Path) -> None:
     script = _box(tmp_path, "bastion-restore.sh")
+    (tmp_path / "state" / "backups").mkdir(parents=True)
 
     assert _run(tmp_path, script, "", 0) == 0
 
