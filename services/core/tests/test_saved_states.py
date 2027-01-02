@@ -1,4 +1,4 @@
-"""What the cores of 1.10 to 1.15 left in the database, read by this one.
+"""What the cores of 1.10 to 1.16 left in the database, read by this one.
 
 `saved_states.json` has what each of those versions wrote after the same setup and with the same
 snapshot, run from their tags. Only the keys, the fingerprints and the dates of the pairing were
@@ -23,7 +23,7 @@ from bastion_core.models import BackupState, PairedDevice, ServiceId
 from bastion_core.recovery import Kit
 
 SAVED = json.loads((Path(__file__).parent / "saved_states.json").read_text(encoding="utf-8"))
-OLDER = [version for version in SAVED if version != "1.15.0"]
+OLDER = [version for version in SAVED if version != "1.16.0"]
 PAPER = "BSTN-" + "-".join(["AAAA"] * 5)
 GOOD = {"keep_daily": 30, "keep_weekly": 1, "keep_monthly": 12}
 

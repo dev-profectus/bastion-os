@@ -99,6 +99,32 @@ def test_the_disk(used: float, free: float | None, expected: list[tuple[str, str
     assert seen(state(disks=[disk(used, free)])) == expected
 
 
+@pytest.mark.parametrize(
+    "used, free, connected, expected",
+    [
+        (850, 150, True, []),
+        (851, 149, True, [("usb_disk_full", "warning")]),
+        (950, 50, True, [("usb_disk_full", "warning")]),
+        (951, 49, True, [("usb_disk_full", "critical")]),
+        (1000, 0, True, [("usb_disk_full", "critical")]),
+        (19 * 10**12, 10**12 // 2, True, [("usb_disk_full", "critical")]),  # 20 TB
+        # Without a drive, what the last one had says nothing.
+        (1000, 0, False, []),
+        (None, 0, True, []),
+        (1000, None, True, []),
+        (0, 0, True, []),
+    ],
+)
+def test_the_drive_of_the_backups(
+    used: int | None, free: int | None, connected: bool, expected: list[tuple[str, str]]
+) -> None:
+    box = state(disks=[disk(10, 90)])
+    box.hardware.usb_backup_connected = connected
+    box.hardware.usb_backup_used_bytes = used
+    box.hardware.usb_backup_free_bytes = free
+    assert seen(box) == expected
+
+
 def test_of_several_disks_only_the_fullest_one_counts() -> None:
     [alert] = evaluate(state(disks=[disk(10, 90), disk(97, 3), disk(90, 10)]), now=NOW)
     assert (alert.severity, alert.value) == ("critical", 97.0)

@@ -29,6 +29,7 @@ export const appNames = (t: Copy): Record<string, string> => ({
 export function alertText(t: Copy, { code, service, value }: Alert): string {
   const known: Record<string, string> = {
     disk_full: t.alertDisk,
+    usb_disk_full: t.alertUsbDisk,
     ram_high: t.alertRam,
     temp_high: t.alertTemp,
     service_down: t.alertService,

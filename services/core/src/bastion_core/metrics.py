@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import get_args
 
-from bastion_core.alerts import WORST_FIRST, cpu_temp, disk_percent, ram_percent
+from bastion_core.alerts import WORST_FIRST, cpu_temp, disk_percent, ram_percent, usb_percent
 from bastion_core.diagnostics import AgentReport, _count, _number
 from bastion_core.models import ApplianceState, AppStatus, AuditVerification, ServiceId
 
@@ -41,6 +41,8 @@ METRICS = {
     "bastion_cpu_percent": "Current appliance CPU utilization percentage.",
     "bastion_cpu_temp_celsius": "Temperature of the processor, from its own sensor.",
     "bastion_disk_used_percent": "Share of what the apps can write on each disk that is in use.",
+    "bastion_service_disk_bytes": "What the files of the service take, in steps of 1 MiB.",
+    "bastion_backup_usb_used_percent": "Share of the USB drive of the backups that is in use.",
 }
 VERIFY_STATUS = {"never": 0, "ok": 1, "error": 2, "damaged": 3}
 MAX_DISKS = 16
@@ -93,6 +95,7 @@ def _measured(state: ApplianceState, agent: AgentReport, now: datetime) -> Itera
             label = f'{{service="{app_id}"}}'
             yield "bastion_service_enabled", label, int(app.enabled)
             yield "bastion_service_up", label, int(app.status == AppStatus.RUNNING)
+            yield "bastion_service_disk_bytes", label, app.disk_bytes
     yield "bastion_backup_age_seconds", "", _age(state.backup.last_snapshot_at, now)
     yield "bastion_snapshot_age_seconds", "", _age(agent.collected_at, now)
     yield "bastion_uptime_seconds", "", agent.uptime_seconds
@@ -104,6 +107,7 @@ def _measured(state: ApplianceState, agent: AgentReport, now: datetime) -> Itera
     for position, disk in enumerate(hardware.disks[:MAX_DISKS]):
         label = f'{{disk="{position}"}}'
         yield "bastion_disk_used_percent", label, _number(disk_percent(disk))
+    yield "bastion_backup_usb_used_percent", "", _number(usb_percent(state))
 
 
 def _age(moment: datetime | None, now: datetime) -> int | None:

@@ -70,5 +70,17 @@
     "paired_devices": [{"added_by": null, "biometric_bound": true, "device_id": "dev-00000001", "device_name": "PC", "paired_at": "2026-12-01T10:00:00Z", "public_key": "DEVICE", "public_key_fingerprint": "DEVICE"}],
     "recovery_kits": {"box": "BOX", "kits": [{"made_by": "dev-00000001", "nonces": [], "proof_key": "PROOF", "saved": true, "signer": "SIGNER"}]},
     "wizard_completed": true
+  },
+  "1.16.0": {
+    "apps": {"actual-budget": {"auto_heal_attempts": 0, "enabled": false, "extra": {}, "id": "actual-budget", "needs_attention": false, "ram_mb": 0, "status": "stopped", "version": "26.12.0"}, "adguard": {"auto_heal_attempts": 0, "enabled": false, "extra": {"allowed_domains": [], "paused_until": null}, "id": "adguard", "needs_attention": false, "ram_mb": 0, "status": "stopped", "version": "0.107.55"}, "nextcloud": {"auto_heal_attempts": 0, "enabled": true, "extra": {"files_gb": 1.5}, "id": "nextcloud", "needs_attention": false, "ram_mb": 10, "status": "running", "version": "1.0.0"}, "syncthing": {"auto_heal_attempts": 0, "enabled": false, "extra": {}, "id": "syncthing", "needs_attention": false, "ram_mb": 0, "status": "stopped", "version": "2.2.0"}, "uptime-kuma": {"auto_heal_attempts": 0, "enabled": false, "extra": {}, "id": "uptime-kuma", "needs_attention": false, "ram_mb": 0, "status": "stopped", "version": "2.5.14"}, "vaultwarden": {"auto_heal_attempts": 0, "enabled": true, "extra": {}, "id": "vaultwarden", "needs_attention": false, "ram_mb": 10, "status": "running", "version": "1.0.0"}},
+    "backup": {"automatic": true, "encrypted_aes256": true, "last_restore": null, "last_run": null, "last_snapshot_at": "2027-01-01T00:00:00Z", "last_status": "healthy", "last_target": "usb", "last_verified_at": null, "last_verify_status": "never", "overdue": false, "restoring": false, "retention": {"keep_daily": 30, "keep_monthly": 12, "keep_weekly": 1}, "retention_damaged": false, "running": false, "snapshots_count": 4, "target": "usb", "verify_history": [], "verify_running": false},
+    "box_fingerprint": "SHA256:OLD",
+    "box_name": "Bastion Casa",
+    "emergency_kit_printed": true,
+    "language": "pt",
+    "paired": true,
+    "paired_devices": [{"added_by": null, "biometric_bound": true, "device_id": "dev-00000001", "device_name": "PC", "paired_at": "2026-12-01T10:00:00Z", "public_key": "DEVICE", "public_key_fingerprint": "DEVICE"}],
+    "recovery_kits": {"box": "BOX", "kits": [{"made_by": "dev-00000001", "nonces": [], "proof_key": "PROOF", "saved": true, "signer": "SIGNER"}]},
+    "wizard_completed": true
   }
 }

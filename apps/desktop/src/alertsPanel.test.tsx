@@ -66,6 +66,12 @@ test.each([
 test.each<[Partial<Alert>, RegExp, RegExp]>([
   [{ code: "disk_full", value: 89.6 }, /^O disco está a 90%/, /^The disk is 90% full/],
   [
+    { code: "usb_disk_full", value: 95.6 },
+    /^O disco USB das cópias está a 96%/,
+    /^The USB drive of the backups is 96% full/,
+  ],
+  [{ code: "usb_disk_full", value: null }, /esta aplicação não conhece/, /does not know/],
+  [
     { code: "retention_damaged", value: null },
     /^A caixa não consegue ler quantas cópias antigas/,
     /^The box cannot read how many old backups/,
@@ -188,6 +194,7 @@ test.each(["pt", "en"] as const)("every sentence has what it needs in %s", (lang
     alertsCount: ["{n}"],
     alertDisk: ["{n}"],
     alertRam: ["{n}"],
+    alertUsbDisk: ["{n}"],
     alertTemp: ["{n}"],
     alertReadings: ["{n}"],
     alertService: ["{service}"],

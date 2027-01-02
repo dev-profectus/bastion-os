@@ -3,14 +3,23 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 # The certified apps by name, for what must not repeat an id that somebody else made up.
 ServiceId = Literal[
     "actual-budget", "adguard", "nextcloud", "syncthing", "uptime-kuma", "vaultwarden"
 ]
+
+
+def _bytes(said: Any) -> int | None:
+    # Above 2**53 the app would not read the same number.
+    return said if type(said) is int and 0 <= said < 2**53 else None
+
+
+# A size that is not one is not known. It is no reason to lose the other readings that came with it.
+Bytes = Annotated[int | None, BeforeValidator(_bytes)]
 
 
 class Language(StrEnum):
@@ -77,6 +86,8 @@ class AppRuntimeState(BaseModel):
     ram_mb: int = 0
     auto_heal_attempts: int = 0
     needs_attention: bool = False
+    # What its folder takes; None from an agent up to 1.16.0, and while nobody counted it.
+    disk_bytes: Bytes = None
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -104,6 +115,9 @@ class HardwareSnapshot(BaseModel):
     disks: list[DiskHealth]
     usb_backup_connected: bool = False
     usb_backup_label: str | None = None
+    # None without a drive, and from an agent up to 1.16.0.
+    usb_backup_used_bytes: Bytes = None
+    usb_backup_free_bytes: Bytes = None
 
 
 class VerifyRecord(BaseModel):
@@ -258,6 +272,7 @@ class DevicesReport(BaseModel):
 AlertSeverity = Literal["info", "warning", "critical"]
 AlertCode = Literal[
     "disk_full",
+    "usb_disk_full",
     "ram_high",
     "temp_high",
     "service_down",
@@ -275,7 +290,7 @@ class Alert(BaseModel):
     code: AlertCode
     severity: AlertSeverity
     service: ServiceId | None = None
-    # Percent for the disk and the memory, degrees Celsius for the processor, days for a backup,
+    # Percent for the disks and the memory, degrees Celsius for the processor, days for a backup,
     # minutes for the readings.
     value: float | None = None
     pt: str

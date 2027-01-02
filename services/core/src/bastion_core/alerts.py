@@ -48,6 +48,15 @@ def _percent(used: float | None, total: float | None) -> float | None:
     return percent if 0 <= percent <= 100 else None  # anything else is not a reading
 
 
+def usb_percent(state: ApplianceState) -> float | None:
+    """How full the drive of the backups is, while it is connected."""
+    hardware = state.hardware
+    used, free = hardware.usb_backup_used_bytes, hardware.usb_backup_free_bytes
+    if not hardware.usb_backup_connected or used is None or free is None:
+        return None
+    return _percent(used, used + free)
+
+
 def ram_percent(state: ApplianceState) -> float | None:
     return _percent(_number(state.hardware.ram_used_mb), _number(state.hardware.ram_total_mb))
 
@@ -119,6 +128,15 @@ def _resources(state: ApplianceState) -> Iterator[Alert]:
             value=round(disk, 1),
             pt=f"O disco esta a {disk:.0f}% da capacidade.",
             en=f"The disk is {disk:.0f}% full.",
+        )
+    usb = usb_percent(state)
+    if usb is not None and usb > DISK_WARNING:
+        yield Alert(
+            code="usb_disk_full",
+            severity="critical" if usb > DISK_CRITICAL else "warning",
+            value=round(usb, 1),
+            pt=f"O disco USB das copias esta a {usb:.0f}% da capacidade.",
+            en=f"The USB drive of the backups is {usb:.0f}% full.",
         )
     ram = ram_percent(state)
     if ram is not None and ram > RAM_WARNING:

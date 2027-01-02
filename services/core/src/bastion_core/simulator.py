@@ -234,6 +234,14 @@ RESERVED_ACTIONS = WATCHDOG_ACTIONS | {"device.add"}
 
 # Published in this repository, so it opens the sandbox and nothing else.
 SANDBOX_PAIRING_CODE = "BSTN-4829-K7Q2"
+SANDBOX_APP_MIB = {
+    "nextcloud": 19_650,
+    "adguard": 212,
+    "vaultwarden": 9,
+    "uptime-kuma": 41,
+    "syncthing": 3_480,
+    "actual-budget": 14,
+}
 
 ED25519_PUB_RE = re.compile(r"ed25519:[0-9a-fA-F]{64}")
 CORE_STATE_ACTIONS = {"device.add", "device.revoke", "backup.change_target"}
@@ -472,6 +480,9 @@ class BastionSimulator:
         if self.mode == "live":
             for runtime in self.apps.values():
                 runtime.extra = self._config_extra(runtime.extra)
+        else:
+            for app_id, size in SANDBOX_APP_MIB.items():
+                self.apps[app_id].disk_bytes = size * 1024**2
         self.backup = self._no_backups()
         self._sandbox_backup_damaged = False
         self._sandbox_restored: set[str] = set()
@@ -807,7 +818,11 @@ class BastionSimulator:
             hardware = self._waiting_hardware()
             apps = {
                 app_id: runtime.model_copy(
-                    update={"ram_mb": 0, "extra": self._config_extra(runtime.extra)}
+                    update={
+                        "ram_mb": 0,
+                        "disk_bytes": None,
+                        "extra": self._config_extra(runtime.extra),
+                    }
                 )
                 for app_id, runtime in self.apps.items()
             }
@@ -1423,8 +1438,7 @@ class BastionSimulator:
 
         self.backup.target = req.backup_target
         if self.mode == "sandbox" and req.backup_target == BackupTarget.USB:
-            self.hardware.usb_backup_connected = True
-            self.hardware.usb_backup_label = "Bastion_Backup_USB (1 TB)"
+            self._sandbox_drive(connected=True)
         self.emergency_kit_printed = req.emergency_kit_printed
         if req.emergency_kit_printed:
             self._kits.save()
@@ -1880,6 +1894,12 @@ class BastionSimulator:
         self.store.upsert_action(proposal)
         self._record_result(proposal, outcome, actor=actor)
 
+    def _sandbox_drive(self, *, connected: bool) -> None:
+        self.hardware.usb_backup_connected = connected
+        self.hardware.usb_backup_label = "Bastion_Backup_USB (1 TB)" if connected else None
+        self.hardware.usb_backup_used_bytes = 186 * 10**9 if connected else None
+        self.hardware.usb_backup_free_bytes = 814 * 10**9 if connected else None
+
     def inject_fault(self, fault: str, target_app: str | None = None) -> ApplianceState:
         if fault == "crash_app":
             app_id = target_app or "nextcloud"
@@ -1888,10 +1908,7 @@ class BastionSimulator:
             self.apps[app_id].enabled = True
             self.apps[app_id].status = AppStatus.UNHEALTHY
         elif fault == "toggle_usb":
-            self.hardware.usb_backup_connected = not self.hardware.usb_backup_connected
-            self.hardware.usb_backup_label = (
-                "Bastion_Backup_USB (1 TB)" if self.hardware.usb_backup_connected else None
-            )
+            self._sandbox_drive(connected=not self.hardware.usb_backup_connected)
         elif fault == "damage_backup":
             self._sandbox_backup_damaged = not self._sandbox_backup_damaged
         elif fault == "fill_disk":

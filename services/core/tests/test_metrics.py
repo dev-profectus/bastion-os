@@ -225,4 +225,7 @@ def test_every_name_is_in_the_closed_list_and_was_not_renamed() -> None:
         "bastion_disk_used_percent",
         # Since 1.15.0
         "bastion_cpu_temp_celsius",
+        # Since the one after 1.16.0
+        "bastion_service_disk_bytes",
+        "bastion_backup_usb_used_percent",
     }

@@ -26,6 +26,7 @@ SEVERITIES = {"critical", "warning", "info"}
 LABELS: dict[str, tuple[str, set[str]]] = {
     "bastion_service_enabled": ("service", SERVICES),
     "bastion_service_up": ("service", SERVICES),
+    "bastion_service_disk_bytes": ("service", SERVICES),
     "bastion_alerts": ("severity", SEVERITIES),
     "bastion_disk_used_percent": ("disk", {str(position) for position in range(16)}),
 }
@@ -34,6 +35,8 @@ SERVICE = "|".join(sorted(SERVICES))
 # Every sentence that an alert may say, in the two languages.
 SENTENCES = re.compile(
     r"O disco esta a \d+% da capacidade\.|The disk is \d+% full\."
+    r"|O disco USB das copias esta a \d+% da capacidade\."
+    r"|The USB drive of the backups is \d+% full\."
     r"|A memoria esta a \d+% da capacidade\.|The memory is \d+% full\."
     r"|O processador esta a \d+ graus\.|The processor is at \d+ degrees Celsius\."
     rf"|O servico (?:{SERVICE}) esta ligado mas nao esta a funcionar\."
@@ -143,6 +146,7 @@ def test_no_value_of_the_agent_breaks_the_format(
     box = Box(tmp_path / "live.db")
     disk = {"slot": "a", "model": "a", "size_gb": 100, "used_gb": 50, "free_gb": 50}
     app = {"id": "nextcloud", "enabled": True, "status": "running", "version": "1.0.0"}
+    app["disk_bytes"] = 5 * 2**20
     good: dict[str, Any] = {
         "collected_at": "2026-01-02T03:04:05+00:00",
         "uptime_seconds": 60,
@@ -151,6 +155,9 @@ def test_no_value_of_the_agent_breaks_the_format(
             "ram_total_mb": 8000,
             "ram_used_mb": 100,
             "disks": [dict(disk) for _ in range(40)],
+            "usb_backup_connected": True,
+            "usb_backup_used_bytes": 90,
+            "usb_backup_free_bytes": 10,
         },
         "apps": {"nextcloud": app, f'nextcloud"}} {INJECTED}': app},
         "backup": {"last_snapshot_at": "2026-01-02T03:04:05+00:00", "snapshots_count": 3},
@@ -160,6 +167,8 @@ def test_no_value_of_the_agent_breaks_the_format(
         *((good["hardware"], name) for name in ("cpu_percent", "ram_total_mb", "ram_used_mb")),
         *((good["hardware"]["disks"][0], name) for name in ("size_gb", "used_gb", "free_gb")),
         *((app, name) for name in ("id", "enabled", "status", "version", "ram_mb")),
+        (app, "disk_bytes"),
+        *((good["hardware"], f"usb_backup_{name}_bytes") for name in ("used", "free")),
         *((good["backup"], name) for name in ("last_snapshot_at", "snapshots_count")),
     ]
     for part, name in places:

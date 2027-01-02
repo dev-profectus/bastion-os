@@ -96,6 +96,65 @@ def test_a_heat_that_is_not_a_whole_number_is_never_told(box: LiveBox, said: str
     assert "temp_high" not in [a["code"] for a in alerts["alerts"]]
 
 
+MIB = 2**20
+
+
+@pytest.mark.parametrize(
+    "said, kept",
+    [
+        ("0", 0),
+        (f"{5 * MIB}", 5 * MIB),
+        (f"{20 * 10**12}", 20 * 10**12),  # more than any other figure may have
+        (f"{2**53 - 1}", 2**53 - 1),
+        (f"{2**53}", None),  # JavaScript reads another number
+        ("-1", None),
+        ("1" + "0" * 400, None),
+        ("1.5", None),
+        ("1e6", None),
+        ("NaN", None),
+        ("Infinity", None),
+        ("true", None),
+        ("null", None),
+        ('"5242880"', None),
+        ('"/srv/bastion/apps/vaultwarden"', None),
+        ("[1]", None),
+        ('{"a": 1}', None),
+        ("absent", None),
+    ],
+)
+def test_what_an_app_and_the_drive_take(box: LiveBox, said: str, kept: int | None) -> None:
+    """One that is not a size is not known, and the other readings beside it stay."""
+    plain = _snapshot_of("1.15.0")
+    if said != "absent":
+        plain["apps"]["vaultwarden"]["disk_bytes"] = "HERE"
+        plain["hardware"] |= {"usb_backup_used_bytes": "HERE", "usb_backup_free_bytes": 0}
+    state, alerts, metrics, _ = _say(box, json.dumps(plain).replace('"HERE"', said))
+    app, hardware = state["apps"]["vaultwarden"], state["hardware"]
+    assert app["disk_bytes"] == hardware["usb_backup_used_bytes"] == kept
+    assert (app["status"], hardware["ram_total_mb"]) == ("running", 8000)
+    assert metrics.get('bastion_service_disk_bytes{service="vaultwarden"}') == kept
+    assert not [name for name in metrics if "disk_bytes" in name and "vaultwarden" not in name]
+    full = 100 if kept else None
+    assert metrics.get("bastion_backup_usb_used_percent") == full
+    raised = [a["value"] for a in alerts["alerts"] if a["code"] == "usb_disk_full"]
+    assert raised == ([100] if full else [])
+
+
+def test_sizes_go_away_with_the_snapshot_and_with_the_drive(box: LiveBox) -> None:
+    plain = _snapshot_of("1.15.0")
+    plain["apps"]["vaultwarden"]["disk_bytes"] = 9 * MIB
+    plain["hardware"] |= {"usb_backup_used_bytes": 99, "usb_backup_free_bytes": 1}
+    _, _, metrics, _ = _say(box, json.dumps(plain))
+    assert metrics["bastion_backup_usb_used_percent"] == 99
+    plain["hardware"]["usb_backup_connected"] = False
+    _, alerts, metrics, _ = _say(box, json.dumps(plain))
+    assert "usb_disk_full" not in str(alerts) and not [n for n in metrics if "_usb_" in n]
+    state, alerts, metrics, _ = _say(box, "")
+    assert state["telemetry"] == "waiting"
+    assert {app["disk_bytes"] for app in state["apps"].values()} == {None}
+    assert not [name for name in metrics if "disk" in name or "usb" in name]
+
+
 @pytest.mark.parametrize(
     "said, kept, damaged",
     [
