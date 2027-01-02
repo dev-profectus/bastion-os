@@ -4,6 +4,9 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **A guide to the architecture,** in Portuguese, in `docs/ARCHITECTURE_DEEP_DIVE.md`: what was decided, where it is in the code and what it costs.
+
 ### Changed
 - A new push to a branch cancels the CI run of the one before. Tag only a commit whose own run ended green.
 

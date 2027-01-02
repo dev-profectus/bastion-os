@@ -43,6 +43,8 @@ flowchart LR
     AGENT -.->|"snapshot.json (:ro)"| CORE
 ```
 
+How each part works, why, and what it costs: [`docs/ARCHITECTURE_DEEP_DIVE.md`](docs/ARCHITECTURE_DEEP_DIVE.md) (in Portuguese).
+
 ## Security & AI Guardrails
 
 - **Zero `docker.sock` in Web/AI Layer:** `bastion-core` runs as an unprivileged user (`ProtectSystem=strict`, `NoNewPrivileges=true`) and can only read `:ro` telemetry snapshots and enqueue HMAC-signed jobs.
