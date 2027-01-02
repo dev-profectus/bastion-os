@@ -233,9 +233,11 @@ class LocalAICopilot:
 
         if any(k in low for k in ("restaurar", "restore")):
             return (
-                "Restaurar uma copia substitui os ficheiros atuais. "
-                "Por seguranca, esta acao vermelha exige biometria e dupla confirmacao.",
-                "Restoring a backup overwrites current files. "
+                "Posso por a copia mais recente numa pasta a parte, sem tocar nos ficheiros "
+                "atuais. Para escolher outra, usa a lista das copias. "
+                "Esta acao vermelha exige biometria e dupla confirmacao.",
+                "I can put the newest backup in a separate folder, without touching the current "
+                "files. To choose another one, use the list of backups. "
                 "This red-tier action requires OS biometrics and double confirmation.",
                 {"action": "backup.restore", "params": {}},
             )

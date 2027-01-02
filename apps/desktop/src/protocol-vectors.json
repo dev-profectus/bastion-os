@@ -60,6 +60,11 @@
     "nonce": "0123456789abcdef0123456789abcdef",
     "message": "devices.read:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:0123456789abcdef0123456789abcdef"
   },
+  "snapshots": {
+    "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "nonce": "0123456789abcdef0123456789abcdef",
+    "message": "snapshots.read:ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8:0123456789abcdef0123456789abcdef"
+  },
   "audit_export": {
     "box_public_key": "ed25519:03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
     "fmt": "csv",

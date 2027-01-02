@@ -18,6 +18,7 @@ from bastion_core.ai_copilot import ChatRequest, ChatResponse, LocalAICopilot, O
 from bastion_core.alerts import report as alerts_report
 from bastion_core.app_logs import AppLogs
 from bastion_core.audit_export import integrity, json_entry, safe_details, to_csv
+from bastion_core.backup_list import StoredBackups
 from bastion_core.diagnostics import to_markdown
 from bastion_core.emergency_kit import generate_emergency_kit_pdf
 from bastion_core.hosts import HostFilter
@@ -159,6 +160,7 @@ def create_app(
     printing = [Depends(RequestLimiter())]
     searching = [Depends(RequestLimiter())]
     listing = [Depends(RequestLimiter())]
+    choosing = [Depends(RequestLimiter())]
     inviting = [Depends(RequestLimiter())]
     joining = [Depends(RequestLimiter(limit=5))]
 
@@ -232,6 +234,22 @@ def create_app(
         """The paired computers, for one of them."""
         try:
             return engine.devices(
+                nonce=request.headers.get(NONCE_HEADER, ""),
+                device_public_key=device_public_key,
+                signature=signature,
+            )
+        except SignatureError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.get("/api/backups/snapshots", response_model=StoredBackups, dependencies=choosing)
+    def get_backups(
+        request: Request,
+        device_public_key: str | None = Query(default=None, max_length=256),
+        signature: str | None = Query(default=None, max_length=256),
+    ) -> StoredBackups:
+        """The backups that can be restored, without names, paths or keys, for a paired computer."""
+        try:
+            return engine.stored_backups(
                 nonce=request.headers.get(NONCE_HEADER, ""),
                 device_public_key=device_public_key,
                 signature=signature,

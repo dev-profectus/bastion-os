@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from bastion_core.crypto import (
     approval_signing_message,
     audit_export_signing_message,
+    backups_signing_message,
     devices_signing_message,
     invite_signing_message,
     join_proof,
@@ -93,6 +94,10 @@ def logs_params(client, key, public: str, service: str, nonce: str) -> dict:
 
 def devices_params(client, key, public: str, nonce: str) -> dict:
     return signed(key, public, devices_signing_message(box_key(client), nonce))
+
+
+def snapshots_params(client, key, public: str, nonce: str) -> dict:
+    return signed(key, public, backups_signing_message(box_key(client), nonce))
 
 
 def invite(client, key, public: str, *, nonce: str | None = None):

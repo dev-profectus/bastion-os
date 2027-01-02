@@ -71,8 +71,8 @@ const ACTIONS: Record<string, { tier: ActionTier } & Record<Language, string>> =
   },
   "backup.restore": {
     tier: "red",
-    pt: "Restaurar cópia de segurança (sobrescreve dados)",
-    en: "Restore backup snapshot (overwrites data)",
+    pt: "Restaurar a cópia mais recente para uma pasta à parte",
+    en: "Restore the newest backup to a separate folder",
   },
   "device.add": {
     tier: "red",
@@ -100,10 +100,23 @@ const SCHEDULE = {
   off: { pt: "Desligar as cópias automáticas", en: "Turn automatic backups off" },
 };
 
+/** The short id of restic, and the only thing that a box takes as the name of a backup. */
+export const isBackupId = (said: unknown): said is string =>
+  typeof said === "string" && /^[0-9a-f]{8}$/.test(said);
+
 /** The catalogued action, or null for a name this app does not know and must not sign. */
 export function knownAction(action: string, params: Record<string, unknown>) {
   if (!Object.hasOwn(ACTIONS, action)) return null;
   const known = ACTIONS[action];
+  if (action === "backup.restore" && Object.keys(params).length > 0) {
+    // Anything else would be signed under the title of another thing.
+    if (Object.keys(params).length !== 1 || !isBackupId(params.snapshot)) return null;
+    return {
+      ...known,
+      pt: `Restaurar a cópia ${params.snapshot} para uma pasta à parte`,
+      en: `Restore backup ${params.snapshot} to a separate folder`,
+    };
+  }
   const keep = action === "backup.policy" && retentionOf(params);
   if (keep) {
     const { keep_daily: days, keep_weekly: weeks, keep_monthly: months } = keep;

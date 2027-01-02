@@ -24,10 +24,17 @@ from bastion_core import __version__, history
 from bastion_core.alerts import evaluate
 from bastion_core.app_logs import AppLogs, read_logs
 from bastion_core.audit import AuditLog
+from bastion_core.backup_list import (
+    StoredBackups,
+    is_backup_id,
+    read_backups,
+    sandbox_backups,
+)
 from bastion_core.catalog import load_catalog
 from bastion_core.crypto import (
     approval_signing_message,
     audit_export_signing_message,
+    backups_signing_message,
     devices_signing_message,
     invite_signing_message,
     join_proof,
@@ -69,6 +76,7 @@ from bastion_core.models import (
     PairedDevice,
     RecoveryClaimRequest,
     RecoveryClaimResponse,
+    RestoreRun,
     Retention,
     ServiceId,
     VerifyRecord,
@@ -156,8 +164,8 @@ ACTION_CATALOG: dict[str, tuple[ActionTier, str, str]] = {
     ),
     "backup.restore": (
         ActionTier.RED,
-        "Restaurar copia de seguranca (sobrescreve dados)",
-        "Restore backup snapshot (overwrites data)",
+        "Restaurar a copia mais recente para uma pasta a parte",
+        "Restore the newest backup to a separate folder",
     ),
     "device.add": (
         ActionTier.RED,
@@ -202,6 +210,12 @@ def catalogued(action: str, params: dict[str, Any]) -> tuple[ActionTier, str, st
             entry[0],
             f"Guardar {days} copias diarias, {weeks} semanais e {months} mensais",
             f"Keep {days} daily, {weeks} weekly and {months} monthly backups",
+        )
+    if action == "backup.restore" and params:
+        return (
+            entry[0],
+            f"Restaurar a copia {params['snapshot']} para uma pasta a parte",
+            f"Restore backup {params['snapshot']} to a separate folder",
         )
     return entry
 
@@ -254,12 +268,23 @@ SCHEDULE_OUTCOMES = {
     "ok": ("aplicado na caixa", "applied on the box"),
     "error": ("nao foi possivel mudar", "it could not be changed"),
 }
+RESTORE_OUTCOMES = {
+    "ok": ("esta na pasta dos restauros", "it is in the folder of the restores"),
+    "unavailable": ("as copias nao abriram ou ainda nao existem", "no backup could be opened"),
+    "full": ("nao havia espaco na caixa", "there was no room for it on the box"),
+    "missing": ("essa copia ja nao existe", "that backup is gone"),
+    "already": ("essa copia ja la estava", "that backup was already there"),
+    "busy": ("estava a decorrer uma copia ou verificacao", "a backup or a check was running"),
+    "timeout": ("excedeu o tempo limite", "it took too long"),
+    "error": ("nao foi possivel concluir", "it could not be completed"),
+}
 # The actions whose end is audited too, and not only their approval.
 JOB_OUTCOMES = {
     "backup.verify": VERIFY_OUTCOMES,
     "backup.run_now": BACKUP_OUTCOMES,
     "backup.schedule": SCHEDULE_OUTCOMES,
     "backup.policy": SCHEDULE_OUTCOMES,
+    "backup.restore": RESTORE_OUTCOMES,
 }
 # What bastion-backup.sh keeps when nobody said otherwise.
 USUAL_RETENTION = Retention(keep_daily=7, keep_weekly=4, keep_monthly=6)
@@ -339,6 +364,9 @@ class BastionSimulator:
         )
         self.logs_path = Path(
             os.environ.get("BASTION_LOGS_PATH", "/run/bastion-agent/logs.json")
+        )
+        self.backups_path = Path(
+            os.environ.get("BASTION_BACKUPS_PATH", "/run/bastion-agent/backups.json")
         )
         self.store = BastionStore(db_path=db_path, agent_secret=agent_secret)
         self.audit = AuditLog(store=self.store)
@@ -446,6 +474,7 @@ class BastionSimulator:
     def _no_backups(self) -> BackupState:
         if self.mode == "live":
             return BackupState()
+        self._sandbox_restored: set[str] = set()
         return BackupState(automatic=False, retention=USUAL_RETENTION)
 
     def _load_results(self) -> None:
@@ -525,9 +554,14 @@ class BastionSimulator:
         # A factory reset of the sandbox leaves nothing that an old result could speak for.
         if backups and (self.mode == "live" or self.backup.target != BackupTarget.NONE):
             job, (at, outcome) = next(reversed(backups.items()))
+        self.backup.restoring = "backup.restore" in unfinished
             self.backup.last_run = BackupRun(
                 finished_at=at, outcome=outcome, scheduled=job.startswith(SCHEDULED_PREFIX)
             )
+        restores = self._results["backup.restore"]
+        if restores and (self.mode == "live" or self.backup.snapshots_count):
+            at, outcome = next(reversed(restores.values()))
+            self.backup.last_restore = RestoreRun(finished_at=at, outcome=outcome)
         if checks and (self.mode == "live" or self.backup.snapshots_count):
             at, outcome = next(reversed(checks.values()))
             self.backup.last_verified_at = at
@@ -1520,6 +1554,11 @@ class BastionSimulator:
         """Approve a queued proposal; a live box needs the signature of a paired device.
 
         Only the setup wizard passes `from_wizard`, for the services just chosen. It is an
+        if action == "backup.restore":
+            # Without one it is the newest, which is all that an app up to 1.15.0 can ask for.
+            if params and (params.keys() != {"snapshot"} or not is_backup_id(params["snapshot"])):
+                raise GuardrailError("Say which backup to restore, by the 8 characters of its id")
+            return params
         argument because the `source` stored with the proposal can be edited in the database.
         """
         proposal, signed = self.store.load_signed_proposal(proposal_id)
@@ -1746,7 +1785,9 @@ class BastionSimulator:
         elif action == "backup.restore":
             if self.backup.snapshots_count == 0:
                 raise GuardrailError("No backup snapshot available to restore")
-            msg = f"Restored encrypted snapshot #{self.backup.snapshots_count}"
+            outcome = self._sandbox_restore(params.get("snapshot"))
+            self._finish_sandbox_job(proposal, outcome, actor=actor)
+            return
         elif action == "device.add":
             device = self._new_device(params["device_name"], params["public_key"])
             device.added_by = signer.device_id if signer else None
@@ -1813,6 +1854,18 @@ class BastionSimulator:
                 disk.used_gb = 448.0
         elif fault == "clear_alerts":
             for disk in self.hardware.disks:
+    def _sandbox_restore(self, chosen: str | None) -> str:
+        if self.backup.target == BackupTarget.USB and not self.hardware.usb_backup_connected:
+            return "unavailable"
+        if chosen is None:
+            return "ok"
+        if chosen not in {one.id for one in self._sandbox_backups().snapshots}:
+            return "missing"
+        if chosen in self._sandbox_restored:
+            return "already"
+        self._sandbox_restored.add(chosen)
+        return "ok"
+
                 disk.used_gb = 42.5
             for app in self.apps.values():
                 if app.status == AppStatus.UNHEALTHY:
