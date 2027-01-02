@@ -36,7 +36,7 @@ An eighth review, on 2027-01-02, covered what comes after 1.15.0: the list of th
 found B63 and B64, fixed before any release with that code: **no released version has them.**
 
 A ninth review, on the same day, went over the restore again and then over what comes after 1.16.0: the room that the apps and the USB drive take. It found B65 to B71.
-**Released versions have them:** B65 to B68 are in 1.16.0, and B69 to B71 in earlier ones too. None can be used from the network alone. B65, B69 and B70 take an app
+**Released versions have them:** B65 to B68 are in 1.16.0, and B69 to B71 in earlier ones too. All are fixed in 1.17.0. None can be used from the network alone. B65, B69 and B70 take an app
 that somebody else controls; the other three are failures, not attacks.
 
 | Id | Severity | Finding | Fix |

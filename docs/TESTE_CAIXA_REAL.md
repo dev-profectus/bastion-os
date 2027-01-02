@@ -1,8 +1,8 @@
-# Guião de teste numa caixa real (`v1.16.0`)
+# Guião de teste numa caixa real (`v1.17.0`)
 
-Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.16.0`.
+Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o playbook Ansible numa caixa completa, a sincronização entre dois aparelhos reais e a janela da app. Escrito para a `v1.17.0`.
 
-**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 16 no dia seguinte, 17 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **Os passos 12 a 15 e o 17 são os da `v1.12.0`, e o que é novo na `v1.13.0`, na `v1.14.0`, na `v1.15.0` e na `v1.16.0` está no 16.** Só precisam do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
+**Ordem:** 1 a 7 de seguida, 8 fica a correr de noite, 9 a 16 no dia seguinte, 17 no fim. Os passos 3 a 11 são os da `v1.11.0`, que continuam por fazer numa caixa real. **Os passos 12 a 15 e o 17 são os da `v1.12.0`, e o que é novo na `v1.13.0`, na `v1.14.0`, na `v1.15.0`, na `v1.16.0` e na `v1.17.0` está no 16.** Só precisam do 1 e do 2. Cada passo diz o que é **esperado**: tudo o que for diferente é uma falha, mesmo que a app pareça bem.
 
 ## 0. Antes de começar
 
@@ -12,7 +12,7 @@ Prova o que o CI não consegue: disco USB físico, exFAT, uma noite do timer, o 
 - **Se for uma VM, tira um snapshot** com ela desligada. No Windows, com o VirtualBox e o nome da tua VM:
 
 ```powershell
-& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.16
+& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" snapshot NOME-DA-VM take antes-1.17
 ```
 
 Entra na caixa por SSH e usa sempre a mesma janela, porque os passos usam estas funções:
@@ -50,7 +50,7 @@ systemctl is-active bastion-core bastion-agent
 systemctl is-enabled bastion-backup.timer 'media-bastion\x2dusb.mount'
 ```
 
-**Esperado:** `1.16.0` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
+**Esperado:** `1.17.0` ou mais recente; `active` duas vezes; `disabled` e `enabled`.
 
 **Se atualizaste uma caixa da `1.10.1`, da `1.11.0` ou da `1.12.0`**, abre a app antes de mudares alguma coisa:
 
@@ -582,9 +582,9 @@ ssh -L 8085:127.0.0.1:8085 UTILIZADOR@CAIXA
 - [ ] Depois de removeres e voltares a instalar na app, a palavra-passe é a mesma e o movimento continua lá.
 - [ ] Depois de uma cópia, `usb_restic ls latest --recursive | grep actual-budget/data/backup` mostra `account.sqlite`.
 
-### Espaço das apps e do disco USB (depois da `v1.16.0`)
+### Espaço das apps e do disco USB (`v1.17.0`)
 
-Só com uma caixa feita a partir do `main`. A `v1.16.0` não tem estes números. Com o disco USB ligado:
+Com o disco USB ligado:
 
 ```bash
 api metrics | grep -E '^bastion_(service_disk_bytes|backup_usb_used_percent)'
@@ -644,11 +644,11 @@ sudo rm -rf /srv/bastion/restores/latest  # e cada pasta com o ID de uma cópia
 rm -rf ~/bastion-teste ~/antes.json ~/antes.mb ~/caixa.ini ~/syncthing.txt ~/metricas.txt
 ```
 
-O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.16`.
+O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o usares a sério. Na VM, podes repor o snapshot `antes-1.17`.
 
 ## Resultados
 
-| Passo | O que prova | Bloqueia a `v1.16.0`? | Resultado |
+| Passo | O que prova | Bloqueia a `v1.17.0`? | Resultado |
 | :-: | :-- | :-: | :-- |
 | 1 | Instalar ou atualizar (Ubuntu: …) | Sim | |
 | 2 | Emparelhar e configurar | Sim | |
@@ -665,7 +665,7 @@ O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o u
 | 13 | Avisos: serviço, Docker, agente e disco | Sim | |
 | 14 | Alertas e métricas por TLS, CPU e atalho do core | Sim | |
 | 15 | Painel, teclado e Narrador | Sim, exceto o Narrador | |
-| 16 | Histórico, registos sem segredos, segundo computador, exportação, temperatura, cópias que ficam, restauro escolhido, orçamento e, só no `main`, o espaço das apps e do disco USB | Sim | |
+| 16 | Histórico, registos sem segredos, segundo computador, exportação, temperatura, cópias que ficam, restauro escolhido, orçamento e espaço das apps e do disco USB | Sim | |
 | 17 | Reposição de fábrica | Sim | |
 
 **Se algo falhar**, guarda a versão do Ubuntu, o passo, o texto que a app mostrou, o diagnóstico em Markdown e a saída de `registo`. Lê o `registo` antes de o partilhares, porque pode ter nomes de ficheiros. Nunca partilhes `/etc/bastion/` (chave das cópias, código e segredo da caixa).

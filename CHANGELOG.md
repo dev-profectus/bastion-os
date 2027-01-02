@@ -4,6 +4,8 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+## [1.17.0] - 2027-01-02
+
 Update the box before the desktop app, and run the provisioner again: it brings the new backup script. Apps and boxes of 1.16.0 work with the new ones. An older box does not say what its apps take, and the new app then shows nothing in that place.
 
 ### Added

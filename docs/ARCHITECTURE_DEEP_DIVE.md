@@ -1,4 +1,4 @@
-# BastionOS `v1.16.0`: a arquitetura por dentro
+# BastionOS `v1.17.0`: a arquitetura por dentro
 
 Para quem escreveu o projeto o saber explicar sem abrir o código. Cada secção diz o problema, a decisão, onde está no código e o que ela custa. Os limites estão aqui tal como são: numa entrevista, saber onde o desenho acaba vale mais do que dizer que é seguro.
 
@@ -297,7 +297,7 @@ O script **nunca faz `source`** do ficheiro: seria executar como `root` o que l�
 - **Diagnóstico** ([`diagnostics.py`](../services/core/src/bastion_core/diagnostics.py)): preenchido campo a campo, a partir de modelos com tipos. Um teste tem a lista de todos os campos e falha quando aparece um novo, para alguém pensar nele.
 - **O que não se sabe é omitido, nunca 0.** Um processador a 0 °C ou uma memória a 0% são mentiras que um gráfico mostra com ar sério.
 
-**Exemplo, o espaço de cada app (depois da `v1.16.0`).** Quem decide o que está numa pasta é a app, que pode ter sido tomada. Por isso:
+**Exemplo, o espaço de cada app (`v1.17.0`).** Quem decide o que está numa pasta é a app, que pode ter sido tomada. Por isso:
 
 - **Conta o `du`, não o agente.** Não segue atalhos, não sai do disco da pasta e conta uma só vez um ficheiro com dois nomes.
 - **Conta à parte e com fim.** Corre numa thread, de dez em dez minutos, com 60 segundos por app. O ciclo que executa os pedidos do dono nunca espera (B69). Se o tempo acabar não há número, nem sequer metade.
