@@ -329,9 +329,9 @@ jobs:
               return said.json()
           def wait(done, seconds=100):
               deadline = time.monotonic() + seconds
-              while not done() and time.monotonic() < deadline:
-                  time.sleep(2)
-              assert done()
+              while not (ended := done()) and time.monotonic() < deadline:
+                  time.sleep(5)  # the box answers 30 times a minute
+              assert ended
           wait(lambda: len(listed()["snapshots"]) == 2)  # the agent looks once a minute
           newest, first = listed()["snapshots"]
           print(listed(), file=sys.stderr)
