@@ -183,6 +183,14 @@ SCHEDULE_TITLES = {
 }
 
 
+def pause_minutes(params: dict[str, Any]) -> int:
+    """For how long bastion-agent will pause the shield, which reads them in the same way."""
+    try:
+        return max(1, min(int(params.get("minutes", 10)), 120))
+    except (TypeError, ValueError):
+        raise GuardrailError("Say for how many minutes to pause, from 1 to 120") from None
+
+
 def catalogued(action: str, params: dict[str, Any]) -> tuple[ActionTier, str, str]:
     """The tier and the titles of an action of the catalogue, for what it is asked to do."""
     entry = ACTION_CATALOG[action]
@@ -1404,6 +1412,8 @@ class BastionSimulator:
         params = self._backup_params(action, params or {})
         if action == "device.revoke":
             self._require_revocable(params)
+        if action == "shield.pause":
+            pause_minutes(params)
         return self._queue(
             action, params, source=source, reason_pt=reason_pt, reason_en=reason_en
         )
@@ -1683,7 +1693,7 @@ class BastionSimulator:
             app.status = AppStatus.RUNNING
             msg = f"{app.id} verified on latest certified version {app.version} (healthcheck OK)"
         elif action == "shield.pause":
-            minutes = max(1, min(int(params.get("minutes", 10)), 120))
+            minutes = pause_minutes(params)
             until = (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat()
             self.apps["adguard"].extra["paused_until"] = until
             msg = f"Home Shield paused for {minutes} min"

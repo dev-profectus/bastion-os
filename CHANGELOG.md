@@ -4,6 +4,9 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Pausing Home Shield for something that is not a number of minutes is refused when it is asked for. Before, the sandbox answered 500 to its approval, and on a real box the job failed.
+
 ## [1.15.0] - 2027-01-01
 
 Update the box before the desktop app, and run the provisioner again: it brings the backup script that goes by the new numbers. Until then the agent refuses them, and the app does not show them. Apps and boxes of 1.14.0 work with the new ones.

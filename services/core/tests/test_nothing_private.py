@@ -49,6 +49,8 @@ SENTENCES = re.compile(
     r"|The last check found problems in the backups\."
     r"|A ultima verificacao das copias de seguranca nao chegou ao fim\."
     r"|The last check of the backups was not completed\."
+    r"|A caixa nao consegue ler quantas copias antigas deve guardar: nao apaga nenhuma\."
+    r"|The box cannot read how many old backups to keep: it removes none\."
     r"|As copias de seguranca ainda nunca foram verificadas\.|The backups were never checked\."
 )
 
