@@ -153,7 +153,7 @@ async function showApp(services: string[], pending: ActionProposal[] = []) {
 }
 
 test("each card opens its own, and the focus goes back to its button", async () => {
-  const services = ["nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing"];
+  const services = ["nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing", "actual-budget"];
   const fetch = await showApp(services);
   const buttons = screen.getAllByRole("button", { name: /^Ver registos: / });
   expect(buttons).toHaveLength(services.length);

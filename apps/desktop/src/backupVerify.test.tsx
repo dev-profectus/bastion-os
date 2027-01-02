@@ -236,6 +236,12 @@ test.each([
     "Remover Sincronização",
     /Define já uma palavra-passe.*só uma cópia de segurança o recupera.*as pastas ficam guardadas/,
   ],
+  [
+    "actual-budget",
+    "Instalar Orçamento",
+    "Remover Orçamento",
+    /Define já a palavra-passe.*cifra ponta a ponta.*os dados ficam guardados/,
+  ],
 ])("%s is installed, restarted and removed through proposals", async (id, install, remove, hint) => {
   const only = (over: Partial<AppRuntimeState> = {}) => ({ [id]: vault({ id, ...over }) });
   const params = { app_id: id };

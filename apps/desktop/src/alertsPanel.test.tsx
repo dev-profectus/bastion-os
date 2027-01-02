@@ -130,7 +130,7 @@ test("the panel keeps the order of the box and shows none of its text", () => {
 
 test("the owner can do what the alert says, for any of the apps", () => {
   // The files and the shield have no other button for it.
-  const apps = ["nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing"];
+  const apps = ["nextcloud", "adguard", "vaultwarden", "uptime-kuma", "syncthing", "actual-budget"];
   const down = apps.map((service) => alert({ code: "service_down", severity: "critical", service }));
   render(<AlertsPanel onRestart={onRestart} t={copy.pt} alerts={down} />);
   screen.getAllByRole("button", { name: /^Reiniciar: ./ }).forEach((button) => fireEvent.click(button));

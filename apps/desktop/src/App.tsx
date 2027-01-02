@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Usb,
+  Wallet,
   XCircle,
 } from "lucide-react";
 import {
@@ -41,8 +42,8 @@ import { AuditCheck } from "./AuditCheck";
 import { fullestDisk } from "./disk";
 import { BackupCheck, checkFailed, LastCheck } from "./BackupCheck";
 import { BackupRetention } from "./BackupRetention";
-import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
 import { Restores } from "./Restores";
+import { BackupPlan, backupProblem, canBackUp, PLACES } from "./BackupPlan";
 import { AuditExport } from "./AuditExport";
 import { Devices } from "./Devices";
 import { DiagnosticsExport } from "./DiagnosticsExport";
@@ -624,6 +625,7 @@ export default function App() {
                   ["vaultwarden", t.vaultTitle, t.vaultDesc, t.vaultHint],
                   ["uptime-kuma", t.monitorTitle, t.monitorDesc, t.monitorHint],
                   ["syncthing", t.syncTitle, t.syncDesc, t.syncHint],
+                  ["actual-budget", t.budgetTitle, t.budgetDesc, t.budgetHint],
                 ] as const
               ).filter(([id]) => !state || id in state.apps).map(([id, title, desc, hint]) => {
                 const checked = selectedApps.includes(id);
@@ -912,13 +914,13 @@ export default function App() {
                           <p className="mt-1 text-xs text-slate-300">{t.keepHint}</p>
                         </>
                       )}
-                      {p.action === "device.add" && (
-                        <p className="mt-2 text-xs text-rose-200">
                       {p.action === "backup.restore" && known && (
                         <p className="mt-2 text-xs text-slate-300">
                           {t.restoreHint} <code>/srv/bastion/restores</code>.
                         </p>
                       )}
+                      {p.action === "device.add" && (
+                        <p className="mt-2 text-xs text-rose-200">
                           {t.addCheck}{" "}
                           <strong className="font-mono text-sm">
                             {fingerprintOf(String(p.params.public_key))}
@@ -1205,6 +1207,22 @@ export default function App() {
                 }}
                 onPropose={(action, params) => void propose(action, params)}
               />
+              <OptionalApp
+                id="actual-budget"
+                app={state.apps["actual-budget"]}
+                icon={Wallet}
+                logs={logsButton("actual-budget")}
+                text={{
+                  title: t.budgetTitle,
+                  desc: t.budgetDesc,
+                  hint: t.budgetHint,
+                  missing: t.budgetMissing,
+                  enable: t.budgetEnable,
+                  disable: t.budgetDisable,
+                  restart: t.appRestart,
+                }}
+                onPropose={(action, params) => void propose(action, params)}
+              />
             </div>
 
             {/* N100 Hardware & Backups */}
@@ -1300,6 +1318,16 @@ export default function App() {
                     onPropose={(action, params) => void propose(action, params)}
                   />
                 )}
+                {!waiting && (
+                  <Restores
+                    t={t}
+                    backup={state.backup}
+                    pending={state.pending_actions}
+                    names={names}
+                    when={when}
+                    onPropose={(action, params) => void propose(action, params)}
+                  />
+                )}
                 {!waiting && <BackupCheck t={t} backup={state.backup} when={when} />}
               </div>
             </div>
@@ -1318,16 +1346,6 @@ export default function App() {
                   onClick={() =>
                     void api.runTick().then((healed) => {
                       notify(
-                {!waiting && (
-                  <Restores
-                    t={t}
-                    backup={state.backup}
-                    pending={state.pending_actions}
-                    names={names}
-                    when={when}
-                    onPropose={(action, params) => void propose(action, params)}
-                  />
-                )}
                         healed.length
                           ? lang === "pt"
                             ? "Auto-recuperacao Verde concluida!"

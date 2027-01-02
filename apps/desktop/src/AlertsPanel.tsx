@@ -22,6 +22,7 @@ export const appNames = (t: Copy): Record<string, string> => ({
   vaultwarden: t.vaultTitle,
   "uptime-kuma": t.monitorTitle,
   syncthing: t.syncTitle,
+  "actual-budget": t.budgetTitle,
 });
 
 /** The sentence of this app for an alert: the ones that come with it are not shown. */
