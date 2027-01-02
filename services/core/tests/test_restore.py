@@ -213,7 +213,6 @@ def live(tmp_path: Path) -> LiveBox:
     "status, message, outcome",
     [
         ("executed", "ok: the backup is in the folder of the restores", "ok"),
-        ("executed", "Encrypted Restic snapshot restored and verified", "ok"),  # up to 1.15.0
         ("failed", "missing: there is no such backup any more", "missing"),
         ("failed", "already: that backup is there", "already"),
         ("failed", "busy: a backup or a check is running", "busy"),
@@ -237,6 +236,17 @@ def test_how_it_ended_is_audited_and_shown(
     assert ended["details"]["params"] == {"snapshot": ID}
     assert "private" not in json.dumps(ended)
     assert live.client.get("/api/audit/verify").json()["valid"] is True
+
+
+def test_an_older_agent_restored_the_newest_and_not_the_chosen_one(live: LiveBox) -> None:
+    def ended(params: dict) -> str:
+        live.ask("backup.restore", params, **RED)
+        [job] = [j for j in live.jobs() if j["status"] == "approved"]
+        live.agent_answers(job, "executed", "Encrypted Restic snapshot restored and verified")
+        return live.backup()["last_restore"]["outcome"]
+
+    assert ended({}) == "ok"
+    assert ended({"snapshot": ID}) == "error"
 
 
 def test_the_sandbox_restores_each_one_once() -> None:

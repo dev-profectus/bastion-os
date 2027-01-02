@@ -547,6 +547,13 @@ class BastionSimulator:
                 outcome = str(proposal.result_message).partition(":")[0]
                 if outcome not in JOB_OUTCOMES[proposal.action] or outcome == "ok":
                     outcome = "error"
+            elif (
+                proposal.action == "backup.restore"
+                and proposal.params
+                and not str(proposal.result_message).startswith("ok:")
+            ):
+                # An agent up to 1.15.0 does not read which one was asked for: it did the newest.
+                outcome = "error"
             try:
                 self._record_result(proposal, outcome, actor="bastion-agent")
             except sqlite3.Error as exc:
