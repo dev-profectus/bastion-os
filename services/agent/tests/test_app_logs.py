@@ -158,6 +158,7 @@ def test_the_daemon_writes_them_apart_from_the_snapshot(
     monkeypatch.setattr(daemon.time, "monotonic", lambda: float(next(clock)))
     monkeypatch.setattr(daemon, "write_snapshot_atomic", snapshot)
     monkeypatch.setattr(daemon, "write_logs", logs)
+    monkeypatch.setattr(daemon, "write_backups", lambda *_args: None)
     with pytest.raises(Stop):
         daemon.main()
     # 66 rounds of 4 seconds each on this clock.

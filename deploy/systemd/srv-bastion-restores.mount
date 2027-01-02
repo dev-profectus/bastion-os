@@ -1,0 +1,14 @@
+# The name is the one that systemd needs for that folder.
+[Unit]
+Description=Folder where BastionOS puts the backups that are restored
+
+[Mount]
+What=/srv/bastion/restores
+Where=/srv/bastion/restores
+Type=none
+# What an app left in its data is not to lead root to other folders of the box, nor to run there.
+Options=bind,nosuid,nodev,noexec,nosymfollow
+DirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from bastion_agent.app_logs import write_logs
+from bastion_agent.backup_list import write_backups
 from bastion_agent.collector import last_seen, write_snapshot_atomic
 from bastion_agent.executor import BastionAgentExecutor
 
@@ -20,6 +21,7 @@ def main() -> int:
     snapshot_path = Path(os.environ.get("BASTION_SNAPSHOT_PATH", "/var/lib/bastion/snapshot.json"))
     # In memory, and gone when the box restarts.
     logs_path = Path(os.environ.get("BASTION_LOGS_PATH", "/run/bastion-agent/logs.json"))
+    backups_path = Path(os.environ.get("BASTION_BACKUPS_PATH", "/run/bastion-agent/backups.json"))
     apps_root = Path(os.environ.get("BASTION_APPS_ROOT", "/srv/bastion/apps"))
     secret = os.environ.get("BASTION_AGENT_SECRET", "").strip()
     if not secret:
@@ -54,13 +56,17 @@ def main() -> int:
                 last_snap = now
         except Exception as exc:
             print(f"bastion-agent loop error: {exc}", file=sys.stderr, flush=True)
-        try:
-            now = time.monotonic()
-            if finished or not last_logs or now - last_logs >= 60.0:
-                last_logs = now
+        now = time.monotonic()
+        if finished or not last_logs or now - last_logs >= 60.0:
+            last_logs = now
+            try:
                 write_logs(logs_path, snap["apps"])
-        except Exception as exc:
-            print(f"bastion-agent logs error: {exc}", file=sys.stderr, flush=True)
+            except Exception as exc:
+                print(f"bastion-agent logs error: {exc}", file=sys.stderr, flush=True)
+            try:
+                write_backups(backups_path, snapshot_path.parent)
+            except Exception as exc:
+                print(f"bastion-agent backup list error: {exc}", file=sys.stderr, flush=True)
         time.sleep(2.0)
 
 

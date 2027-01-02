@@ -7,7 +7,6 @@ import os
 import platform
 import re
 import shutil
-import stat
 import subprocess
 import tempfile
 from datetime import UTC, datetime
@@ -18,6 +17,7 @@ from urllib.parse import urlparse
 from bastion_agent import __version__
 from bastion_agent.backup_policy import policy_path, read_policy, script_reads_it
 from bastion_agent.executor import BACKUP_SCRIPT, find_compose_guard
+from bastion_agent.state_files import read_state
 from bastion_agent.templates import CERTIFIED_TEMPLATES
 
 # What bastion-backup.sh writes, and the core reads.
@@ -28,7 +28,6 @@ BACKUP_REPORT = (
     "encrypted_aes256",
     "snapshots_count",
 )
-MAX_STATE_BYTES = 4 * 1024 * 1024
 # Which sensors are the processor. Others, such as "acpitz" or that of the Wi-Fi, tell the heat of
 # something else, and some of them always say the same.
 CPU_ZONE = re.compile(
@@ -225,26 +224,9 @@ def collect_adguard_metrics() -> dict[str, Any]:
     }
 
 
-def _read_state(path: Path) -> dict[str, Any] | None:
-    """A JSON object from the folder where the core can write, or None.
-
-    The agent is root, and what it reads goes to a snapshot that anyone on the box can read. So it
-    does not follow a link that was put there: it would hand over a file that only root may open.
-    """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        with os.fdopen(os.open(path, flags), "rb") as file:
-            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                return None
-            data = json.loads(file.read(MAX_STATE_BYTES))
-    except (OSError, ValueError, RecursionError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def collect_backup_status(state_dir: Path) -> dict[str, Any] | None:
     """What the backup script says of the last backup, and nothing else that is in that file."""
-    said = _read_state(state_dir / "backup-status.json") or {}
+    said = read_state(state_dir / "backup-status.json") or {}
     return {name: said[name] for name in BACKUP_REPORT if name in said} or None
 
 

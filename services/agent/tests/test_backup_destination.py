@@ -23,17 +23,30 @@ PULL_OUT = 'if [ -e "$DRIVE" ]; then mv "$USB" "$USB.gone"; mkdir "$USB"; rm "$D
 # Each command of restic can be told how to end. Like the real one, it makes the folders it misses.
 RESTIC = f"""#!/bin/sh
 echo "$RESTIC_REPOSITORY $*" >> "$LOG"
-case "$*" in *--json*) echo '[1, 2]';; esac
 case "$1" in
   init) [ -n "$INIT_EXIT" ] || echo > "$RESTIC_REPOSITORY/config"; exit "${{INIT_EXIT:-0}}";;
-  snapshots) exit "${{SNAPSHOTS_EXIT:-0}}";;
+  cat) exit "${{CAT_EXIT:-0}}";;
+  check) exit "${{CHECK_EXIT:-0}}";;
+  snapshots) case "$*" in *--json*) echo "$SNAPSHOTS";; esac; exit "${{SNAPSHOTS_EXIT:-0}}";;
+  stats) printf '{{"total_size":%s,"total_file_count":1}}\\n' "${{SIZE:-10}}";;
   backup) [ "$PULLED_OUT" != backup ] || {{ {PULL_OUT}; }}
     mkdir -p "$RESTIC_REPOSITORY/data" && echo > "$RESTIC_REPOSITORY/data/pack"
     [ -z "$BACKUP_SLEEP" ] || exec sleep "$BACKUP_SLEEP"
+    echo "{{\\"message_type\\":\\"summary\\",\\"snapshot_id\\":\\"$MADE\\"}}"
     exit "${{BACKUP_EXIT:-0}}";;
+  restore) [ "$PULLED_OUT" != restore ] || {{ {PULL_OUT}; }}
+    echo restored > "$4/file" && ln -s /etc "$4/link"
+    [ -z "$RESTORE_SLEEP" ] || exec sleep "$RESTORE_SLEEP"
+    exit "${{RESTORE_EXIT:-0}}";;
   forget) exit "${{FORGET_EXIT:-0}}";;
 esac
 """
+# As restic lists them: the oldest first, and the one that was just made at the end.
+MADE = "9f86d081"
+SNAPSHOTS = [
+    {"short_id": "0a1b2c3d", "time": "2026-01-02T03:04:05.123456789+01:00", "hostname": "private"},
+    {"short_id": MADE, "time": "2026-01-03T03:04:05Z", "paths": ["/srv/private"], "tags": None},
+]
 DOCKER = """#!/bin/sh
 echo "docker $*" >> "$LOG"
 if [ "$1" = ps ]; then printf '%s\\n' $CONTAINERS; exit "${PS_EXIT:-0}"; fi
@@ -66,6 +79,7 @@ class Appliance:
     def run(self, *place: str, **extra: str) -> int:
         self.log.write_text("", encoding="utf-8")
         env = {"LOG": str(self.log), "DRIVE": str(self.drive), "USB": str(self.usb)}
+        env |= {"SNAPSHOTS": json.dumps(SNAPSHOTS), "MADE": MADE + "0" * 56}
         env |= {"CONTAINERS": "", **extra}
         if place:
             return _run(self.root, self.script, "", 0, *place, **env)
@@ -239,32 +253,6 @@ def test_a_stopped_nextcloud_is_copied_with_its_own_database(box: Appliance) -> 
     assert "test-only" not in dump  # any user of the box can read the arguments of a command
     assert box.run("local") == 0
     assert files not in box.calls("backup")[0]
-
-
-def test_a_restore_reads_the_place_of_the_last_backup(tmp_path: Path) -> None:
-    box = Appliance(tmp_path, "bastion-restore.sh")
-    repository = box.usb / "bastion-restic"
-    box.status.parent.mkdir()
-
-    box.status.write_text('{"target": "usb"}', encoding="utf-8")
-    assert box.run() == 1
-    assert box.log.read_text(encoding="utf-8") == ""
-
-    repository.mkdir(parents=True)
-    assert box.run() == 1  # a folder of the box, not the drive
-    assert box.log.read_text(encoding="utf-8") == ""
-
-    box.plug_in()
-    assert box.run() == 0
-    assert box.calls("restore")[0].startswith(f"{repository} ")
-
-    box.status.write_text('{"target": "local"}', encoding="utf-8")
-    assert box.run() == 0  # what is on the drive is older
-    assert box.calls("restore")[0].startswith(f"{tmp_path}/state/backups/restic-repo ")
-
-    box.status.unlink()  # a new box, with the drive of the old one
-    assert box.run() == 0
-    assert box.calls("restore")[0].startswith(f"{repository} ")
 
 
 @needs_restic

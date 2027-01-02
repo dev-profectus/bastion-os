@@ -26,8 +26,13 @@ printf 'CREATE TABLE %s;' "$DUMP_CONTENT"
 exit "${DUMP_EXIT:-0}"
 """
 RESTIC = """#!/bin/sh
-case "$*" in *--json*) echo '[1]';; "restore latest"*) echo secret > "$4/config.php";; esac
+case "$1" in
+  snapshots) echo '[{"short_id": "0a1b2c3d", "time": "2026-01-02T03:04:05Z"}]';;
+  stats) echo '{"total_size": 10}';;
+  restore) echo secret > "$4/config.php";;
+esac
 """
+FINDMNT = "#!/bin/sh\necho rw,nosuid,nodev,noexec,nosymfollow\n"
 
 
 def _box(root: Path, name: str = "bastion-backup.sh") -> Path:
@@ -43,7 +48,7 @@ def _box(root: Path, name: str = "bastion-backup.sh") -> Path:
     secret.mkdir(parents=True)
     (secret / "nc_db_pass").write_text("test-only", encoding="utf-8")
     (root / "bin").mkdir()
-    for name, body in (("docker", DOCKER), ("restic", RESTIC)):
+    for name, body in (("docker", DOCKER), ("restic", RESTIC), ("findmnt", FINDMNT)):
         (root / "bin" / name).write_text(body, encoding="utf-8")
         (root / "bin" / name).chmod(0o755)
     return script

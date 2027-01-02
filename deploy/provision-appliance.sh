@@ -94,6 +94,8 @@ cp "$REPO_DIR/deploy/systemd/bastion-backup.timer" /etc/systemd/system/bastion-b
 USB_UNIT="$(systemd-escape --path --suffix=mount /media/bastion-usb)"
 install -D -m 0644 "$REPO_DIR/deploy/systemd/bastion-usb.mount" "/usr/local/lib/systemd/system/$USB_UNIT"
 
+cp "$REPO_DIR/deploy/systemd/srv-bastion-restores.mount" /etc/systemd/system/srv-bastion-restores.mount
+
 mkdir -p /etc/systemd/resolved.conf.d
 printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/99-bastion.conf
 systemctl restart systemd-resolved || true
@@ -101,6 +103,8 @@ ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
 
 systemctl daemon-reload
 systemctl enable --now avahi-daemon docker
+# Nothing else of the box needs it: without it, only the restore of a chosen backup is refused.
+systemctl enable --now srv-bastion-restores.mount || echo "WARNING: /srv/bastion/restores is not protected" >&2
 systemctl enable bastion-agent bastion-core
 # Not just started: one that is already running would go on with the code from before the update.
 systemctl restart bastion-agent bastion-core

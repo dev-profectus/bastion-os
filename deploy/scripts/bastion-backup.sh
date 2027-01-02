@@ -235,10 +235,14 @@ EXCLUDES+=(
 TAGS=()
 if [[ -n "$BROKEN" ]]; then TAGS=(--tag incomplete); fi
 CODE=0
-repo backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" "${TAGS[@]}" --quiet || CODE=$?
+MADE="$(repo backup "$APPS_DIR" "$BACKUPS_DIR/dumps" "${EXCLUDES[@]}" "${TAGS[@]}" --quiet --json)" || CODE=$?
+NEW_ID="$(sed -n 's/.*"snapshot_id": *"\([0-9a-f]\{8\}\).*/\1/p' <<<"$MADE" | tail -n 1)"
 case "$CODE" in
   0) ;;
-  3) fail 7 "Some files could not be read, so the backup is not complete" ;;
+  3)
+    list_backups partial >/dev/null || true
+    fail 7 "Some files could not be read, so the backup is not complete"
+    ;;
   *)
     if FREE_KB="$(free_kb)" && ((FREE_KB < 102400)); then
       fail 4 "The disk filled up"
@@ -249,7 +253,10 @@ esac
 
 echo "$DATA_KB" > copied.tmp
 mv copied.tmp "copied-$TARGET"
-[[ -z "$BROKEN" ]] || fail 6 "Everything else was copied, but not whole:$BROKEN"
+if [[ -n "$BROKEN" ]]; then
+  list_backups partial >/dev/null || true
+  fail 6 "Everything else was copied, but not whole:$BROKEN"
+fi
 
 # The data is safe by now, so the date below is true even if the old backups stay. By tags, so that
 # an incomplete one never takes the place of the good one of its day.
@@ -259,11 +266,55 @@ if read_policy; then
     --keep-monthly "${KEEP[2]}" --prune --quiet || CLEANED=0
 else
   # What is removed does not come back, so nothing is until the owner says again how many stay.
+# Writes down which backups there are, for bastion-agent to tell the app, and prints how many. Of each
+# one: its short id, its date, whether it is whole and, when this script made it, the apps it has. The
+# names, paths and users that restic keeps with it stay out.
+list_backups() {
+  repo snapshots --json | python3 -c '
+import datetime, json, os, re, sys
+
+new, whole, target, *apps = sys.argv[1:]
+found = json.load(sys.stdin)
+try:
+    with open("snapshots.json", encoding="utf-8") as file:
+        known = {one["id"]: one for one in json.load(file)["snapshots"]}
+except (OSError, ValueError, KeyError, TypeError):
+    known = {}
+if new:
+    known[new] = {"apps": apps, "incomplete": whole != "whole"}
+listed = []
+for one in found:
+    try:
+        name = re.fullmatch("[0-9a-f]{8}", one["short_id"])[0]
+        taken = datetime.datetime.fromisoformat(re.sub("[.][0-9]+", "", one["time"]))
+        taken = taken.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        tags = one.get("tags") or []
+    except (KeyError, TypeError, ValueError, OverflowError):
+        continue
+    told = known.get(name, {})
+    listed.append({
+        "id": name,
+        "taken_at": taken,
+        "incomplete": "incomplete" in tags or told.get("incomplete") is True,
+        "apps": told.get("apps"),
+    })
+listed.sort(key=lambda one: one["taken_at"], reverse=True)
+with open("snapshots.tmp", "w", encoding="utf-8") as file:
+    json.dump({"target": target, "snapshots": listed[:100]}, file)
+os.replace("snapshots.tmp", "snapshots.json")
+print(len(found))
+' "$NEW_ID" "$1" "$TARGET" "${APPS[@]}"
+}
+
   echo "$POLICY_FILE is not valid: no old backup was removed" >&2
   CLEANED=0
+APPS=()
+for folder in "$APPS_DIR"/*/; do
+  if [[ -d "$folder" ]]; then APPS+=("$(basename "$folder")"); fi
+done
 fi
 
-SNAP_COUNT="$(repo snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+SNAP_COUNT="$(list_backups whole)"
 if [[ "$TARGET" == "usb" ]]; then
   same_drive || fail 3 "The USB drive was disconnected"
 fi

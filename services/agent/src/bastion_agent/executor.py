@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bastion_agent.backup_list import is_backup_id
 from bastion_agent.backup_policy import is_policy, policy_path, script_reads_it, write_policy
 from bastion_agent.templates import CERTIFIED_TEMPLATES, render_certified_compose
 
@@ -101,6 +102,16 @@ BACKUP_FAILURES = {
 }
 BACKUP_UNFINISHED = "error: the backup could not be completed"
 BACKUP_TIMER = "bastion-backup.timer"
+RESTORE_SCRIPT = "/usr/local/sbin/bastion-restore.sh"
+RESTORE_FAILURES = {
+    3: "unavailable: the backups could not be opened, or there is none yet",
+    4: "full: there is no room for the restore",
+    5: "missing: there is no such backup any more",
+    6: "already: that backup is already in the folder of the restores",
+    7: "busy: a backup or a check is running",
+    8: "timeout: the restore took too long and was stopped",
+}
+RESTORE_UNFINISHED = "error: the restore could not be completed"
 
 
 def command_timeout(cmd: list[str]) -> int:
@@ -112,6 +123,13 @@ def command_timeout(cmd: list[str]) -> int:
     if cmd[:3] in (["docker", "compose", "pull"], ["docker", "compose", "up"]):
         return PULL_TIMEOUT
     return COMMAND_TIMEOUT
+
+
+def script_takes_an_id(script: Path) -> bool:
+    try:
+        return "BASTION_RESTORE_LIMIT" in script.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
 
 
 def default_runner(cmd: list[str], cwd: Path | None = None) -> CommandResult:
@@ -399,10 +417,7 @@ class BastionAgentExecutor:
             return "ok: no problem found in the structure and in 5% of the data"
 
         if action == "backup.restore":
-            res = self._runner(["/usr/local/sbin/bastion-restore.sh"], None)
-            if res.returncode != 0:
-                raise RuntimeError(res.stderr or "Restic restore failed")
-            return "Encrypted Restic snapshot restored and verified"
+            return self._restore(params)
 
         if action == "system.factory_reset":
             # They were allowed by the owner who leaves, not by the next one.
@@ -413,6 +428,28 @@ class BastionAgentExecutor:
             return "Factory reset acknowledged, with automatic backups and folder sync off"
 
         return f"Action {action} acknowledged by bastion-agent"
+
+    def _restore(self, params: dict[str, Any]) -> str:
+        """One backup to a folder of its own. Apps up to 1.15.0 do not say which: the newest."""
+        command = [RESTORE_SCRIPT]
+        if params:
+            if params.keys() != {"snapshot"} or not is_backup_id(params["snapshot"]):
+                raise RuntimeError("error: that does not name a backup")
+            # An older one ignores the id, and would put the newest one in the place of the last.
+            if not script_takes_an_id(Path(RESTORE_SCRIPT)):
+                raise RuntimeError("error: run the provisioner, the restore script is an older one")
+            command.append(params["snapshot"])
+        try:
+            res = self._runner(command, None)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(RESTORE_FAILURES[8]) from None
+        except OSError:
+            raise RuntimeError(RESTORE_UNFINISHED) from None
+        if res.returncode != 0:
+            # For root, in the journal: it can name files, so the queue does not get it.
+            logger.warning("%s: %s", RESTORE_SCRIPT, res.stderr.strip()[-2000:])
+            raise RuntimeError(RESTORE_FAILURES.get(res.returncode, RESTORE_UNFINISHED))
+        return "ok: the backup is in the folder of the restores, apart from the apps"
 
     def _turn_automatic_backups(self, *, on: bool) -> None:
         res = self._runner(

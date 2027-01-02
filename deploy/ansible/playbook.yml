@@ -64,6 +64,7 @@
         # Off until the owner turns it on in the app, with a signature.
         - bastion-backup.service
         - bastion-backup.timer
+        - srv-bastion-restores.mount
       notify: Restart the agent and the core
 
     # In this folder, an entry for the same place in /etc/fstab wins over it.
@@ -97,6 +98,14 @@
         argv: [systemctl, enable, 'media-bastion\x2dusb.mount']
       when: usb_unit is changed
       failed_when: false  # /etc/fstab already says what goes there
+
+    # Nothing else of the box needs it: without it, only the restore of a chosen backup is refused.
+    - name: Close the folder of the restored backups to links, programs and devices
+      ansible.builtin.systemd:
+        name: srv-bastion-restores.mount
+        enabled: true
+        state: started
+      failed_when: false
 
     - name: Turn the weekly check of the backups on or off
       ansible.builtin.systemd:
