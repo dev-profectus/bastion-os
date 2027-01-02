@@ -66,8 +66,9 @@ def _env(root: Path, content: str, code: int) -> dict[str, str]:
 
 
 def _run(root: Path, script: Path, content: str, code: int, *place: str, **extra: str) -> int:
+    place = place or (("local",) if script.name == "bastion-backup.sh" else ())
     return subprocess.run(  # nosec B603
-        ["bash", str(script), *(place or ("local",))],
+        ["bash", str(script), *place],
         env={**_env(root, content, code), **extra},
         capture_output=True,
         timeout=60,
