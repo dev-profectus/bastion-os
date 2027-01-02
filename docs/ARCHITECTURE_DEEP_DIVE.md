@@ -292,10 +292,19 @@ O script **nunca faz `source`** do ficheiro: seria executar como `root` o que l�
 
 **Decisão: construir em vez de filtrar.**
 
-- **Métricas** ([`metrics.py`](../services/core/src/bastion_core/metrics.py)): um dicionário `METRICS` com 21 nomes. As etiquetas também são fechadas: serviço, gravidade e posição do disco, no máximo 16. Assim nenhum valor do agente cria séries novas no Prometheus.
+- **Métricas** ([`metrics.py`](../services/core/src/bastion_core/metrics.py)): um dicionário `METRICS` com 23 nomes. As etiquetas também são fechadas: serviço, gravidade e posição do disco, no máximo 16. Assim nenhum valor do agente cria séries novas no Prometheus.
 - **Alertas** ([`alerts.py`](../services/core/src/bastion_core/alerts.py)): uma função pura do estado e da hora, com frases fixas.
 - **Diagnóstico** ([`diagnostics.py`](../services/core/src/bastion_core/diagnostics.py)): preenchido campo a campo, a partir de modelos com tipos. Um teste tem a lista de todos os campos e falha quando aparece um novo, para alguém pensar nele.
 - **O que não se sabe é omitido, nunca 0.** Um processador a 0 °C ou uma memória a 0% são mentiras que um gráfico mostra com ar sério.
+
+**Exemplo, o espaço de cada app (depois da `v1.16.0`).** Quem decide o que está numa pasta é a app, que pode ter sido tomada. Por isso:
+
+- **Conta o `du`, não o agente.** Não segue atalhos, não sai do disco da pasta e conta uma só vez um ficheiro com dois nomes.
+- **Conta à parte e com fim.** Corre numa thread, de dez em dez minutos, com 60 segundos por app. O ciclo que executa os pedidos do dono nunca espera (B69). Se o tempo acabar não há número, nem sequer metade.
+- **Arredonda a 1 MiB.** O número exato do cofre diria a toda a rede quando alguém guarda uma senha.
+- **O disco USB mede-se por um descritor** que tem de estar noutro sistema de ficheiros. Se alguém o tirar nesse instante, não passa o disco da caixa pelo dele.
+
+**O que custa:** o número pode ter dez minutos, e uma pasta montada noutro disco fica de fora.
 
 **Exemplo, a temperatura (`v1.15.0`).** O agente só lê zonas térmicas que o Linux identifica como sendo do processador, e só aceita valores entre 0 e 125 °C. O core volta a validar em `cpu_temp()`, usada pelos alertas, pelas métricas e pelo diagnóstico. A app valida outra vez, e mostra «—» quando não sabe. Acima de 80 °C há aviso, acima de 90 °C é grave.
 

@@ -4,6 +4,23 @@ All notable changes to BastionOS will be documented in this file.
 
 ## [Unreleased]
 
+Update the box before the desktop app, and run the provisioner again: it brings the new backup script. Apps and boxes of 1.16.0 work with the new ones. An older box does not say what its apps take, and the new app then shows nothing in that place.
+
+### Added
+- **What each app takes on the disk of the box,** on its card, in `GET /api/state` (`disk_bytes`) and as `bastion_service_disk_bytes{service}` in `GET /api/metrics`. It is counted every ten minutes and after each action, in steps of 1 MiB. An app that takes more than a minute to count has no figure, never half of one. Folders that are on another disk of their own do not count.
+- **The room on the USB drive of the backups,** as a bar in the backups card and as `bastion_backup_usb_used_percent`, while the drive is connected.
+- **The alert `usb_disk_full`:** a warning above 85% of that drive, critical above 95%.
+
+### Security
+- B65 to B71 of the ninth review, in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md). Released versions have them. **B65 is about commands that you run by hand:** use those that are now in the README to put a restored file back.
+
+### Fixed
+- The files of Nextcloud were counted every 15 seconds by the same loop that runs what the owner asks for, which waited for it. They are counted on the side now, with a limit of time.
+- The list of the backups kept no note of which apps were in a backup, or that it was incomplete, after one to the other place.
+- A backup in which some files could not be read has the tag `incomplete` in restic too, so it cannot stay in place of the good one of its day.
+- What a restore left half way when the box lost its power is removed when the box starts, and not only by the next restore.
+- The list in the app is asked for again when a restore ends, also one from another computer.
+
 ## [1.16.0] - 2027-01-02
 
 Update the box before the desktop app, and run the provisioner again: it brings the new scripts and closes the folder of the restores. Apps and boxes of 1.15.0 work with the new ones. A new app does not show the backups of an older box. The list begins with the first backup after the update.

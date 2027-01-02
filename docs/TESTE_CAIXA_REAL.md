@@ -582,6 +582,41 @@ ssh -L 8085:127.0.0.1:8085 UTILIZADOR@CAIXA
 - [ ] Depois de removeres e voltares a instalar na app, a palavra-passe é a mesma e o movimento continua lá.
 - [ ] Depois de uma cópia, `usb_restic ls latest --recursive | grep actual-budget/data/backup` mostra `account.sqlite`.
 
+### Espaço das apps e do disco USB (depois da `v1.16.0`)
+
+Só com uma caixa feita a partir do `main`. A `v1.16.0` não tem estes números. Com o disco USB ligado:
+
+```bash
+api metrics | grep -E '^bastion_(service_disk_bytes|backup_usb_used_percent)'
+sudo du -sx --block-size=1M /srv/bastion/apps/*
+df -h /media/bastion-usb
+```
+
+- [ ] Cada app instalada tem um número, que é o do `du` arredondado para cima ao MiB. Pode ter até dez minutos de atraso.
+- [ ] `bastion_backup_usb_used_percent` é o `Use%` do `df`, com 1 ponto de diferença no máximo.
+- [ ] Na app, o cartão de cada serviço diz **Espaço no disco da caixa**, e o das cópias tem a barra do disco USB com a mesma percentagem.
+- [ ] Com o disco desligado, a barra e a métrica desaparecem em menos de um minuto.
+
+**Disco USB quase cheio.** Só num disco de teste:
+
+```bash
+read -r usado livre < <(sudo df -BM --output=used,avail /media/bastion-usb | tail -n 1 | tr -d M)
+falta=$(( (usado + livre) * 90 / 100 - usado )); echo "$falta MB"
+[ "$falta" -gt 0 ] && sudo fallocate -l "${falta}M" /media/bastion-usb/teste-cheio
+sleep 30; avisos
+sudo rm -f /media/bastion-usb/teste-cheio
+```
+
+- [ ] `warning usb_disk_full` perto de 90, e a barra amarela na app. Em exFAT o `fallocate` pode falhar: usa `sudo dd if=/dev/zero of=/media/bastion-usb/teste-cheio bs=1M count="$falta"`.
+
+**Restauro cortado a meio** (B67). Pede um restauro grande na app e desliga a caixa da corrente enquanto corre. Depois de ligar:
+
+```bash
+sudo ls -A /srv/bastion/restores
+```
+
+- [ ] `.partial` já lá não está, ou desaparece em poucos minutos.
+
 ## 17. Reposição de fábrica
 
 **Só numa VM com snapshot**, e com o Syncthing instalado e as cópias automáticas ligadas. Tira o acesso aos computadores emparelhados. Na app, pede ao assistente «reposição de fábrica» e aprova. Na caixa:
@@ -630,7 +665,7 @@ O ficheiro grande continua nas cópias do disco de teste: formata-o antes de o u
 | 13 | Avisos: serviço, Docker, agente e disco | Sim | |
 | 14 | Alertas e métricas por TLS, CPU e atalho do core | Sim | |
 | 15 | Painel, teclado e Narrador | Sim, exceto o Narrador | |
-| 16 | Histórico, registos sem segredos, segundo computador, exportação, temperatura, cópias que ficam, restauro escolhido e orçamento | Sim | |
+| 16 | Histórico, registos sem segredos, segundo computador, exportação, temperatura, cópias que ficam, restauro escolhido, orçamento e, só no `main`, o espaço das apps e do disco USB | Sim | |
 | 17 | Reposição de fábrica | Sim | |
 
 **Se algo falhar**, guarda a versão do Ubuntu, o passo, o texto que a app mostrou, o diagnóstico em Markdown e a saída de `registo`. Lê o `registo` antes de o partilhares, porque pode ter nomes de ficheiros. Nunca partilhes `/etc/bastion/` (chave das cópias, código e segredo da caixa).

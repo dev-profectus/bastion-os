@@ -35,6 +35,10 @@ B62, fixed before any release with that code: **no released version has them.** 
 An eighth review, on 2027-01-02, covered what comes after 1.15.0: the list of the backups, the restore of one of them and the household budget. It
 found B63 and B64, fixed before any release with that code: **no released version has them.**
 
+A ninth review, on the same day, went over the restore again and then over what comes after 1.16.0: the room that the apps and the USB drive take. It found B65 to B71.
+**Released versions have them:** B65 to B68 are in 1.16.0, and B69 to B71 in earlier ones too. None can be used from the network alone. B65, B69 and B70 take an app
+that somebody else controls; the other three are failures, not attacks.
+
 | Id | Severity | Finding | Fix |
 | :- | :------: | :------ | :-- |
 | B1 | P1 | Services could be restarted without a signature | Only the internal watchdog may queue an auto-heal |
@@ -101,6 +105,13 @@ found B63 and B64, fixed before any release with that code: **no released versio
 | B62 | P3 | The diagnostics told temperatures that cannot be | The same limits as the alerts |
 | B63 | P2 | An older agent restored the newest backup and it passed for the chosen one | Only an agent that reads which one is believed |
 | B64 | P3 | The limit to the guesses of the budget password could be avoided | The address that a request claims is not believed |
+| B65 | P2 | The commands to put a file back followed a link as root | Links are looked for first, and replaced |
+| B66 | P3 | A backup to the other place lost what was known of the earlier ones | Notes for each place |
+| B67 | P3 | Data without encryption stayed after a power cut | Removed when the box starts |
+| B68 | P3 | The app offered to restore what was already restored | The list is new before the result is |
+| B69 | P2 | An app with many files kept the box from doing what the owner asked | Counted on the side, with an end |
+| B70 | P3 | The size of files of the box could be read through a link | No link is followed, nor a folder that turns into one |
+| B71 | P3 | An incomplete backup could stay in place of the good one of its day | It gets its tag when that is known |
 
 ## Findings
 
@@ -491,6 +502,45 @@ found B63 and B64, fixed before any release with that code: **no released versio
 - **Fix:** `ACTUAL_TRUSTED_PROXIES: 127.0.0.1/32`. CI makes six guesses from six claimed addresses, and the sixth gets 429. In exchange they all
   share one count: whoever could guess can also keep the owner from signing in for 15 minutes.
 
+### B65 · P2 · The commands to put a file back followed a link as root
+- **Where:** `README.md`, how to get something back from a backup, and the paragraph on the budget.
+- **Effect:** `sudo cp -p` writes through a link that is already at the destination. An app that somebody took over could leave one in its data with the name
+  of a file worth restoring, and the owner wrote over any file of the box, as root. Reproduced with the same `cp`.
+- **Fix:** with the app stopped, `find -type l` has to print nothing, and `--remove-destination` replaces a link instead of following it.
+
+### B66 · P3 · A backup to the other place lost what was known of the earlier ones
+- **Where:** `bastion-backup.sh`, `list_backups`. It kept one file for both places.
+- **Effect:** USB, disk of the box and USB again: the list no longer said which apps were in the first ones, or that one that ended with files missing was incomplete.
+- **Fix:** `snapshots-usb.json` and `snapshots-local.json`. What 1.16.0 wrote is still read.
+
+### B67 · P3 · Data without encryption stayed after a power cut
+- **Where:** `bastion-restore.sh`. `.partial` went away at the end of the script or with the next restore.
+- **Effect:** after a power cut half way, a copy of the data stayed on the disk, not encrypted, and nothing said so. Only root opens it.
+- **Fix:** the agent removes it when it starts, with the lock of the scripts: a restore that somebody runs by hand is left alone.
+
+### B68 · P3 · The app offered to restore what was already restored
+- **Where:** `executor.py`, `daemon.py` and `Restores.tsx`.
+- **Effect:** the result reached the app before the new list, and a restore from another computer did not refresh it. A second restore of the same one is refused,
+  so nothing was lost.
+- **Fix:** the list is written before the result, and the app asks again whenever a restore ends.
+
+### B69 · P2 · An app with many files kept the box from doing what the owner asked
+- **Where:** `collector.py`, `collect_nextcloud_metrics`. Every 15 seconds, without an end, in the loop that also runs the approved actions.
+- **Effect:** 10 000 empty files took 0.3 s on the computer of the review, so a million take about half a minute each time. An app that somebody took over can go on making
+  them, and then the agent neither turns it off nor makes a backup. A large photo library slowed every action down too.
+- **Fix:** a thread of its own, every ten minutes, with 60 seconds for each app and 200 folders in depth. Over that the figure is not known.
+
+### B70 · P3 · The size of files of the box could be read through a link
+- **Where:** the same function. It asked for the size of what a link leads to, and looked for links before it opened a folder, not while.
+- **Effect:** a link in the data of Nextcloud added the size of a file that only root may see to a figure that the network reads, in steps of 10 MB.
+- **Fix:** the size is that of the link, and each folder is opened by its descriptor and compared. The new figure of each app comes from `du`, which does the same. CI counts for five
+  seconds while folders turn into links and back.
+
+### B71 · P3 · An incomplete backup could stay in place of the good one of its day
+- **Where:** `bastion-backup.sh`. That files could not be read is only known at the end, and the backup was already made without the tag `incomplete`.
+- **Effect:** after the 14 days in which all of them stay, `restic forget` keeps the newest of each day, and that could be this one. The good one was removed.
+- **Fix:** the tag is added then, and the backups with it are counted apart. Those made before are not changed.
+
 ## What the second review tried and did not break
 
 - **TLS and the key of the box:** a certificate cut at any point, extended or with its key changed; another kind of key; TLS 1.2; the real certificate
@@ -547,6 +597,17 @@ found B63 and B64, fixed before any release with that code: **no released versio
   agent, 500 backups and nested lists. Only the id, the date, `incomplete`, the services of the catalogue and whether it was restored come out.
 - **The budget:** CI starts it for real. It answers only on `127.0.0.1:8085`, runs as 10004 without capabilities on a read-only root, and the copy that the
   backup makes while it is in use opens with the same password. A sign-in server sent in the first request changes nothing.
+
+## What the ninth review tried and did not break
+
+- **Counting the files of an app:** links to folders, files and `/`; loops; a folder swapped with a link while it is counted; files with a hole of 4 TB; two
+  names for one file; a pipe; names with tabs and line ends that look like a figure; 3000 folders inside each other; a `du` that never ends, which is stopped. No name or
+  path of a file gets into the snapshot.
+- **The drive:** a folder of the box or a link in its place. The figures come from a descriptor that has to be on another file system, so a drive that is pulled
+  out never passes for the disk of the box. CI compares them with `df` on a real one and pulls it out.
+- **The figures:** NaN, infinities, negative, 400 digits, texts, lists, `true` and fractions in each new field. They are unknown, and the other readings of the same app and of
+  the same box stay. In the app they show nothing.
+- **The vault:** the size is in steps of 1 MiB, so it does not tell the network when somebody saves a password. It does tell of a large attachment.
 
 ## How the desktop knows its box
 
@@ -645,7 +706,7 @@ So they are built like the diagnostics: from closed lists, not from the state wi
   show those sentences: it has its own for each code.
 - **Metrics:** a closed list of names, with finite numbers that are not negative. The labels are the service, the severity and the position of
   the disk, never its model.
-- **What they do tell:** which services are installed and which are down, and how old the last backup is. The state already told the same
+- **What they do tell:** which services are installed and which are down, how much their files take, how full the drive of the backups is and how old the last backup is. The state already told the same
   devices that, and more.
 - Tests put a marker in each source of text and odd values in each field of the snapshot, and check every line against a strict grammar. A new
   name has to be listed in them too. CI reads both over TLS from an installed box.
